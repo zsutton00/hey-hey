@@ -28,7 +28,9 @@ export const validationWalkthroughHandler: PromptTypeHandler<LocalValidationWalk
     id: 'validation_walkthrough',
     sessionRole: SessionRole.Review,
     promptType: LocalPromptType.ValidationWalkthrough,
-    service: 'required',
+    // Validation reads and reports; the person exercises the work themselves.
+    service: 'optional',
+    readOnlyFilesystem: true,
     launchEntity: 'required',
     implementationReadiness: 'none',
     projectAssistant: {

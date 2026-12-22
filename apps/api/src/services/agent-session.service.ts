@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { changesCommitConfigSchema } from './reports/changes-commit-config';
+import { validationSessionConfigSchema } from './validation-session-config';
 import {
   ExternalRecordService,
   UnsupportedStoredLocatorException,
@@ -544,6 +545,7 @@ const AGENT_SESSION_CONFIG_TYPES = new Set<string>([
   AgentSessionConfigProjectReportV1.TypeEnum.ProjectReport,
   AgentSessionConfigExternalRecordAgentV1.TypeEnum.ExternalRecordAgent,
   'CHANGES_COMMIT',
+  'VALIDATION',
 ]);
 const PROJECT_ASSISTANT_CONFIG_KEYS = new Set([
   'enabled',
@@ -3650,7 +3652,8 @@ export class AgentSessionService {
     }
     if (
       config.type === 'EXTERNAL_RECORD_AGENT' ||
-      config.type === 'CHANGES_COMMIT'
+      config.type === 'CHANGES_COMMIT' ||
+      config.type === 'VALIDATION'
     ) {
       // Generated types carry optional (possibly undefined) fields that Prisma's
       // InputJsonValue rejects; a JSON round trip drops them like the DB would.
@@ -4445,6 +4448,16 @@ export class AgentSessionService {
       }
       return result.data;
     }
+    if (config.type === 'VALIDATION') {
+      const result = validationSessionConfigSchema.safeParse(config);
+      if (!result.success) {
+        this.logger.warn('Invalid validation session config', {
+          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
+        });
+        throw new BadRequestException('Invalid validation session config');
+      }
+      return result.data;
+    }
     if (config.type === 'EXTERNAL_RECORD_AGENT') {
       const result = externalRecordConfigSchema.safeParse(config);
       if (!result.success) {
@@ -4836,6 +4849,19 @@ export class AgentSessionService {
         throw new ServerStateException(
           'AGENT_SESSION_STATE_INCONSISTENT',
           'Stored Changes commit config is invalid',
+        );
+      }
+      return result.data;
+    }
+    if (typeRaw === 'VALIDATION') {
+      const result = validationSessionConfigSchema.safeParse(value);
+      if (!result.success) {
+        this.logger.error('Stored validation session config is invalid', {
+          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
+        });
+        throw new ServerStateException(
+          'AGENT_SESSION_STATE_INCONSISTENT',
+          'Stored validation session config is invalid',
         );
       }
       return result.data;

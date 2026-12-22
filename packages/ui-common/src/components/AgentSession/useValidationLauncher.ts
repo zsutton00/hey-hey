@@ -1,57 +1,79 @@
-import { useCallback, useState } from "react";
+import { useApolloClient } from "@apollo/client/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
+  AgentSessionConfigValidationV1TypeEnum,
+  AgentSessionConfigValidationV1VersionEnum,
   AgentSessionType,
   EntityType,
   ValidationLaunchContextScopeEnum,
+  WorkflowName,
+  type AgentSessionConfigValidationV1,
   type AgentSessionDto,
+  type RunCreatePayloadValidationWalkthrough,
   type ValidationLaunchContext,
 } from "../../api";
-import { useCreateAgentSession } from "../../data/hooks/useCreateAgentSession";
-import { toOpenApiProjectId } from "../../clients/contractIdentifierAdapters";
+import { reconcileAcceptedAgentLaunch } from "../../data/agentLaunchReconciliation";
+import {
+  agentSessionQueryOptions,
+  invalidateAgentSessionDetail,
+} from "../../data/collections/agentSessions";
+import { log } from "../../utils/logger";
+import { supportsFastMode } from "./capabilityCatalog";
+import type {
+  AgentSessionLaunchBinding,
+  AgentSessionLaunchResult,
+} from "./operations/launchAgentSession";
+import { useLaunchAgentSession } from "./operations/useLaunchAgentSession";
+import type { SurfaceSelection } from "./surfaceSelectionMemory";
 
 export type ValidationScope = ValidationLaunchContextScopeEnum;
 
-export interface ValidationLaunchInput {
+/** What a validation session checks, and where it is reachable from. */
+export interface ValidationTarget {
   scope: ValidationScope;
   entityId: string;
   /**
-   * Optional task id to associate with the agent session row's about-target.
-   * Recommended for `task` and `parent_task` scopes so the session is
-   * reachable from the task detail surface.
+   * Task the session row is about. Set for `task` and `parent_task` scopes so
+   * the session is reachable from the task.
    */
   taskId?: string;
-  /**
-   * Optional plan id. Used as the about-target for `plan_stage` scope when
-   * present so the session is reachable from the plan surface.
-   */
+  /** Plan the session row is about, for `plan_stage` scope. */
   planId?: string;
-  /** Optional service id when known up front. */
-  serviceId?: string;
-  /** Optional human-readable title; defaults to a scope-aware label. */
+  /** Defaults to a label that names the scope. */
   title?: string;
 }
 
-export interface UseValidationLauncherInput {
-  organizationId: string;
-  projectId: string;
-  onSessionCreated?: (session: AgentSessionDto) => void;
+export interface ValidationLaunchInput {
+  target: ValidationTarget;
+  machineId: string;
+  selection: SurfaceSelection;
+  /** A validation session that never started, to continue instead of creating one. */
+  session: AgentSessionDto | null;
 }
 
 export interface UseValidationLauncherResult {
-  launch: (input: ValidationLaunchInput) => Promise<AgentSessionDto | null>;
+  launch: (input: ValidationLaunchInput) => Promise<void>;
   isPending: boolean;
   error: string | null;
+  /** The session an earlier attempt prepared, which a retry keeps. */
+  preparedSession: AgentSessionDto | null;
 }
 
-const buildValidationLaunchContext = (
-  input: ValidationLaunchInput,
-): ValidationLaunchContext => ({
-  scope: input.scope,
-  entityId: input.entityId,
+/** The first turn every validation session runs, for the work it was asked to check. */
+export const buildValidationWalkthroughPayload = ({
+  scope,
+  entityId,
+}: ValidationLaunchContext): RunCreatePayloadValidationWalkthrough => ({
+  promptType: "validation_walkthrough",
+  entity: { entityType: "TASK", entityId },
+  scope,
+  entityId,
 });
 
 const resolveAboutPair = (
-  input: ValidationLaunchInput,
+  input: ValidationTarget,
 ): { entityType: EntityType; entityId: string } | null => {
   switch (input.scope) {
     case ValidationLaunchContextScopeEnum.Task:
@@ -89,61 +111,166 @@ const buildDefaultTitle = (scope: ValidationScope): string => {
   }
 };
 
+const buildLaunchBinding = (
+  organizationId: string,
+  projectId: string,
+  target: ValidationTarget,
+  { provider, model, reasoningEffort, fastMode = false }: SurfaceSelection,
+): AgentSessionLaunchBinding => {
+  const { scope, entityId } = target;
+  const title = target.title ?? buildDefaultTitle(scope);
+  const speed = supportsFastMode(provider, model) ? { fastMode } : {};
+  const config = {
+    type: AgentSessionConfigValidationV1TypeEnum.Validation,
+    version: AgentSessionConfigValidationV1VersionEnum.V1,
+    model,
+    ...(reasoningEffort ? { effort: reasoningEffort } : {}),
+    ...speed,
+    target: { scope, entityId },
+  } satisfies AgentSessionConfigValidationV1;
+
+  return {
+    organizationId,
+    projectId,
+    session: {
+      type: AgentSessionType.Validation,
+      title,
+      ...resolveAboutPair(target),
+    },
+    runtime: {
+      provider,
+      model,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      ...speed,
+      config,
+    },
+    conversation: {
+      kind: "new",
+      body: { workflowType: WorkflowName.AgentSession, title },
+    },
+    start: {
+      handlerPromptType: "validation_walkthrough",
+      payload: () => buildValidationWalkthroughPayload(target),
+    },
+  };
+};
+
+/**
+ * Starts a validation session through the shared launch operation. One mounted
+ * launcher is one submission: a retry follows the session it already prepared.
+ */
 export const useValidationLauncher = ({
   organizationId,
   projectId,
-  onSessionCreated,
-}: UseValidationLauncherInput): UseValidationLauncherResult => {
+  onStarted,
+}: {
+  organizationId: string;
+  projectId: string;
+  /** Called once the session has started; a failed start never calls it. */
+  onStarted: (session: AgentSessionDto) => void;
+}): UseValidationLauncherResult => {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const graphqlClient = useApolloClient();
+  const launcher = useLaunchAgentSession();
+  const pending = useRef(false);
+  const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preparedSession, setPreparedSession] =
+    useState<AgentSessionDto | null>(null);
 
-  const { mutate, isPending } = useCreateAgentSession({
-    onSuccess: (session: AgentSessionDto) => {
-      onSessionCreated?.(session);
-    },
-    onError: (err: Error) => {
-      setError(err.message || "Failed to start validation session");
-    },
-  });
+  const finish = async (
+    result: AgentSessionLaunchResult,
+    logContext: Record<string, unknown>,
+  ) => {
+    if (result.session) {
+      setPreparedSession(result.session);
+    }
 
-  const launch = useCallback(
-    async (input: ValidationLaunchInput): Promise<AgentSessionDto | null> => {
-      if (!organizationId || !projectId || !input.entityId) {
-        return null;
-      }
-      setError(null);
-
-      const aboutPair = resolveAboutPair(input);
-
-      try {
-        const session = await mutate({
+    if (!result.ok) {
+      log.warn("api", "validation.start_failed", {
+        ...logContext,
+        sessionId: result.session?.id,
+        stage: result.stage,
+        code:
+          result.operation && "code" in result.operation
+            ? result.operation.code
+            : undefined,
+        error: result.error,
+      });
+      if (result.session) {
+        void invalidateAgentSessionDetail(
+          queryClient,
           organizationId,
-          agentSession: {
-            projectId: toOpenApiProjectId(projectId),
-            sessionDate: new Date().toISOString(),
-            title: input.title ?? buildDefaultTitle(input.scope),
-            type: AgentSessionType.Validation,
-            validationLaunchContext: buildValidationLaunchContext(input),
-            ...(aboutPair
-              ? {
-                  entityType: aboutPair.entityType,
-                  entityId: aboutPair.entityId,
-                }
-              : {}),
-            ...(input.serviceId ? { serviceId: input.serviceId } : {}),
-          },
-        });
-        return session;
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Failed to start validation session",
+          projectId,
+          result.session.id,
         );
-        return null;
       }
-    },
-    [organizationId, projectId, mutate],
-  );
+      setError(result.error);
+      return;
+    }
 
-  return { launch, isPending, error };
+    const { session, conversationId } = result;
+    reconcileAcceptedAgentLaunch(queryClient, graphqlClient, {
+      organizationId,
+      projectId,
+      agentSessionId: session.id,
+      conversationId,
+    });
+    // The cached copy predates the start, and the page would offer Start again.
+    try {
+      await queryClient.fetchQuery({
+        ...agentSessionQueryOptions(organizationId, projectId, session.id),
+        staleTime: 0,
+      });
+    } catch (cause) {
+      log.warn("api", "validation.started_session_read_failed", {
+        ...logContext,
+        sessionId: session.id,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+    onStarted(session);
+  };
+
+  const launch = async (input: ValidationLaunchInput) => {
+    if (pending.current) {
+      return;
+    }
+    const { target, machineId, selection, session } = input;
+    const logContext = {
+      projectId,
+      scope: target.scope,
+      entityId: target.entityId,
+      machineId,
+      provider: selection.provider,
+    };
+
+    pending.current = true;
+    setIsPending(true);
+    setError(null);
+    try {
+      // Whatever became of an earlier start decides before anything new starts.
+      const earlier = await launcher.prepareRetry();
+      const result =
+        earlier ??
+        (await launcher.launch(
+          { machineId, prompt: "", ...(session ? { session } : {}) },
+          buildLaunchBinding(organizationId, projectId, target, selection),
+        ));
+      await finish(result, logContext);
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      log.error("api", "validation.start_threw", {
+        ...logContext,
+        error: reason,
+      });
+      setError(`${t("startValidation.startFailed")} ${reason}`);
+    } finally {
+      pending.current = false;
+      setIsPending(false);
+    }
+  };
+
+  return { launch, isPending, error, preparedSession };
 };

@@ -114,6 +114,23 @@ export const en = {
   "reviewFinding.startAnother": "Start another session",
   "reviewFinding.moreActions": "More session actions",
   "reviewFinding.startedMenu": "Sessions started from this finding",
+  "startValidation.title": "Start validation",
+  "startValidation.description":
+    "An agent prepares a walkthrough of the finished work, and you check it in your running app.",
+  "startValidation.checkingComputers": "Checking your computers…",
+  "startValidation.starting": "Starting validation…",
+  "startValidation.startFailed": "Validation could not be started.",
+  "startValidation.modelKept":
+    "This session already has a model, so it is kept. To choose another, start a new validation.",
+  "startValidation.retryModels": "Try loading models again",
+  "startValidation.cancel": "Cancel",
+  "startValidation.submit": "Start",
+  "startValidation.retry": "Try again",
+  "startValidation.notStarted": "Validation hasn't started",
+  "startValidation.notStartedDetail":
+    "Start it to get a walkthrough of the finished work.",
+  "startValidation.targetMissing":
+    "This session doesn't say what it validates, so its walkthrough can't be shown. Start a new validation from the Task.",
   "followUpSession.title_one": "Discuss 1 follow-up",
   "followUpSession.title_other": "Discuss {{count}} follow-ups",
   "followUpSession.workOn": "Work on",

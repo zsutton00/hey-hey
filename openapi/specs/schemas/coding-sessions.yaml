@@ -475,6 +475,31 @@ AgentSessionConfigChangesCommitV1:
     request:
       $ref: "./reports.yaml#/ChangesCommitRequest"
 
+AgentSessionConfigValidationV1:
+  type: object
+  additionalProperties: false
+  required: [type, version, model, target]
+  description: >-
+    Launch configuration of one validation session. The target is what the person asked to validate, kept so the
+    session still knows it after a reload or on another device.
+  properties:
+    type:
+      type: string
+      enum: [VALIDATION]
+    version:
+      type: string
+      enum: [v1]
+    model:
+      type: string
+      minLength: 1
+    effort:
+      type: string
+      minLength: 1
+    fastMode:
+      type: boolean
+    target:
+      $ref: "#/ValidationLaunchContext"
+
 AgentSessionConfig:
   oneOf:
     - $ref: "#/AgentSessionConfigV1"
@@ -483,6 +508,7 @@ AgentSessionConfig:
     - $ref: "#/AgentSessionConfigExternalRecordAgentV1"
     - $ref: "./project-reports.yaml#/AgentSessionConfigProjectReportV1"
     - $ref: "#/AgentSessionConfigChangesCommitV1"
+    - $ref: "#/AgentSessionConfigValidationV1"
   discriminator:
     propertyName: type
     mapping:
@@ -492,6 +518,7 @@ AgentSessionConfig:
       EXTERNAL_RECORD_AGENT: "#/AgentSessionConfigExternalRecordAgentV1"
       PROJECT_REPORT: "./project-reports.yaml#/AgentSessionConfigProjectReportV1"
       CHANGES_COMMIT: "#/AgentSessionConfigChangesCommitV1"
+      VALIDATION: "#/AgentSessionConfigValidationV1"
   description: |
     Discriminated union of all `AgentSessionConfig` variants. The server selects the
     agent-specific config model via the required `type` discriminator and uses `version`
@@ -519,10 +546,10 @@ ValidationLaunchContext:
       format: uuid
       description: Identifier of the in-scope entity matching the chosen scope.
   description: |
-    Launch payload that identifies what a VALIDATION agent session is validating.
-    `parent_task` is intentionally not a member of the canonical EntityType enum,
-    so VALIDATION sessions carry this sibling context object instead of overloading
-    the universal entityType/entityId about-target.
+    Identifies what a VALIDATION agent session is validating, saved as the
+    `target` of its config. `parent_task` is intentionally not a member of the
+    canonical EntityType enum, so this object carries the scope instead of
+    overloading the universal entityType/entityId about-target.
 
 AgentSessionDto:
   type: object
@@ -654,12 +681,6 @@ AgentSessionDto:
         (read-time semantics: treat null as `{ version: "v1", method: null }`).
         V1 rows are upgraded to V2 at read time. The UI always emits the latest
         version.
-    validationLaunchContext:
-      $ref: "#/ValidationLaunchContext"
-      description: |
-        Present when type=VALIDATION. Identifies the in-scope entity the
-        validation session is exercising so the CLI handler can read it back
-        from the persisted session.
     createdAt:
       type: string
       format: date-time
@@ -1025,11 +1046,6 @@ CreateAgentSessionDto:
       type: string
       format: uuid
       description: Optional user override; defaults to the authenticated user if omitted
-    validationLaunchContext:
-      $ref: "#/ValidationLaunchContext"
-      description: |
-        Required when type=VALIDATION. Identifies the in-scope entity (task,
-        parent_task, or plan_stage) that the validation session will exercise.
     autoDecide:
       type: boolean
       default: false

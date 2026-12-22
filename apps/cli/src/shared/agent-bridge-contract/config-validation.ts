@@ -77,6 +77,22 @@ const changesCommitConfigSchema = z
   })
   .strict();
 
+const validationConfigSchema = z
+  .object({
+    type: z.literal('VALIDATION'),
+    version: z.literal('v1'),
+    model: z.string().trim().min(1),
+    effort: z.string().min(1).optional(),
+    fastMode: z.boolean().optional(),
+    target: z
+      .object({
+        scope: z.enum(['task', 'parent_task', 'plan_stage']),
+        entityId: z.string().uuid(),
+      })
+      .strict(),
+  })
+  .strict();
+
 /** Validate the agent-session config carried by a signed start-run envelope. */
 export const isAgentSessionConfig = (value: unknown): boolean => {
   if (value === null) return true;
@@ -107,6 +123,10 @@ export const isAgentSessionConfig = (value: unknown): boolean => {
 
   if (value['type'] === 'CHANGES_COMMIT') {
     return changesCommitConfigSchema.safeParse(value).success;
+  }
+
+  if (value['type'] === 'VALIDATION') {
+    return validationConfigSchema.safeParse(value).success;
   }
 
   if (value['type'] === 'PROJECT_REPORT') {

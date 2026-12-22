@@ -44,7 +44,8 @@ interface UseAgenticSetupSectionStateParams {
     promptDraft: string,
     attachments: RunAttachmentReference[],
   ) => void;
-  onLaunchValidation?: () => Promise<void> | void;
+  /** Receives the computer already chosen in this setup, if any. */
+  onLaunchValidation?: (machineId: string | null) => Promise<void> | void;
   compatibleSessionMethods: readonly SessionMethod[];
   projectModeCatalog: readonly ProjectModeCatalogEntry[];
 }
@@ -271,11 +272,11 @@ export const useAgenticSetupSectionState = ({
     if (!onLaunchValidation) return;
     setStartingValidation(true);
     try {
-      await onLaunchValidation();
+      await onLaunchValidation(selectedMachine?.machineId ?? null);
     } finally {
       setStartingValidation(false);
     }
-  }, [onLaunchValidation]);
+  }, [onLaunchValidation, selectedMachine]);
 
   return {
     setup,
