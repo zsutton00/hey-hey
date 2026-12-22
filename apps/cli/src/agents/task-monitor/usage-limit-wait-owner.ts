@@ -124,6 +124,7 @@ export class UsageLimitWaitOwner {
   private stateStore: TaskMonitorStateStore | null = null;
   private inputAdapter: TaskMonitorStateMachineInputAdapter | null = null;
   private stopWatching: (() => void) | null = null;
+  private loading: Promise<unknown> = Promise.resolve();
 
   public constructor(private readonly dependencies: UsageLimitWaitOwnerDependencies) {
     this.store = new UsageLimitWaitStore(dependencies.directory, dependencies.logger);
@@ -133,6 +134,11 @@ export class UsageLimitWaitOwner {
   /** The wait recorded for a monitor, read when its state is published. */
   public waitFor(taskMonitorId: string): UsageLimitWaitRecord | null {
     return this.waits.get(taskMonitorId) ?? null;
+  }
+
+  /** Resolves once the saved waits can be read through `waitFor`; a load failure also resolves. */
+  public async restored(): Promise<void> {
+    await this.loading;
   }
 
   /**
@@ -151,9 +157,17 @@ export class UsageLimitWaitOwner {
       this.reconcile(snapshot);
     });
 
-    const records = await this.store.listAll();
+    const loading = this.store.listAll().then((saved) => {
+      for (const record of saved) {
+        this.waits.set(record.taskMonitorId, record);
+      }
+      return saved;
+    });
+    // The caller of connect() reports the failure.
+    this.loading = loading.catch(() => undefined);
+
+    const records = await loading;
     for (const record of records) {
-      this.waits.set(record.taskMonitorId, record);
       const instance = await stateStore.findByInstanceId(record.taskMonitorId);
       const snapshot = instance?.snapshot ?? null;
       this.reconcile(snapshot, record.taskMonitorId);

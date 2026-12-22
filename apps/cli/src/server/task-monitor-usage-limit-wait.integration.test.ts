@@ -2,9 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
+import { parse } from 'yaml';
 
 import type { MonitorCommandBody1 as MonitorCommandBody } from '@hey-hey/contracts/agent-bridge';
 import type { CliReadProviderUsageResult } from '@hey-hey/contracts/agent-bridge';
+import type { WorkItemExecutionStateObservation } from '@hey-hey/contracts/api/models';
 import { UsageLimitWaitOwner } from '../agents/task-monitor/usage-limit-wait-owner';
 import { TaskMonitorGuidanceEffect } from '../agents/task-monitor/state-machine/task-monitor-guidance-effect';
 import { NOOP_LOGGER } from './logger';
@@ -19,7 +23,12 @@ import {
   type FirstLaunchOwners,
 } from './task-monitor-first-launch.integration.test-support';
 import { TaskMonitorSettlementMachineAdapter } from './task-monitor-settlement-machine-adapter';
-import { taskMonitorStateProjection } from './task-monitor-state-publication';
+import {
+  TaskMonitorStatePublication,
+  taskMonitorStateProjection,
+} from './task-monitor-state-publication';
+import type { PlatformWebSocketManager } from './platform-ws';
+import type { KeyPairStore } from '../credentials';
 import { useTestCapabilityCatalog } from '../test-support/capability-catalog';
 
 const RUN_ID = 'a1000000-0000-4000-8000-000000000001';
@@ -361,5 +370,158 @@ describe('Task Monitor waits out a provider usage limit', () => {
     expect(stored?.snapshot.context.settledRun).toMatchObject({ outcome: 'FAILED' });
     expect(ownerOf(owners).waitFor(MONITOR_ID)).toBeNull();
     expect(guidance).toEqual([]);
+  });
+});
+
+/** The report schema exactly as release 1.9.0 shipped it, which rejects any detail it lacks. */
+const release190Report = async () => {
+  const ajv = new Ajv({ strict: false });
+  addFormats(ajv);
+  for (const name of ['task-monitor-state.yaml', 'work-item-execution-state.yaml']) {
+    const file = path.join(__dirname, '../test-support/fixtures/v1.9.0', name);
+    ajv.addSchema(parse(await fs.readFile(file, 'utf8')), name);
+  }
+  const validate = ajv.getSchema(
+    'work-item-execution-state.yaml#/WorkItemExecutionStateObservation',
+  );
+  if (!validate) throw new Error('The 1.9.0 report schema did not load.');
+  return (report: WorkItemExecutionStateObservation) =>
+    validate(report) ? [] : (validate.errors ?? []);
+};
+
+/** The real publication over the monitor's machine, capturing what reaches the platform. */
+const publicationTo = (
+  owners: FirstLaunchOwners,
+  platform: { listsTheWait: boolean },
+  waits = ownerOf(owners),
+) => {
+  const reports: WorkItemExecutionStateObservation[] = [];
+  const publication = new TaskMonitorStatePublication(
+    owners.machineRuntime,
+    owners.machineStore,
+    {
+      onReconnect: () => () => undefined,
+      supportsExecutionStateDetail: () => platform.listsTheWait,
+      reportWorkItemExecutionStateObservation: async (
+        report: WorkItemExecutionStateObservation,
+      ) => {
+        reports.push(report);
+        return { kind: 'SKIPPED' };
+      },
+    } as unknown as PlatformWebSocketManager,
+    { loadCurrentMachineId: async () => RUN_ID } as unknown as KeyPairStore,
+    NOOP_LOGGER,
+    waits,
+  );
+  const report = async () => {
+    await publication.replay();
+    const latest = reports.at(-1);
+    if (!latest) throw new Error('Nothing was reported.');
+    return latest;
+  };
+
+  return { publication, report };
+};
+
+const actionsOf = (report: WorkItemExecutionStateObservation) =>
+  report.state.projection.availableActions.map(({ kind }) => kind).sort();
+
+describe('Task Monitor reports a usage-limit wait across releases', () => {
+  it('sends every waiting state in a form release 1.9.0 accepts, and still continues', async () => {
+    const rejectionsBy190 = await release190Report();
+    const { owners, guidance, settle } = await waitingMonitor(
+      claudeUsage({ usedPercent: 100, resetsInMs: 3_600_000 }, null),
+    );
+    const adapter = owners.taskMonitorStateMachineInputAdapter;
+    const older = publicationTo(owners, { listsTheWait: false });
+    const current = publicationTo(owners, { listsTheWait: true });
+    const olderForm = async () => {
+      const report = await older.report();
+      expect(rejectionsBy190(report)).toEqual([]);
+      // Only the wait and its action are left out; condition, failures and the rest stand.
+      const { usageLimitWait, availableActions, ...rest } = (await current.report()).state
+        .projection;
+      expect(report.state.projection).toEqual({
+        ...rest,
+        availableActions: availableActions.filter(
+          ({ kind }) => kind !== 'USAGE_LIMIT_CONTINUATION',
+        ),
+      });
+      return report;
+    };
+
+    await settle('CLAUDE_USAGE_LIMIT');
+    await drainDurableTaskMonitorWork(owners.effectRunner);
+    // The full form is what 1.9.0 cannot read, so the check below is a real one.
+    const full = await current.report();
+    expect(full.state.projection.usageLimitWait).toMatchObject({ status: 'WAITING' });
+    expect(actionsOf(full)).toContain('USAGE_LIMIT_CONTINUATION');
+    expect(rejectionsBy190(full)).not.toEqual([]);
+    expect(actionsOf(await olderForm())).toEqual(['PAUSE', 'STOP']);
+
+    await adapter.admit(command('PAUSE'));
+    await drainDurableTaskMonitorWork(owners.effectRunner);
+    expect(actionsOf(await olderForm())).toEqual(['PAUSED_CONTINUATION', 'STOP']);
+
+    await adapter.admit(command('RESUME'));
+    await drainDurableTaskMonitorWork(owners.effectRunner);
+    await vi.waitFor(() => expect(guidance).toHaveLength(1), { timeout: 3_000 });
+    await olderForm();
+
+    await settle('CLAUDE_USAGE_LIMIT');
+    await adapter.admit(command('STOP'));
+    await drainDurableTaskMonitorWork(owners.effectRunner);
+    expect((await olderForm()).state.projection.execution.lifecycle).toBe('HALTED');
+
+    older.publication.dispose();
+    current.publication.dispose();
+  });
+
+  it('continues at the reset time on a platform that never hears about the wait', async () => {
+    const { owners, guidance, settle } = await waitingMonitor(
+      claudeUsage({ usedPercent: 100, resetsInMs: 300 }, null),
+    );
+    const older = publicationTo(owners, { listsTheWait: false });
+
+    await settle('CLAUDE_USAGE_LIMIT');
+    await vi.waitFor(() => expect(guidance).toHaveLength(1), { timeout: 3_000 });
+
+    older.publication.dispose();
+  });
+
+  it('sends 1.9.0 a pause with no known reset time', async () => {
+    const rejectionsBy190 = await release190Report();
+    const { owners, settle } = await waitingMonitor(
+      claudeUsage({ usedPercent: 100, resetsInMs: null }, null),
+    );
+    const older = publicationTo(owners, { listsTheWait: false });
+
+    await settle('CLAUDE_USAGE_LIMIT');
+    await drainDurableTaskMonitorWork(owners.effectRunner);
+
+    const report = await older.report();
+    expect(rejectionsBy190(report)).toEqual([]);
+    expect(report.state.projection.execution.control).toBe('PAUSED');
+    expect(actionsOf(report)).toEqual(['PAUSED_CONTINUATION', 'STOP']);
+    older.publication.dispose();
+  });
+
+  it('includes a saved wait in a replay that starts while the waits are still loading', async () => {
+    const { owners, settle, startRun } = await waitingMonitor(
+      claudeUsage({ usedPercent: 100, resetsInMs: 3_600_000 }, null),
+    );
+    await settle('CLAUDE_USAGE_LIMIT');
+    ownerOf(owners).dispose();
+
+    const restarted = await restartedOwner(owners, startRun);
+    const connected = restarted.connect();
+    const current = publicationTo(owners, { listsTheWait: true }, restarted.owner);
+
+    expect((await current.report()).state.projection.usageLimitWait).toMatchObject({
+      status: 'WAITING',
+    });
+    await connected;
+    current.publication.dispose();
+    restarted.owner.dispose();
   });
 });
