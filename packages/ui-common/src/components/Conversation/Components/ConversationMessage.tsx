@@ -13,7 +13,6 @@ import type {
 } from "../../../api";
 import {
   AgentSessionCurrentState,
-  EntityType,
   MessageType,
   SystemMessageDataNoticeSeverityEnum,
   SystemMessageDataTypeEnum,
@@ -51,12 +50,8 @@ import {
 } from "../../LlmForms/Registry";
 import { getInterstitialTiming } from "./interstitialTiming";
 import { useRetryConversationOpenTrigger } from "../../../data/hooks";
-import {
-  UncertaintyItem,
-  buildUncertaintyDiscussContext,
-} from "../../Uncertainties";
+import { ConversationUncertainty } from "../../Uncertainties/ConversationUncertainty";
 import { SYSTEM_MESSAGE_MAX_WIDTH } from "./messageMaxWidth";
-import { useModal } from "../../../contexts/ModalContext";
 
 const TERMINAL_CAPACITY_MESSAGE =
   "The provider is temporarily at capacity for the selected model. Please retry.";
@@ -174,7 +169,6 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
       hideAnalysisAction,
       hideProcessingPlaceholder,
     } = useConversationContext();
-    const modal = useModal();
     const retryOpenTrigger = useRetryConversationOpenTrigger({
       onSuccess: handleRetrySuccess,
     });
@@ -355,27 +349,11 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
                     maxWidth: SYSTEM_MESSAGE_MAX_WIDTH,
                   }}
                 >
-                  <UncertaintyItem
-                    category={agentUncertaintyData.category}
-                    severity={agentUncertaintyData.severity}
-                    statement={agentUncertaintyData.statement}
+                  <ConversationUncertainty
+                    uncertainty={agentUncertaintyData}
+                    cardId={conversationMessage.message.id}
+                    sourceMessageId={conversationMessage.message.id}
                     testId="conversation-agent-uncertainty"
-                    onDiscuss={
-                      agentSessionId && modal
-                        ? () =>
-                            modal.openModal({
-                              type: "discuss",
-                              organizationId: project.organizationId,
-                              projectId: project.id,
-                              entityId: agentSessionId,
-                              entityType: EntityType.AgentSession,
-                              contextPreview:
-                                buildUncertaintyDiscussContext(
-                                  agentUncertaintyData,
-                                ),
-                            })
-                        : undefined
-                    }
                   />
                 </Box>
               ) : (

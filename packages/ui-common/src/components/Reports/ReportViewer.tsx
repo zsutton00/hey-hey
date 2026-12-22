@@ -210,6 +210,7 @@ export const ReportOpenQuestions: React.FC<{
   }
   return (
     <CodingResearchUncertaintiesSection
+      reportId={report.id}
       reportTestId={testId}
       uncertainties={getCodingResearchUncertainties(payload)}
     />

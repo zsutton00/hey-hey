@@ -1,9 +1,13 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { GOAL_PM_ROUTING_DECISION_TYPE } from './goal-pm-routing-decision.service';
 import { SuggestionDecision } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
-import type { SuggestionType } from '@hey-hey/contracts/api/models';
+import { AnyTransactionClient, PrismaService } from '../prisma/prisma.service';
+import type {
+  StartRunSourceCard,
+  SuggestionType,
+} from '@hey-hey/contracts/api/models';
 import {
+  AgentSessionId,
   ConversationId,
   InitiativeId,
   MessageId,
@@ -20,7 +24,8 @@ export type SuggestionDecisionMetadata =
   | VerifyFeatureDecisionMetadata
   | ProjectAssistantUpdateDecisionMetadata
   | FollowUpDiscussionDecisionMetadata
-  | ReviewFindingSessionDecisionMetadata;
+  | ReviewFindingSessionDecisionMetadata
+  | UncertaintySessionDecisionMetadata;
 
 export interface CreateSuggestedTaskDecisionMetadata {
   kind: 'CREATE_SUGGESTED_TASK';
@@ -75,6 +80,12 @@ export interface ReviewFindingSessionDecisionMetadata {
   subjects: DecisionSubject[];
 }
 
+/** The session started to discuss one uncertainty card. */
+export interface UncertaintySessionDecisionMetadata {
+  kind: 'UNCERTAINTY_SESSION';
+  agentSessionId: string;
+}
+
 export interface SuggestionDecisionResult {
   id: string;
   type: SuggestionType;
@@ -101,6 +112,47 @@ export interface ListSuggestionDecisionsInput {
   organizationId: OrganizationId;
   sourceConversationId?: ConversationId;
   sourceMessageId?: MessageId;
+}
+
+/** The decision that records the session started from a card. */
+function startedSessionDecision(
+  card: StartRunSourceCard,
+  agentSessionId: AgentSessionId,
+): {
+  type: SuggestionType;
+  suggestionId: string;
+  sourceMessageId?: MessageId;
+  metadata: SuggestionDecisionMetadata;
+} {
+  switch (card.kind) {
+    case 'REVIEW_FINDING_SESSION':
+      // A finding can have several sessions, so each is its own decision.
+      return {
+        type: 'review_finding_session',
+        suggestionId: `review-finding-session:${agentSessionId}`,
+        metadata: {
+          kind: card.kind,
+          agentSessionId,
+          subjects: [card.subject],
+        },
+      };
+    case 'PROJECT_ASSISTANT_UPDATE':
+    case 'UNCERTAINTY_SESSION':
+      return {
+        type:
+          card.kind === 'UNCERTAINTY_SESSION'
+            ? 'uncertainty_session'
+            : 'project_assistant_update',
+        suggestionId: card.suggestionId,
+        sourceMessageId: card.sourceMessageId as MessageId | undefined,
+        metadata: { kind: card.kind, agentSessionId },
+      };
+    default:
+      throw new BadRequestException({
+        code: 'START_RUN_SOURCE_CARD_INVALID',
+        message: 'The source card kind is not supported.',
+      });
+  }
 }
 
 @Injectable()
@@ -136,6 +188,47 @@ export class SuggestionDecisionService {
       normalizedType as SuggestionType,
       normalizedId,
     );
+  }
+
+  /**
+   * Records the session a card started, inside the transaction that accepts
+   * the start, so the two can never disagree.
+   */
+  async recordStartedSessionInTx(
+    tx: AnyTransactionClient,
+    input: {
+      organizationId: OrganizationId;
+      decidedBy: UserId;
+      agentSessionId: AgentSessionId;
+      card: StartRunSourceCard;
+    },
+  ): Promise<void> {
+    const { organizationId, decidedBy, agentSessionId, card } = input;
+    const decision = startedSessionDecision(card, agentSessionId);
+    const data = {
+      accepted: true,
+      decidedBy,
+      sourceConversationId: card.conversationId,
+      sourceMessageId: decision.sourceMessageId,
+      metadata: decision.metadata,
+    };
+
+    await tx.suggestionDecision.upsert({
+      where: {
+        organizationId_type_suggestionId: {
+          organizationId,
+          type: decision.type,
+          suggestionId: decision.suggestionId,
+        },
+      },
+      create: {
+        ...data,
+        organizationId,
+        type: decision.type,
+        suggestionId: decision.suggestionId,
+      } as never,
+      update: data as never,
+    });
   }
 
   async recordDecision(

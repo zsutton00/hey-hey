@@ -41,6 +41,8 @@ vi.mock("../../Conversation/Components/ConversationContext", () => ({
   useOptionalConversationContext: () => ({
     agentSessionId: "session-1",
     project: { id: "project-1", organizationId: "org-1" },
+    activeConversation: { id: "conversation-1" },
+    suggestionDecisions: { getDecision: () => undefined },
   }),
 }));
 
@@ -260,6 +262,10 @@ describe("CodingResearchReport", () => {
         "Uncertainty: Two project sources give incompatible behavior.",
         `Related: @[task:${FOCAL_TASK_ID}|Improve CODING_RESEARCH renderer]`,
       ].join("\n\n"),
+      uncertaintyCard: {
+        conversationId: "conversation-1",
+        suggestionId: expect.stringMatching(/^uncertainty:.+:\d+$/),
+      },
     });
   });
 

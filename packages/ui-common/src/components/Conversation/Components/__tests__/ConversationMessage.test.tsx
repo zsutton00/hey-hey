@@ -66,6 +66,12 @@ vi.mock("../../../../contexts/ModalContext", () => ({
 }));
 vi.mock("../ConversationContext", () => ({
   useConversationContext: vi.fn(),
+  useOptionalConversationContext: () => ({
+    agentSessionId: "session-1",
+    project: { id: "project-1", organizationId: "org-1" },
+    activeConversation: { id: "conversation-1" },
+    suggestionDecisions: { getDecision: () => undefined },
+  }),
 }));
 vi.mock("../SystemMessageWithRetry", () => ({
   SystemMessageWithRetry: ({
@@ -405,13 +411,16 @@ describe("ConversationMessage", () => {
 
     expect(openModal).toHaveBeenCalledWith({
       type: "discuss",
-      organizationId: mockProject.organizationId,
-      projectId: mockProject.id,
+      organizationId: "org-1",
+      projectId: "project-1",
       entityId: "session-1",
       entityType: "AGENT_SESSION",
       contextPreview: expect.stringContaining(
         "Uncertainty: Nothing confirms this detail.",
       ),
+      uncertaintyCard: expect.objectContaining({
+        suggestionId: `uncertainty:${conversationMessage.message.id}`,
+      }),
     });
   });
 

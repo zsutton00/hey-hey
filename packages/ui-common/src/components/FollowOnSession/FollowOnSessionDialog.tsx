@@ -23,6 +23,7 @@ import { FunctionalDialog } from "../Modals/FunctionalDialog";
 import { ModalActions } from "../Modals/ModalActions";
 import type { FollowOnCopy } from "./followOnCopy";
 import type { FollowOnPlace } from "./followOnPlace";
+import type { StartRunSourceCard } from "../../api";
 import { useFollowOnSessionStart } from "./useFollowOnSessionStart";
 
 /** Where the session would work, as far as the window knows yet. */
@@ -55,6 +56,8 @@ export interface FollowOnSessionDialogProps {
   place: FollowOnPlaceState;
   /** The opening message for the person's notes. */
   buildPrompt: (notes: string) => string;
+  /** The card the session is started from, which then shows it. */
+  sourceCard?: StartRunSourceCard;
   /** Called with the session once it has started; a failed start never calls it. */
   onStarted: (agentSessionId: string) => void;
   onClose: () => void;
@@ -79,6 +82,7 @@ export const FollowOnSessionDialog: React.FC<FollowOnSessionDialogProps> = ({
   preview,
   place: placeState,
   buildPrompt,
+  sourceCard,
   onStarted,
   onClose,
 }) => {
@@ -91,6 +95,7 @@ export const FollowOnSessionDialog: React.FC<FollowOnSessionDialogProps> = ({
     copy,
     logEvent,
     logContext,
+    sourceCard,
     onStarted: (agentSessionId) => {
       onStarted(agentSessionId);
       onClose();

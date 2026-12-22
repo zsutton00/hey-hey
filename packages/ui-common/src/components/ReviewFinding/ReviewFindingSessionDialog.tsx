@@ -1,3 +1,4 @@
+import { toOpenApiConversationId } from "../../clients/contractIdentifierAdapters";
 import { Box, Typography } from "@mui/material";
 import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,7 +12,7 @@ import { placeFromSession } from "../FollowOnSession/followOnPlace";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { log } from "../../utils/logger";
 import { buildReviewFindingPrompt } from "./reviewFindingPrompt";
-import { reviewFindingSessionOutbox } from "./reviewFindingSessions";
+import { reviewFindingSubject } from "./reviewFindingSessions";
 import { useReviewedSession } from "./useReviewedSession";
 
 const TEST_ID = "review-finding-session";
@@ -49,6 +50,8 @@ export const ReviewFindingSessionDialog: React.FC<{
     () => ({ reportId, reviewedSessionId: agentSessionId }),
     [reportId, agentSessionId],
   );
+  const reviewedConversationId =
+    reviewed.status === "ready" ? reviewed.session.conversationId : null;
 
   return (
     <FollowOnSessionDialog
@@ -63,27 +66,24 @@ export const ReviewFindingSessionDialog: React.FC<{
       place={place}
       choices={() => null}
       itemCount={1}
+      sourceCard={
+        reviewedConversationId
+          ? {
+              kind: "REVIEW_FINDING_SESSION",
+              conversationId: toOpenApiConversationId(reviewedConversationId),
+              subject: reviewFindingSubject(reportId, request.findingPosition),
+            }
+          : undefined
+      }
       onStarted={(startedSessionId) => {
-        const conversationId =
-          reviewed.status === "ready" ? reviewed.session.conversationId : null;
-        if (!conversationId) {
+        if (!reviewedConversationId) {
           log.error("ui", "review_finding.session_not_recorded", {
             code: "REVIEWED_SESSION_WITHOUT_CONVERSATION",
             reportId,
             reviewedSessionId: agentSessionId,
             agentSessionId: startedSessionId,
           });
-          return;
         }
-        // Kept until written, across reloads; never throws, so the new
-        // session still opens.
-        reviewFindingSessionOutbox.add({
-          organizationId,
-          conversationId,
-          reportId,
-          position: request.findingPosition,
-          agentSessionId: startedSessionId,
-        });
       }}
       preview={
         <Box

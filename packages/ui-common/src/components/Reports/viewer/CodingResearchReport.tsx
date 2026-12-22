@@ -95,6 +95,7 @@ export const CodingResearchReport: React.FC<CodingResearchReportProps> = ({
       </ReportDisclosure>
       {renderOpenQuestions ? (
         <CodingResearchUncertaintiesSection
+          reportId={report?.id}
           reportTestId={reportTestId}
           uncertainties={reportData.uncertainties}
         />

@@ -1,18 +1,17 @@
 import SyncAlt from "@mui/icons-material/SyncAlt";
-import { Alert, Button, Chip, Link, Stack, Typography } from "@mui/material";
-import { useApolloClient } from "@apollo/client/react";
-import React, { useCallback, useMemo, useState } from "react";
-import { Link as RouterLink } from "react-router-dom";
+import { Chip, Stack, Typography } from "@mui/material";
+import React, { useCallback, useMemo } from "react";
 import {
   ReportType,
-  SuggestionType,
   type CodingResearchUpdate,
   type ReportDto,
+  type StartRunSourceCard,
 } from "../../../api";
+import {
+  toOpenApiConversationId,
+  toOpenApiMessageId,
+} from "../../../clients/contractIdentifierAdapters";
 import { usePathService } from "../../../contexts";
-import { refreshConversation } from "../../../data/graphql/conversationCache";
-import { useSuggestionDecision } from "../../../data/hooks/useSuggestionDecision";
-import { log } from "../../../utils/logger";
 import { MachinePicker } from "../../AgentSession/MachinePicker";
 import { SessionErrorAlert } from "../../AgentSession/SessionErrorAlert";
 import { supportsFastMode } from "../../AgentSession/capabilityCatalog";
@@ -38,6 +37,8 @@ import {
   ConversationCardSection,
   DiscussCircleControl,
 } from "../Card";
+import { OpenSessionControl } from "../Card/OpenSessionControl";
+import { startedCardSessionId } from "../../FollowOnSession/cardSessions";
 import { useConversationContext } from "./ConversationContext";
 
 const PROJECT_ASSISTANT_DISABLED = {
@@ -157,65 +158,12 @@ const ProposedUpdateCard: React.FC<ProposedUpdateCardProps> = ({
   focalNode,
 }) => {
   const { suggestionDecisions } = useConversationContext();
-  const decision = suggestionDecisions.getDecision(decisionKey);
-  const savedMetadata =
-    decision?.accepted && decision.metadata?.kind === "PROJECT_ASSISTANT_UPDATE"
-      ? decision.metadata
-      : null;
-  // A started session whose save failed stays linked so saving can be retried
-  // without launching again.
-  const [unsaved, setUnsaved] = useState<{
-    agentSessionId: string;
-    failed: boolean;
-  } | null>(null);
-  const startedSessionId =
-    savedMetadata?.agentSessionId ?? unsaved?.agentSessionId;
-
-  const decisionMutation = useSuggestionDecision();
-  const apolloClient = useApolloClient();
+  const sessionId = startedCardSessionId(suggestionDecisions, decisionKey);
   const paths = usePathService();
-
-  const saveStart = useCallback(
-    async (agentSessionId: string) => {
-      setUnsaved({ agentSessionId, failed: false });
-      try {
-        const saved = await decisionMutation.mutate({
-          organizationId: context.organizationId,
-          type: SuggestionType.ProjectAssistantUpdate,
-          suggestionId: decisionKey,
-          accepted: true,
-          sourceConversationId: context.conversationId,
-          sourceMessageId: context.messageId,
-          metadata: { kind: "PROJECT_ASSISTANT_UPDATE", agentSessionId },
-        });
-        suggestionDecisions.upsertDecision(saved);
-        setUnsaved(null);
-        // Launching navigates away and unmounts this card; refreshing the
-        // cached conversation is what shows the started state on return.
-        await refreshConversation(apolloClient, context.conversationId);
-      } catch (error) {
-        log.error("ui", "Failed to record Project Assistant update start", {
-          decisionKey,
-          reportId: report.id,
-          error,
-        });
-        setUnsaved({ agentSessionId, failed: true });
-      }
-    },
-    [
-      apolloClient,
-      context,
-      decisionKey,
-      decisionMutation,
-      report.id,
-      suggestionDecisions,
-    ],
-  );
-
-  const sessionPath = startedSessionId
+  const sessionPath = sessionId
     ? paths.agentSession({
         projectId: context.projectId,
-        agentSessionId: startedSessionId,
+        agentSessionId: sessionId,
       })
     : null;
 
@@ -239,22 +187,6 @@ const ProposedUpdateCard: React.FC<ProposedUpdateCardProps> = ({
         />
       }
       data-testid="proposed-update-card"
-      footer={
-        sessionPath
-          ? {
-              content: (
-                <ProposedUpdateStarted
-                  onRetrySave={
-                    unsaved?.failed && !savedMetadata
-                      ? () => void saveStart(unsaved.agentSessionId)
-                      : null
-                  }
-                  sessionPath={sessionPath}
-                />
-              ),
-            }
-          : undefined
-      }
       icon={<SyncAlt fontSize="small" />}
       kindLabel="Project sync · Proposed update"
       lead={
@@ -269,10 +201,20 @@ const ProposedUpdateCard: React.FC<ProposedUpdateCardProps> = ({
           >
             {update.description}
           </MarkdownRenderer>
-          {!sessionPath && report.projectId && focalNode ? (
+          {sessionPath ? (
+            <OpenSessionControl
+              testId="proposed-update-session-link"
+              to={sessionPath}
+            />
+          ) : report.projectId && focalNode ? (
             <ProposedUpdateDiscussAction
               focalNode={focalNode}
-              onLaunched={(agentSessionId) => void saveStart(agentSessionId)}
+              sourceCard={{
+                kind: "PROJECT_ASSISTANT_UPDATE",
+                conversationId: toOpenApiConversationId(context.conversationId),
+                suggestionId: decisionKey,
+                sourceMessageId: toOpenApiMessageId(context.messageId),
+              }}
               projectId={report.projectId}
               report={report}
               update={update}
@@ -296,71 +238,17 @@ const ProposedUpdateCard: React.FC<ProposedUpdateCardProps> = ({
   );
 };
 
-interface ProposedUpdateStartedProps {
-  sessionPath: string;
-  /** Set only when a started discussion could not be saved. */
-  onRetrySave: (() => void) | null;
-}
-
-const ProposedUpdateStarted: React.FC<ProposedUpdateStartedProps> = ({
-  sessionPath,
-  onRetrySave,
-}) => (
-  <Stack alignItems="flex-start" spacing={1}>
-    <Stack alignItems="center" direction="row" spacing={1.5}>
-      <Typography
-        data-testid="proposed-update-started"
-        sx={{ fontWeight: 600 }}
-        variant="body2"
-      >
-        Discussion started
-      </Typography>
-      <Link
-        component={RouterLink}
-        data-testid="proposed-update-session-link"
-        sx={(theme) => ({
-          color: theme.palette.conversationCard.roles.projectSync.main,
-          fontWeight: 600,
-        })}
-        to={sessionPath}
-        underline="hover"
-      >
-        Open session →
-      </Link>
-    </Stack>
-    {onRetrySave ? (
-      <Alert
-        action={
-          <Button
-            color="inherit"
-            data-testid="proposed-update-retry-save"
-            onClick={onRetrySave}
-            size="small"
-          >
-            Retry saving
-          </Button>
-        }
-        data-testid="proposed-update-save-failed"
-        severity="warning"
-      >
-        Discussion started, but we could not save that for others. Retrying only
-        saves it; it does not start the discussion again.
-      </Alert>
-    ) : null}
-  </Stack>
-);
-
 interface ProposedUpdateDiscussActionProps {
   report: ReportDto;
   update: CodingResearchUpdate;
   focalNode: CodingResearchFrameNode;
   projectId: string;
-  onLaunched: (agentSessionId: string) => void;
+  sourceCard: StartRunSourceCard;
 }
 
 const ProposedUpdateDiscussAction: React.FC<
   ProposedUpdateDiscussActionProps
-> = ({ report, update, focalNode, projectId, onLaunched }) => {
+> = ({ report, update, focalNode, projectId, sourceCard }) => {
   const launcher = useEntityConversationLauncher({
     organizationId: report.organizationId,
     projectId,
@@ -415,9 +303,9 @@ const ProposedUpdateDiscussAction: React.FC<
         entityType: focalNode.entityType,
         entityTitle: focalNode.title,
       },
-      onLaunched,
+      sourceCard,
     });
-  }, [focalNode, launcher, onLaunched, prompt, selectedMachine, selection]);
+  }, [focalNode, launcher, sourceCard, prompt, selectedMachine, selection]);
 
   const hasNoMachine = isMachineInventoryReady && machineMode === "zero";
   const showsDetails =

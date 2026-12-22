@@ -35,12 +35,7 @@ import {
   pagingReviewPayload,
   reachabilityReviewPayload,
 } from "../../Reports/viewer/reviewReport.fixtures";
-import { log } from "../../../utils/logger";
 import { ReviewFindingSessionDialog } from "../ReviewFindingSessionDialog";
-import {
-  reviewFindingSessionOutbox,
-  reviewFindingSessionStorageKey,
-} from "../reviewFindingSessions";
 
 const ORGANIZATION_ID = "org-1";
 const PROJECT_ID = "project-1";
@@ -64,9 +59,6 @@ const platform = vi.hoisted(() => {
     operations: new Map<string, Record<string, unknown>>(),
     /** Decisions stored on conversations, one per type and suggestion id. */
     decisions: [] as Array<Record<string, any>>,
-    decisionWrites: 0,
-    /** How many decision writes fail before one is answered. */
-    decisionFailures: 0,
     authorizedInputs: new Map<string, unknown>(),
     pingAcknowledged: true,
     refuseAuthorization: false,
@@ -113,37 +105,6 @@ vi.mock("../../../clients/dataClient", () => ({
 
 vi.mock("../../../clients/serviceClients", () => ({
   projectsClient: { cancelAgentOperationInput: vi.fn() },
-  suggestionsClient: {
-    recordSuggestionDecision: vi.fn(async (request: any) => {
-      platform.state.decisionWrites += 1;
-      if (platform.state.decisionFailures > 0) {
-        platform.state.decisionFailures -= 1;
-        throw platform.httpError(503, "Service unavailable");
-      }
-      const {
-        type,
-        suggestionId,
-        suggestionDecisionRequestDto: body,
-      } = request;
-      const existing = platform.state.decisions.find(
-        (decision) => decision.type === type && decision.id === suggestionId,
-      );
-      if (existing) {
-        return { data: { data: existing } };
-      }
-      const recorded = {
-        id: suggestionId,
-        type,
-        accepted: body.accepted,
-        decidedBy: "user-1",
-        createdAt: new Date().toISOString(),
-        sourceConversationId: body.sourceConversationId,
-        metadata: body.metadata,
-      };
-      platform.state.decisions.push(recorded);
-      return { data: { data: recorded } };
-    }),
-  },
   machinesClient: {
     listMachines: vi.fn(async () => ({
       data: { data: { machines: [platform.state.machine] } },
@@ -222,6 +183,22 @@ vi.mock("../../../clients/serviceClients", () => ({
         message: "The CLI refused to start the run.",
       };
       platform.state.operations.set(dto.operationId, operation);
+      // The platform records the card as part of accepting the start.
+      if (dto.sourceCard && platform.state.startState === "SUCCEEDED") {
+        platform.state.decisions.push({
+          id: `review-finding-session:${dto.agentSessionId}`,
+          type: "review_finding_session",
+          accepted: true,
+          decidedBy: "user-1",
+          createdAt: new Date().toISOString(),
+          sourceConversationId: dto.sourceCard.conversationId,
+          metadata: {
+            kind: dto.sourceCard.kind,
+            agentSessionId: dto.agentSessionId,
+            subjects: [dto.sourceCard.subject],
+          },
+        });
+      }
       if (platform.state.loseStartResponse) {
         throw new Error("Network Error");
       }
@@ -497,9 +474,6 @@ describe("Starting a Quick session from a Review finding", () => {
     platform.state.events.length = 0;
     platform.state.starts.length = 0;
     platform.state.decisions.length = 0;
-    platform.state.decisionWrites = 0;
-    platform.state.decisionFailures = 0;
-    reviewFindingSessionOutbox.reload();
     setMachineCapabilityCatalogState(MACHINE_ID, {
       status: "ready",
       catalog: TEST_CAPABILITY_CATALOG,
@@ -536,7 +510,7 @@ describe("Starting a Quick session from a Review finding", () => {
     await finished();
     expect(platform.state.events).toEqual([]);
     expect(platform.state.sessions.size).toBe(1);
-    expect(platform.state.decisionWrites).toBe(0);
+    expect(platform.state.decisions).toEqual([]);
   });
 
   it("starts in a worktree attached after the reviewed session launched", async () => {
@@ -739,7 +713,7 @@ describe("Starting a Quick session from a Review finding", () => {
     expect(screen.getByTestId("review-finding-session-notes")).toHaveValue(
       "Only touch paging.",
     );
-    expect(platform.state.decisionWrites).toBe(0);
+    expect(platform.state.decisions).toEqual([]);
 
     platform.state.startState = "SUCCEEDED";
     await submit();
@@ -917,10 +891,7 @@ describe("Returning to a session started from a Review finding", () => {
       loseStartResponse: false,
       loseConversationResponse: false,
       operationReadFails: false,
-      decisionWrites: 0,
-      decisionFailures: 0,
     });
-    reviewFindingSessionOutbox.reload();
     platform.state.sessions.clear();
     platform.state.sessions.set(REVIEWED_ID, reviewedSession());
     platform.state.operations.clear();
@@ -960,7 +931,7 @@ describe("Returning to a session started from a Review finding", () => {
       }),
     ]);
     expect(
-      within(await findingCard(1)).queryByTestId("review-finding-started"),
+      within(await findingCard(1)).queryByTestId("review-finding-open-session"),
     ).not.toBeInTheDocument();
     first.unmount();
 
@@ -970,10 +941,16 @@ describe("Returning to a session started from a Review finding", () => {
     expect(
       await within(reloaded).findByTestId("review-finding-open-session"),
     ).toHaveAttribute("href", expect.stringContaining("session-new"));
+    // "Open session" took the start button's place; another is behind the menu.
     expect(
-      within(reloaded).getByRole("button", {
-        name: "Start a Quick session from this finding",
-      }),
+      within(reloaded).queryByTestId("review-finding-start-session"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      await within(reloaded).findByTestId("review-finding-session-actions"),
+    );
+    fireEvent.click(await screen.findByTestId("review-finding-start-another"));
+    expect(
+      await screen.findByTestId("review-finding-session-finding"),
     ).toBeInTheDocument();
   });
 
@@ -985,14 +962,12 @@ describe("Returning to a session started from a Review finding", () => {
     open();
 
     const card = await findingCard(1);
-    const started = await within(card).findByTestId("review-finding-started");
-    expect(started).toHaveAttribute("data-count", "2");
+    fireEvent.click(
+      await within(card).findByRole("button", { name: "Open session" }),
+    );
     expect(
-      await within(card).findByRole("button", {
-        name: "Start a Quick session from this finding",
-      }),
+      await screen.findByTestId("review-finding-start-another"),
     ).toBeInTheDocument();
-    fireEvent.click(started);
 
     const choices = await screen.findAllByTestId(
       "review-finding-started-session",
@@ -1005,232 +980,7 @@ describe("Returning to a session started from a Review finding", () => {
     );
 
     expect(
-      within(await findingCard(2)).queryByTestId("review-finding-started"),
+      within(await findingCard(2)).queryByTestId("review-finding-open-session"),
     ).not.toBeInTheDocument();
-  });
-
-  describe("when the link cannot be saved at once", () => {
-    const PREFIX = reviewFindingSessionStorageKey("");
-    const pendingKey = reviewFindingSessionStorageKey(
-      "review-finding-session:session-new",
-    );
-    let spies: { mockRestore: () => void }[] = [];
-    afterEach(() => {
-      for (const spy of spies) {
-        spy.mockRestore();
-      }
-      spies = [];
-    });
-
-    const expectOneLinkOnSecondFinding = async () => {
-      const card = await findingCard(2);
-      expect(
-        await within(card).findByTestId("review-finding-open-session"),
-      ).toHaveAttribute("href", expect.stringContaining("session-new"));
-      expect(
-        within(card).queryByTestId("review-finding-session-record-error"),
-      ).not.toBeInTheDocument();
-    };
-
-    it("links the session after a reload that interrupts the retry, with one record and no second launch", async () => {
-      platform.state.decisionFailures = 1;
-      const first = open();
-      await openWindow(1);
-      await submit();
-      await finished();
-      // The session opened even though the link is not saved yet.
-      expect(screen.getByTestId("path")).toHaveTextContent(
-        "resolve-agent-session-by-id/session-new",
-      );
-      await waitFor(() => expect(platform.state.decisionWrites).toBe(1));
-      expect(platform.state.decisions).toEqual([]);
-      expect(localStorage.getItem(pendingKey)).not.toBeNull();
-
-      // Reload while the retry is still waiting.
-      first.unmount();
-      reviewFindingSessionOutbox.reload();
-      open();
-
-      await expectOneLinkOnSecondFinding();
-      // Let the retry the reload abandoned come due, too.
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      expect(platform.state.decisionWrites).toBe(2);
-      expect(platform.state.decisions).toEqual([
-        expect.objectContaining({
-          id: "review-finding-session:session-new",
-          sourceConversationId: REVIEWED_CONVERSATION_ID,
-          metadata: {
-            kind: "REVIEW_FINDING_SESSION",
-            agentSessionId: "session-new",
-            subjects: [{ kind: "review_finding", id: "review-report:2" }],
-          },
-        }),
-      ]);
-      expect(created()).toBe(1);
-      expect(platform.state.starts).toHaveLength(1);
-      expect(localStorage.getItem(pendingKey)).toBeNull();
-    }, 20000);
-
-    it("shows an error on the finding after every attempt fails, keeps it across a reload, and links on Try again", async () => {
-      platform.state.decisionFailures = 4;
-      const first = open();
-      await openWindow(1);
-      await submit();
-      await finished();
-
-      const error = await within(await findingCard(2)).findByTestId(
-        "review-finding-session-record-error",
-        {},
-        { timeout: 10000 },
-      );
-      expect(error).toHaveAttribute("data-agent-session-id", "session-new");
-      expect(platform.state.decisionWrites).toBe(4);
-      expect(
-        within(await findingCard(1)).queryByTestId(
-          "review-finding-session-record-error",
-        ),
-      ).not.toBeInTheDocument();
-      // The start button stays available next to the error.
-      expect(
-        within(await findingCard(2)).getByRole("button", {
-          name: "Start a Quick session from this finding",
-        }),
-      ).toBeInTheDocument();
-
-      first.unmount();
-      reviewFindingSessionOutbox.reload();
-      open();
-      const kept = await within(await findingCard(2)).findByTestId(
-        "review-finding-session-record-error",
-      );
-      // A failed entry waits for the person; reopening does not retry it.
-      expect(platform.state.decisionWrites).toBe(4);
-
-      fireEvent.click(
-        within(kept).getByTestId("review-finding-session-record-retry"),
-      );
-      await expectOneLinkOnSecondFinding();
-      expect(platform.state.decisions).toHaveLength(1);
-      expect(created()).toBe(1);
-      expect(localStorage.getItem(pendingKey)).toBeNull();
-    }, 30000);
-
-    it("drops a link on Dismiss without recording it", async () => {
-      platform.state.decisionFailures = 4;
-      open();
-      await openWindow(1);
-      await submit();
-      await finished();
-      const error = await within(await findingCard(2)).findByTestId(
-        "review-finding-session-record-error",
-        {},
-        { timeout: 10000 },
-      );
-
-      fireEvent.click(
-        within(error).getByTestId("review-finding-session-record-dismiss"),
-      );
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("review-finding-session-record-error"),
-        ).not.toBeInTheDocument(),
-      );
-      expect(localStorage.getItem(pendingKey)).toBeNull();
-      expect(platform.state.decisions).toEqual([]);
-      expect(
-        within(await findingCard(2)).queryByTestId("review-finding-started"),
-      ).not.toBeInTheDocument();
-    }, 30000);
-
-    it("still opens the session and links it when storage is full", async () => {
-      const originalSetItem = Storage.prototype.setItem;
-      const setItem = vi.spyOn(Storage.prototype, "setItem");
-      setItem.mockImplementation(function (
-        this: Storage,
-        key: string,
-        value: string,
-      ) {
-        if (key.startsWith(PREFIX)) {
-          throw new DOMException(
-            "The quota has been exceeded.",
-            "QuotaExceededError",
-          );
-        }
-        originalSetItem.call(this, key, value);
-      });
-      const errors = vi.spyOn(log, "error");
-      spies.push(setItem, errors);
-      open();
-      await openWindow(1);
-      await submit();
-      await finished();
-
-      expect(screen.getByTestId("path")).toHaveTextContent(
-        "resolve-agent-session-by-id/session-new",
-      );
-      await expectOneLinkOnSecondFinding();
-      expect(errors).toHaveBeenCalledWith(
-        "ui",
-        "review_finding_session.storage_failed",
-        expect.objectContaining({
-          operation: "write",
-          storageKey: pendingKey,
-          cause: expect.stringContaining("QuotaExceededError"),
-        }),
-      );
-    });
-
-    it("links a valid stored session next to a malformed one, and leaves the malformed one alone", async () => {
-      const valid = {
-        key: "review-finding-session:session-stored",
-        organizationId: ORGANIZATION_ID,
-        conversationId: REVIEWED_CONVERSATION_ID,
-        reportId: "review-report",
-        position: 1,
-        agentSessionId: "session-stored",
-        failed: false,
-      };
-      const malformedKey = reviewFindingSessionStorageKey(
-        "review-finding-session:session-broken",
-      );
-      const malformed = JSON.stringify({
-        ...valid,
-        key: "review-finding-session:session-broken",
-        agentSessionId: "session-broken",
-        position: "first",
-      });
-      localStorage.setItem(malformedKey, malformed);
-      localStorage.setItem(
-        reviewFindingSessionStorageKey(valid.key),
-        JSON.stringify(valid),
-      );
-      platform.state.sessions.set("session-stored", {
-        id: "session-stored",
-        projectId: PROJECT_ID,
-        title: "Stored session",
-      });
-      const errors = vi.spyOn(log, "error");
-      spies.push(errors);
-      reviewFindingSessionOutbox.reload();
-
-      open();
-      const card = await findingCard(1);
-      expect(
-        await within(card).findByTestId("review-finding-open-session"),
-      ).toHaveAttribute("href", expect.stringContaining("session-stored"));
-      expect(platform.state.decisions.map(({ id }) => id)).toEqual([
-        "review-finding-session:session-stored",
-      ]);
-      expect(errors).toHaveBeenCalledWith(
-        "ui",
-        "review_finding_session.stored_entry_skipped",
-        expect.objectContaining({
-          storageKey: malformedKey,
-          code: "REVIEW_FINDING_SESSION_STORED_ENTRY_INVALID",
-        }),
-      );
-      expect(localStorage.getItem(malformedKey)).toBe(malformed);
-      expect(created()).toBe(0);
-    });
   });
 });

@@ -27,6 +27,15 @@ const discuss = z
     initialValue: z.string().optional(),
     /** Message sent automatically ahead of the user's own text, shown read-only. */
     contextPreview: z.string().optional(),
+    /** The uncertainty card to remember the started session on. */
+    uncertaintyCard: z
+      .object({
+        conversationId: z.string().min(1),
+        suggestionId: z.string().min(1),
+        sourceMessageId: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 const reviewFinding = z
@@ -169,7 +178,14 @@ export function persistentModalIdentity(
   const prefix = `${request.organizationId}:${request.projectId}:${request.type}`;
   switch (request.type) {
     case "discuss":
-      return `${prefix}:${request.entityType}:${request.entityId}`;
+      return [
+        prefix,
+        request.entityType,
+        request.entityId,
+        ...(request.uncertaintyCard
+          ? [request.uncertaintyCard.suggestionId]
+          : []),
+      ].join(":");
     case "reviewFinding":
       return `${prefix}:${request.reportId}:${request.findingPosition}`;
     case "triage":

@@ -4,8 +4,10 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { usePathService } from "../../contexts/PathServiceContext";
+import type { StartRunSourceCard } from "../../api";
 import { reconcileAcceptedAgentLaunch } from "../../data/agentLaunchReconciliation";
 import { agentSessionQueryOptions } from "../../data/collections/agentSessions";
+import { refreshConversation } from "../../data/graphql/conversationCache";
 import { log } from "../../utils/logger";
 import type { AgentSessionLaunchResult } from "../AgentSession/operations/launchAgentSession";
 import { useLaunchAgentSession } from "../AgentSession/operations/useLaunchAgentSession";
@@ -40,6 +42,7 @@ export const useFollowOnSessionStart = ({
   copy,
   logEvent,
   logContext,
+  sourceCard,
   onStarted,
 }: {
   organizationId: string;
@@ -49,6 +52,8 @@ export const useFollowOnSessionStart = ({
   logEvent: string;
   /** What identifies this window in every log line. */
   logContext: Record<string, unknown>;
+  /** The card the session is started from, which then shows it. */
+  sourceCard?: StartRunSourceCard;
   /** Called once a session has started, before it opens. */
   onStarted: (agentSessionId: string) => void;
 }): UseFollowOnSessionStartResult => {
@@ -89,6 +94,9 @@ export const useFollowOnSessionStart = ({
       agentSessionId: sessionId,
       conversationId: result.conversationId,
     });
+    if (sourceCard) {
+      void refreshConversation(graphqlClient, sourceCard.conversationId);
+    }
     onStarted(sessionId);
     navigate(
       pathService.agentSession({ projectId, agentSessionId: sessionId }),
@@ -154,7 +162,7 @@ export const useFollowOnSessionStart = ({
     finish(
       await launcher.launch(
         { machineId: place.machineId, prompt: shown.prompt },
-        binding,
+        { ...binding, ...(sourceCard ? { sourceCard } : {}) },
       ),
     );
   };

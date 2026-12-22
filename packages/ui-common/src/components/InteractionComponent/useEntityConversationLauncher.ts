@@ -1,3 +1,4 @@
+import { useApolloClient } from "@apollo/client/react";
 import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -12,6 +13,7 @@ import {
   type RunCreatePayloadEntityConversation,
   type RunCreatePayloadExternalRecordAgent,
 } from "../../api";
+import { refreshConversation } from "../../data/graphql/conversationCache";
 import { useCreateAgentSession } from "../../data/hooks/useCreateAgentSession";
 import { useCreateAgentSessionConversation } from "../../data/hooks/useCreateAgentSessionConversation";
 import { toOpenApiProjectId } from "../../clients/contractIdentifierAdapters";
@@ -20,6 +22,7 @@ import { usePathService } from "../../contexts";
 import { getErrorMessage } from "../../utils/errorUtils";
 import { getWorkflowAboutTypeForEntityType } from "../../utils/agentSessionUtils";
 import { buildRunEntityReference } from "../AgentSession/runEntityReference";
+import type { StartRunSourceCard } from "../../api";
 import type { LineageContext } from "./types";
 import {
   worktreeFor,
@@ -62,17 +65,15 @@ export interface EntityConversationLaunchError {
 
 export interface EntityConversationLaunchInput extends GraphConversationLaunchInput {
   context: LineageContext;
-  /**
-   * Called with the created Agent Session id once the start succeeded, before
-   * navigation. A failed or cancelled start never calls it.
-   */
-  onLaunched?: (agentSessionId: string) => void;
+  /** The card the session is started from, which then shows it. */
+  sourceCard?: StartRunSourceCard;
 }
 
 export const useEntityConversationLauncher = ({
   organizationId,
   projectId,
 }: UseEntityConversationLauncherInput): UseEntityConversationLauncherResult => {
+  const apolloClient = useApolloClient();
   const navigate = useNavigate();
   const pathService = usePathService();
   const [isLoading, setIsLoading] = useState(false);
@@ -113,7 +114,7 @@ export const useEntityConversationLauncher = ({
       disableCodexSystemPrompt,
       sessionMethod,
       projectModeSelection,
-      onLaunched,
+      sourceCard,
     }: EntityConversationLaunchInput): Promise<boolean> => {
       setIsLoading(true);
       setError(null);
@@ -319,6 +320,7 @@ export const useEntityConversationLauncher = ({
                     ...worktreeFor(servicePlaceChoices),
                   }
                 : {}),
+              ...(sourceCard ? { sourceCard } : {}),
               initialMessage: { role: MessageType.User },
             },
           });
@@ -340,7 +342,9 @@ export const useEntityConversationLauncher = ({
           return false;
         }
 
-        onLaunched?.(session.id);
+        if (sourceCard) {
+          void refreshConversation(apolloClient, sourceCard.conversationId);
+        }
 
         navigate(
           pathService.entityConversation({
@@ -363,6 +367,7 @@ export const useEntityConversationLauncher = ({
       }
     },
     [
+      apolloClient,
       interactionAccessResolver,
       navigate,
       organizationId,

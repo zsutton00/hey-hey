@@ -17,6 +17,7 @@ import { ConversationController } from '../conversation.controller';
 import { AgentSessionService } from '../../services/agent-session.service';
 import { EvalRunService } from '../../services/eval-runs/eval-run.service';
 import { ProposalAgentFixService } from '../../services/proposal/proposal-agent-fix.service';
+import { SuggestionDecisionService } from '../../services/suggestion-decision.service';
 import { ProjectReportLaunchService } from '../../services/project-reports/project-report-launch.service';
 import { ConversationService } from '../../services/conversation.service';
 import { MessageService } from '../../services/message.service';
@@ -271,6 +272,10 @@ describe('ConversationController', () => {
         {
           provide: ProposalAgentFixService,
           useValue: { assertStartRun: jest.fn().mockResolvedValue(false) },
+        },
+        {
+          provide: SuggestionDecisionService,
+          useValue: new SuggestionDecisionService({} as never),
         },
         {
           provide: ExecutionGrantService,
@@ -813,7 +818,9 @@ describe('ConversationController', () => {
     const ownerUserId = callerUserId;
     const otherUserId = 'other-user-id' as UserId;
 
-    const buildRequestDto = (): ConversationStartRunRequestDto => {
+    const buildRequestDto = (
+      overrides: Partial<ConversationStartRunRequestDto> = {},
+    ): ConversationStartRunRequestDto => {
       const request = {
         attachments: [],
         operationId: '55555555-5555-4555-8555-555555555555',
@@ -854,6 +861,7 @@ describe('ConversationController', () => {
         worktree: { enabled: true, branch: 'feature/worktree-run' },
         agentSessionId: 'agent-session-uuid',
         machineId: statusMachineId,
+        ...overrides,
       } satisfies Omit<ConversationStartRunRequestDto, 'operationFingerprint'>;
       return {
         ...request,
@@ -942,6 +950,50 @@ describe('ConversationController', () => {
       expect(
         executionGrantService.assertInteractiveAuthorized,
       ).not.toHaveBeenCalled();
+    });
+
+    it('records the card a session is started from as part of accepting the start', async () => {
+      jest
+        .spyOn(conversationService, 'getConversationFromAdapter')
+        .mockResolvedValue(mockConversation);
+      jest
+        .spyOn(conversationService, 'getOwnerUserId')
+        .mockResolvedValue(ownerUserId);
+      const upsert = jest.fn();
+
+      await startConversationRun(
+        testIds.project,
+        testIds.conversation,
+        testIds.organization,
+        callerUserId,
+        buildRequestDto({
+          sourceCard: {
+            kind: 'REVIEW_FINDING_SESSION',
+            conversationId: 'reviewed-conversation' as ConversationId,
+            subject: { kind: 'review_finding', id: 'report-id:2' },
+          },
+        }),
+      );
+      const [submission] =
+        agentOperationSubmission.submitPrepared.mock.calls[0]!;
+      expect(upsert).not.toHaveBeenCalled();
+      await submission.onSubmittedInTx!({ suggestionDecision: { upsert } });
+
+      expect(upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            type: 'review_finding_session',
+            suggestionId: 'review-finding-session:agent-session-uuid',
+            sourceConversationId: 'reviewed-conversation',
+            decidedBy: callerUserId,
+            metadata: {
+              kind: 'REVIEW_FINDING_SESSION',
+              agentSessionId: 'agent-session-uuid',
+              subjects: [{ kind: 'review_finding', id: 'report-id:2' }],
+            },
+          }),
+        }),
+      );
     });
 
     describe('project report launch', () => {

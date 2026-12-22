@@ -3300,6 +3300,8 @@ ConversationStartRunRequestDto:
             all reuse scope from persisted grant state.
         worktree:
           $ref: "#/StartRunWorktree"
+        sourceCard:
+          $ref: "./suggestions.yaml#/StartRunSourceCard"
         initialMessage:
           type: object
           required:

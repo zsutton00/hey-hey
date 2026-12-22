@@ -20,8 +20,6 @@ import { ReportProposedUpdates } from "../ReportProposedUpdates";
 
 const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
-  mutate: vi.fn(),
-  refresh: vi.fn(),
   decisions: {} as Record<string, SuggestionDecisionResponseDto>,
 }));
 
@@ -38,16 +36,6 @@ vi.mock("../ConversationContext", () => ({
 }));
 vi.mock("../../../../contexts/ModalContext", () => ({
   useModal: () => ({ openModal: vi.fn() }),
-}));
-vi.mock("../../../../data/graphql/conversationCache", () => ({
-  refreshConversation: mocks.refresh,
-}));
-vi.mock("@apollo/client/react", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useApolloClient: () => ({}),
-}));
-vi.mock("../../../../data/hooks/useSuggestionDecision", () => ({
-  useSuggestionDecision: () => ({ mutate: mocks.mutate }),
 }));
 vi.mock("../../../../contexts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -199,17 +187,6 @@ describe("ReportProposedUpdates", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.decisions = {};
-    mocks.refresh.mockResolvedValue(undefined);
-    mocks.mutate.mockImplementation(
-      async (variables: {
-        suggestionId: string;
-        metadata: { agentSessionId: string };
-      }) =>
-        storedDecision(
-          variables.suggestionId,
-          variables.metadata.agentSessionId,
-        ),
-    );
   });
 
   it.each(["light", "dark"] as const)(
@@ -306,18 +283,12 @@ describe("ReportProposedUpdates", () => {
     }
   });
 
-  it("starts a discussion about only that update and records it after launch succeeds", async () => {
-    mocks.launch.mockImplementation(
-      async (input: { onLaunched?: (id: string) => void }) => {
-        expect(mocks.mutate).not.toHaveBeenCalled();
-        input.onLaunched?.("session-new");
-        return true;
-      },
-    );
+  it("starts a discussion about only that update and names its card", async () => {
+    mocks.launch.mockResolvedValue(true);
     const user = userEvent.setup();
     renderCards(structuredPayload);
 
-    const [first, second] = screen.getAllByTestId("proposed-update-card");
+    const [first] = screen.getAllByTestId("proposed-update-card");
     await user.click(within(first).getByTestId("proposed-update-discuss"));
 
     const launchInput = mocks.launch.mock.calls[0][0];
@@ -330,62 +301,27 @@ describe("ReportProposedUpdates", () => {
     );
     expect(launchInput.prompt).not.toContain("Record the started state");
 
-    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
-    expect(mocks.mutate.mock.calls[0][0]).toMatchObject({
-      organizationId: "org-1",
-      type: "project_assistant_update",
-      accepted: true,
-      sourceConversationId: "conversation-1",
+    expect(launchInput.sourceCard).toEqual({
+      kind: "PROJECT_ASSISTANT_UPDATE",
+      conversationId: "conversation-1",
+      suggestionId: expect.any(String),
       sourceMessageId: "message-1",
-      metadata: {
-        kind: "PROJECT_ASSISTANT_UPDATE",
-        agentSessionId: "session-new",
-      },
     });
-    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
-
-    expect(
-      await within(first).findByTestId("proposed-update-started"),
-    ).toHaveTextContent("Discussion started");
-    expect(
-      within(first).getByTestId("proposed-update-session-link"),
-    ).toHaveAttribute("href", "/projects/project-1/sessions/session-new");
-    expect(within(second).getByTestId("proposed-update-discuss")).toBeEnabled();
-  });
-
-  it("records nothing and keeps the action when the launch fails or is cancelled", async () => {
-    mocks.launch.mockResolvedValue(false);
-    const user = userEvent.setup();
-    renderCards(structuredPayload);
-
-    const [first] = screen.getAllByTestId("proposed-update-card");
-    await user.click(within(first).getByTestId("proposed-update-discuss"));
-
-    expect(mocks.mutate).not.toHaveBeenCalled();
-    expect(within(first).getByTestId("proposed-update-discuss")).toBeEnabled();
-    expect(within(first).queryByTestId("proposed-update-started")).toBeNull();
   });
 
   it("shows a stored start on the recorded update only, and every action on an older conversation", async () => {
+    mocks.launch.mockResolvedValue(true);
     const user = userEvent.setup();
-    mocks.launch.mockResolvedValue(false);
 
     // Older conversation: nothing stored for these updates.
     const older = renderCards(structuredPayload);
     expect(screen.getAllByTestId("proposed-update-discuss")).toHaveLength(2);
-    // Capture the keys the first load used by recording through the UI.
-    mocks.launch.mockImplementationOnce(
-      async (input: { onLaunched?: (id: string) => void }) => {
-        input.onLaunched?.("session-stored");
-        return true;
-      },
-    );
     await user.click(screen.getAllByTestId("proposed-update-discuss")[0]);
-    await waitFor(() => expect(mocks.mutate).toHaveBeenCalled());
-    const storedKey = mocks.mutate.mock.calls[0][0].suggestionId as string;
+    const storedKey = mocks.launch.mock.calls[0][0].sourceCard
+      .suggestionId as string;
     older.unmount();
 
-    // Reload (another member): only the recorded update shows its session.
+    // The platform recorded the start: only that update shows its session.
     mocks.decisions = {
       [storedKey]: storedDecision(storedKey, "session-stored"),
     };
@@ -397,41 +333,6 @@ describe("ReportProposedUpdates", () => {
     ).toHaveAttribute("href", "/projects/project-1/sessions/session-stored");
     expect(within(first).queryByTestId("proposed-update-discuss")).toBeNull();
     expect(within(second).getByTestId("proposed-update-discuss")).toBeEnabled();
-  });
-
-  it("keeps the started link and retries only the save, without launching again", async () => {
-    mocks.launch.mockImplementation(
-      async (input: { onLaunched?: (id: string) => void }) => {
-        input.onLaunched?.("session-new");
-        return true;
-      },
-    );
-    mocks.mutate.mockRejectedValueOnce(new Error("network"));
-    const user = userEvent.setup();
-    renderCards(structuredPayload);
-
-    const [first] = screen.getAllByTestId("proposed-update-card");
-    await user.click(within(first).getByTestId("proposed-update-discuss"));
-
-    expect(
-      await within(first).findByTestId("proposed-update-save-failed"),
-    ).toBeInTheDocument();
-    expect(
-      within(first).getByTestId("proposed-update-session-link"),
-    ).toHaveAttribute("href", "/projects/project-1/sessions/session-new");
-
-    await user.click(within(first).getByTestId("proposed-update-retry-save"));
-
-    await waitFor(() =>
-      expect(
-        within(first).queryByTestId("proposed-update-save-failed"),
-      ).toBeNull(),
-    );
-    expect(mocks.launch).toHaveBeenCalledTimes(1);
-    expect(mocks.mutate).toHaveBeenCalledTimes(2);
-    expect(mocks.mutate.mock.calls[1][0].suggestionId).toBe(
-      mocks.mutate.mock.calls[0][0].suggestionId,
-    );
   });
 
   it("keeps updates in the report body unless the conversation opts into cards", () => {
@@ -493,13 +394,8 @@ describe("ReportProposedUpdates", () => {
     expect(keys[0].startsWith("message-1:update:report-1:")).toBe(true);
   });
 
-  it("keeps the same update in two reports on one message independent", async () => {
-    mocks.launch.mockImplementation(
-      async (input: { onLaunched?: (id: string) => void }) => {
-        input.onLaunched?.("session-first-report");
-        return true;
-      },
-    );
+  it("keys the same update in two reports on one message independently", async () => {
+    mocks.launch.mockResolvedValue(true);
     const user = userEvent.setup();
     const secondReport = { ...buildReport(structuredPayload), id: "report-2" };
     render(
@@ -517,17 +413,11 @@ describe("ReportProposedUpdates", () => {
     const cards = screen.getAllByTestId("proposed-update-card");
     expect(cards).toHaveLength(4);
     await user.click(within(cards[0]).getByTestId("proposed-update-discuss"));
+    await user.click(within(cards[2]).getByTestId("proposed-update-discuss"));
 
-    expect(
-      await within(cards[0]).findByTestId("proposed-update-started"),
-    ).toBeInTheDocument();
-    expect(
-      within(cards[2]).getByTestId("proposed-update-discuss"),
-    ).toBeEnabled();
-    expect(
-      within(cards[2]).queryByTestId("proposed-update-started"),
-    ).toBeNull();
-    expect(mocks.mutate).toHaveBeenCalledTimes(1);
-    expect(Object.keys(mocks.decisions)).toHaveLength(1);
+    const [first, second] = mocks.launch.mock.calls.map(
+      ([input]) => input.sourceCard.suggestionId,
+    );
+    expect(first).not.toBe(second);
   });
 });

@@ -3,10 +3,7 @@ import type { ReportDto } from "../../api";
 import { useModal, type ModalContextValue } from "../../contexts/ModalContext";
 import { log } from "../../utils/logger";
 import type { StartedSession } from "../FollowOnSession/StartedSessions";
-import {
-  useReviewFindingSessions,
-  type UnsavedFindingSession,
-} from "./reviewFindingSessions";
+import { useReviewFindingSessions } from "./reviewFindingSessions";
 import { useReviewedSession } from "./useReviewedSession";
 
 export interface SelectedFinding {
@@ -22,10 +19,6 @@ export interface StartedFindingSessions {
   organizationId: string;
   projectId: string;
   sessionsFor: (position: number) => StartedSession[];
-  /** Started sessions whose link to this finding could not be saved. */
-  unsavedFor: (position: number) => UnsavedFindingSession[];
-  retry: (key: string) => void;
-  dismiss: (key: string) => void;
 }
 
 export interface FindingOffer {
@@ -82,7 +75,7 @@ const ConfirmedOffer: React.FC<{
   children: Children;
 }> = ({ report, source, modal, children }) => {
   const reviewed = useReviewedSession(source);
-  const { sessionsFor, unsavedFor, retry, dismiss } = useReviewFindingSessions({
+  const { sessionsFor } = useReviewFindingSessions({
     ...source,
     reportId: report.id,
   });
@@ -106,9 +99,6 @@ const ConfirmedOffer: React.FC<{
       organizationId: source.organizationId,
       projectId: source.projectId,
       sessionsFor,
-      unsavedFor,
-      retry,
-      dismiss,
     },
   });
 };

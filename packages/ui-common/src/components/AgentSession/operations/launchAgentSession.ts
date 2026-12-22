@@ -2,6 +2,7 @@ import type {
   AgentSessionConfig,
   AgentSessionDto,
   ConversationStartRunRequestDtoProviderEnum,
+  StartRunSourceCard,
   CreateAgentSessionConversationDto,
   CreateAgentSessionConversationResponseDto,
   CreateAgentSessionDto,
@@ -59,6 +60,8 @@ export interface AgentSessionLaunchBinding {
    * places in `runtime.config`.
    */
   places?: LaunchPlaces;
+  /** The card this session is started from; the platform records it there. */
+  sourceCard?: StartRunSourceCard;
   conversation:
     | { kind: "new"; body: CreateAgentSessionConversationDto }
     | { kind: "existingWorkflow"; conversationId: string; workflowId: string };
@@ -214,6 +217,7 @@ const buildIntent = (
     ...(places?.servicePlaceChoices?.length
       ? { servicePlaceChoices: places.servicePlaceChoices }
       : {}),
+    ...(binding.sourceCard ? { sourceCard: binding.sourceCard } : {}),
     contextMetadata: buildContextMetadata(binding, session.id),
   };
 };

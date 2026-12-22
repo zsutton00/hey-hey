@@ -3,6 +3,7 @@ import type { Theme } from "@mui/material/styles";
 import React from "react";
 import type { AgentUncertaintySystemMessageData } from "../../api";
 import { ConversationCard, DiscussCircleControl } from "../Conversation/Card";
+import { OpenSessionControl } from "../Conversation/Card/OpenSessionControl";
 import { renderInlineMentions } from "../SmarterTextAreaCard/renderInlineMentions";
 import { NEEDS_YOUR_ANSWER_LABEL } from "./QuestionFrame";
 
@@ -98,6 +99,8 @@ export interface UncertaintyItemProps {
   showAnswerBand?: boolean;
   /** Shows a Discuss control on non-question cards; the host opens the conversation. */
   onDiscuss?: () => void;
+  /** Set once a session has started; replaces the Discuss control. */
+  openSessionPath?: string;
   children?: React.ReactNode;
 }
 
@@ -108,6 +111,7 @@ export const UncertaintyItem: React.FC<UncertaintyItemProps> = ({
   testId,
   showAnswerBand = true,
   onDiscuss,
+  openSessionPath,
   children,
 }) => {
   if (category === "question") {
@@ -164,7 +168,12 @@ export const UncertaintyItem: React.FC<UncertaintyItemProps> = ({
       lead={
         <>
           {renderInlineMentions(statement)}
-          {onDiscuss ? (
+          {openSessionPath ? (
+            <OpenSessionControl
+              testId="uncertainty-open-session"
+              to={openSessionPath}
+            />
+          ) : onDiscuss ? (
             <DiscussCircleControl
               label="Discuss this uncertainty"
               testId="uncertainty-discuss-control"

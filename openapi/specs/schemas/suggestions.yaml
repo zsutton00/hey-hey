@@ -21,6 +21,7 @@ SuggestionType:
     - project_assistant_update
     - follow_up_discussion
     - review_finding_session
+    - uncertainty_session
 
 CreateSuggestedTaskRequestDto:
   type: object
@@ -118,6 +119,7 @@ SuggestionDecisionMetadata:
     - $ref: "#/ProjectAssistantUpdateDecisionMetadata"
     - $ref: "#/FollowUpDiscussionDecisionMetadata"
     - $ref: "#/ReviewFindingSessionDecisionMetadata"
+    - $ref: "#/UncertaintySessionDecisionMetadata"
   discriminator:
     propertyName: kind
     mapping:
@@ -128,6 +130,7 @@ SuggestionDecisionMetadata:
       PROJECT_ASSISTANT_UPDATE: "#/ProjectAssistantUpdateDecisionMetadata"
       FOLLOW_UP_DISCUSSION: "#/FollowUpDiscussionDecisionMetadata"
       REVIEW_FINDING_SESSION: "#/ReviewFindingSessionDecisionMetadata"
+      UNCERTAINTY_SESSION: "#/UncertaintySessionDecisionMetadata"
 
 CreateSuggestedTaskDecisionMetadata:
   type: object
@@ -253,6 +256,94 @@ ReviewFindingSessionDecisionMetadata:
       description: The one finding the session was started from.
       items:
         $ref: "#/DecisionSubject"
+
+UncertaintySessionDecisionMetadata:
+  type: object
+  description: >-
+    The session started to discuss one uncertainty. Recorded only after the
+    session launched, on the conversation that showed the card. The suggestion
+    id names the card: `uncertainty:<messageId>`, or
+    `uncertainty:<reportId>:<index>` for one in a saved report.
+  required:
+    - kind
+    - agentSessionId
+  properties:
+    kind:
+      type: string
+      enum: [UNCERTAINTY_SESSION]
+    agentSessionId:
+      $ref: "./common.yaml#/AgentSessionId"
+
+StartRunSourceCard:
+  description: >-
+    The card a session is being started from. The server records the started
+    session on it in the same transaction that accepts the start.
+  oneOf:
+    - $ref: "#/ReviewFindingSourceCard"
+    - $ref: "#/ProposedUpdateSourceCard"
+    - $ref: "#/UncertaintySourceCard"
+  discriminator:
+    propertyName: kind
+    mapping:
+      REVIEW_FINDING_SESSION: "#/ReviewFindingSourceCard"
+      PROJECT_ASSISTANT_UPDATE: "#/ProposedUpdateSourceCard"
+      UNCERTAINTY_SESSION: "#/UncertaintySourceCard"
+
+ReviewFindingSourceCard:
+  type: object
+  additionalProperties: false
+  required:
+    - kind
+    - conversationId
+    - subject
+  properties:
+    kind:
+      type: string
+      enum: [REVIEW_FINDING_SESSION]
+    conversationId:
+      $ref: "./common.yaml#/ConversationId"
+      description: The reviewed session's conversation.
+    subject:
+      $ref: "#/DecisionSubject"
+
+ProposedUpdateSourceCard:
+  type: object
+  additionalProperties: false
+  required:
+    - kind
+    - conversationId
+    - suggestionId
+    - sourceMessageId
+  properties:
+    kind:
+      type: string
+      enum: [PROJECT_ASSISTANT_UPDATE]
+    conversationId:
+      $ref: "./common.yaml#/ConversationId"
+    suggestionId:
+      type: string
+      minLength: 1
+    sourceMessageId:
+      $ref: "./common.yaml#/MessageId"
+
+UncertaintySourceCard:
+  type: object
+  additionalProperties: false
+  required:
+    - kind
+    - conversationId
+    - suggestionId
+  properties:
+    kind:
+      type: string
+      enum: [UNCERTAINTY_SESSION]
+    conversationId:
+      $ref: "./common.yaml#/ConversationId"
+    suggestionId:
+      type: string
+      minLength: 1
+    sourceMessageId:
+      $ref: "./common.yaml#/MessageId"
 
 ProposedInitiativeDecisionMetadata:
   type: object
