@@ -196,11 +196,6 @@ describe("FeatureSyncDecisionReport", () => {
     renderReport();
 
     const prefix = "feature-sync-decision-test-feature-sync-decision";
-    expect(screen.getByTestId(`${prefix}-summary`)).toHaveTextContent(
-      "Review the independent Feature Sync decisions.",
-    );
-    expect(screen.queryByTestId(`${prefix}-overview`)).not.toBeInTheDocument();
-
     const groups = screen.getAllByTestId(`${prefix}-group-card`);
     expect(groups).toHaveLength(2);
     expect(
@@ -411,16 +406,11 @@ describe("FeatureSyncDecisionReport", () => {
     });
 
     const prefix = "feature-sync-decision-test-feature-sync-decision";
-    const summary = screen.getByTestId(`${prefix}-summary`);
     const decisions = screen.getByTestId(`${prefix}-groups-list`);
     const notes = screen.getByTestId(`${prefix}-notes`);
     const guidance = screen.getByTestId(`${prefix}-free-form-guidance`);
     const submitButton = screen.getByTestId(`${prefix}-submit-button`);
 
-    expect(
-      summary.compareDocumentPosition(decisions) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
     expect(
       decisions.compareDocumentPosition(notes) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -518,7 +508,7 @@ describe("FeatureSyncDecisionReport", () => {
     expect(radios[4]).toBeChecked();
   });
 
-  it("renders the project-sync card shell with its header, chip and the decision title as lead", () => {
+  it("renders the project-sync card shell with its header and the decision title as lead", () => {
     const [firstGroup] = payload.decisionGroups;
     renderReport(undefined, { ...payload, decisionGroups: [firstGroup] });
 
@@ -529,7 +519,6 @@ describe("FeatureSyncDecisionReport", () => {
     expect(
       within(card).getByTestId("conversation-card-header"),
     ).toHaveTextContent("Project sync · Decision");
-    expect(within(card).getByText("Before implementation")).toBeInTheDocument();
     expect(
       within(card).getByTestId("conversation-card-lead"),
     ).toHaveTextContent("Reports presentation");
@@ -543,7 +532,7 @@ describe("FeatureSyncDecisionReport", () => {
       within(card)
         .getAllByTestId("conversation-card-section-label")
         .map((label) => label.textContent),
-    ).toEqual(["Overview", "Summary", "Affected", "Choose one"]);
+    ).toEqual(["Summary", "Affected", "Choose one"]);
     expect(screen.queryByText("Affected entities")).not.toBeInTheDocument();
   });
 
@@ -559,11 +548,6 @@ describe("FeatureSyncDecisionReport", () => {
       "Reports presentation",
       "Reports interaction",
     ]);
-    expect(
-      screen
-        .getByTestId(`${prefix}-summary`)
-        .compareDocumentPosition(titles[0]) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it.each(["light", "dark"] as const)(

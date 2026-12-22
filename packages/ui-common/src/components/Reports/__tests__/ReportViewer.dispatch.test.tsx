@@ -1534,9 +1534,6 @@ describe("ReportViewer dispatcher", () => {
 
     const baseTestId = "report-viewer-dispatch-feature-sync-decision-v2";
     expect(
-      screen.getByTestId(`${baseTestId}-feature-sync-decision-summary`),
-    ).toHaveTextContent("Grouped Feature Sync decisions are ready for review.");
-    expect(
       screen.getByTestId(`${baseTestId}-feature-sync-decision-groups-list`),
     ).toBeInTheDocument();
     expect(

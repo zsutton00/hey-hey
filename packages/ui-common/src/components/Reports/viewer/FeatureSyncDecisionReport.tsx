@@ -2,7 +2,6 @@ import CheckCircle from "@mui/icons-material/CheckCircle";
 import SyncAlt from "@mui/icons-material/SyncAlt";
 import {
   Box,
-  Chip,
   FormControl,
   FormControlLabel,
   Radio,
@@ -475,7 +474,6 @@ const FeatureSyncDecisionReportV2: React.FC<
   return (
     <Box data-testid={testIdPrefix}>
       <ConversationCard
-        chips={<Chip label="Before implementation" size="small" />}
         data-testid={`${testIdPrefix}-card`}
         footer={
           interaction
@@ -504,11 +502,6 @@ const FeatureSyncDecisionReportV2: React.FC<
         }
         tone={{ role: "projectSync" }}
       >
-        <ConversationCardSection label="Overview">
-          <Typography data-testid={`${testIdPrefix}-summary`} variant="body2">
-            {renderInlineMentions(payload.summary, "minimal")}
-          </Typography>
-        </ConversationCardSection>
         {groupCount === 0 ? (
           <Typography color="text.secondary" variant="body2">
             No decision groups were provided.
