@@ -17,6 +17,7 @@ export interface ClaudeWorkspaceContainment {
   readonly additionalDirectories: readonly string[];
   readonly settings: {
     readonly sandbox: ClaudeSandboxConfiguration;
+    readonly permissions: { readonly allow: readonly string[] };
   };
   readonly settingSources: readonly string[];
 }
@@ -45,6 +46,12 @@ const REMOTE_SHELL_COMMANDS = ['ssh', 'scp', 'rsync'] as const;
 // Sessions load the same settings a plain `claude` launch would. The --settings
 // sandbox wins over these scopes, so the write roots above still bound writes.
 const CLAUDE_SETTING_SOURCES = ['user', 'project', 'local'] as const;
+
+// Agents read anywhere without asking. Without this rule Claude prompts for a
+// chained or piped command that reads outside its session folders. A rule, not
+// `--add-dir`, which would also widen where the agent may write. The user's deny
+// rules still win.
+const CLAUDE_ALLOW_RULES = ['Read(//**)'] as const;
 
 const claudeSandboxConfiguration = (
   filesystem: ClaudeSandboxFilesystem,
@@ -415,6 +422,7 @@ export class RunWorkspaceWriteBoundary {
           },
           REMOTE_SHELL_COMMANDS,
         ),
+        permissions: { allow: CLAUDE_ALLOW_RULES },
       },
       settingSources: CLAUDE_SETTING_SOURCES,
     };
@@ -430,6 +438,7 @@ export class RunWorkspaceWriteBoundary {
           denyWrite: this.allowedRepositoryRoots,
           allowRead: this.readOnlyDirectories,
         }),
+        permissions: { allow: CLAUDE_ALLOW_RULES },
       },
     };
   }

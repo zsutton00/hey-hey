@@ -29,6 +29,7 @@ import {
   AddressedMachineAdmission,
   TaskMonitorStateMachineInputAdapter,
 } from './state-machine-input-adapter';
+import { PermissionDecisionControlDispatcher } from './trigger-verification/permission-decision-control-dispatcher';
 import {
   createFirstLaunchFixture,
   drainDurableTaskMonitorWork,
@@ -66,6 +67,7 @@ const admitRequest = (
   adapter: TaskMonitorStateMachineInputAdapter,
   name: RequestName,
   agentSessionId: string,
+  userRequired = false,
 ) =>
   adapter.admitVerified({
     source: 'PROVIDER_INTERVENTION',
@@ -82,6 +84,7 @@ const admitRequest = (
     fingerprint: `sha256:${name}`,
     createdAt: new Date(NOW).toISOString(),
     expiresAt: null,
+    userRequired,
   });
 
 /** A new process over the same durable files: fresh store, runtime, effect runner and recovery. */
@@ -450,6 +453,65 @@ describe('Task Monitor permission request whose answer cannot be delivered', () 
       });
     },
   );
+});
+
+describe('Task Monitor permission requests answered with Always Approve', () => {
+  it('answers the matching request waiting behind the answered one through the monitor', async () => {
+    const { owners, activeRunAgentSessionId, submit } = await setUp();
+    submit.mockResolvedValue({
+      outcome: 'delivered',
+      callbackType: 'claude_control_response',
+    });
+    vi.spyOn(owners.runRegistry, 'get').mockReturnValue({
+      agentSessionId: activeRunAgentSessionId,
+      provider: 'claude',
+      taskMonitorId: MONITOR_ID,
+    } as never);
+    vi.spyOn(owners.runRegistry, 'classifyPermissionDecisionOwner').mockResolvedValue({
+      kind: 'provider_permission',
+    });
+    const runStore = { lookupByConversationId: () => RUN_ID };
+    const adapter = owners.taskMonitorStateMachineInputAdapter;
+    const dispatcher = new PermissionDecisionControlDispatcher(
+      runStore as never,
+      owners.runRegistry,
+      {} as never,
+      adapter,
+      owners.messagePoster,
+      path.join(owners.dataDir, 'permission-audit.jsonl'),
+      { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+    await admitRequest(adapter, 'first', activeRunAgentSessionId, true);
+    await drainDurableTaskMonitorWork(owners.effectRunner);
+    await admitRequest(adapter, 'second', activeRunAgentSessionId, true);
+    await drainDurableTaskMonitorWork(owners.effectRunner);
+    owners.effectRunner.startLiveProcessing();
+    clock += 1_000;
+
+    dispatcher.dispatch({
+      conversationId: CONVERSATION_ID,
+      organizationId: 'org-1',
+      projectId: 'project-1',
+      requestId: requests.first.providerActionId,
+      sessionId: PROVIDER_SESSION_ID,
+      agentType: 'claude',
+      decision: 'always_approve',
+      reason: null,
+      idempotencyToken: 'always-approve-first',
+      userId: 'user-1',
+      decidedAt: new Date(clock).toISOString(),
+      nonce: 'nonce-1',
+    });
+
+    await vi.waitFor(
+      () =>
+        expect(submit.mock.calls.map(([, input]) => [input.requestId, input.decision])).toEqual([
+          [requests.first.providerActionId, 'always_approve'],
+          [requests.second.providerActionId, 'always_approve'],
+        ]),
+      { timeout: 15_000 },
+    );
+  }, 30_000);
 });
 
 describe('accepted supervision decisions across a restart', () => {

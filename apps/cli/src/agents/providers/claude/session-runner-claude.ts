@@ -25,6 +25,7 @@ import {
   ControlRequestDisconnectedError,
   type ClaudeCodePermissionResult,
   type ClaudeCodeSdkEvent,
+  type ClaudeCodeWorkspaceContainment,
   type ClaudeCodeTurnResult,
   type UsageData,
 } from '../../../agent-runtime/index';
@@ -32,6 +33,7 @@ import type { RepoMappingStore } from '../../../repo/index';
 import type { RunStore } from '../../../run-store/run-store';
 import {
   nativeProviderSessionId,
+  recordPermissionDecisionShown,
   recordPermissionDecisionSubmitted,
   workspaceResolutionError,
 } from '../runner-common';
@@ -87,6 +89,7 @@ import {
   PROVIDER_PLATFORM_PROMPT_DELIVERY_MODE,
 } from '../platform-prompt-delivery';
 import type { RunWorkspaceWriteBoundary } from '../../workspace-write-boundary';
+import { alwaysApprovedClaudeTools } from './session-approvals';
 import { IsolatedProviderWorkingDirectory } from '../isolated-provider-working-directory';
 
 export interface ClaudeAgentSessionRunnerDependencies {
@@ -107,6 +110,8 @@ interface PendingClaudePermissionRequest {
   createdAt: string;
   toolName: string;
   toolInputRecord: Record<string, unknown> | null;
+  /** False for a call waiting on an identical request: it has no card or row. */
+  shownToUser: boolean;
   /** Request id of the card this request is shown on; set for grouped tools. */
   cardRequestId?: string;
   resolve: (result: ClaudeCodePermissionResult) => void;
@@ -233,6 +238,21 @@ const extractAssistantText = (event: ClaudeCodeSdkEvent): string | null => {
   return parts.length > 0 ? parts.join('') : null;
 };
 
+/** Inert sessions keep only the sandbox: they get no extra allow rules. */
+const claudeContainmentFor = (
+  boundary: RunWorkspaceWriteBoundary,
+  { readOnly, inert }: { readOnly: boolean; inert: boolean },
+): ClaudeCodeWorkspaceContainment => {
+  const containment = readOnly
+    ? boundary.claudeReadOnlyContainment()
+    : boundary.claudeContainment();
+  if (!inert) {
+    return containment;
+  }
+
+  return { ...containment, settings: { sandbox: containment.settings.sandbox } };
+};
+
 export class ClaudeAgentSessionRunner implements AgentSessionRunner {
   private readonly client = new ClaudeCodeSdkClient();
   private readonly executionCapture: ClaudeExecutionCaptureHooks | null;
@@ -294,6 +314,8 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
     'update_proposal',
     'delete_proposal',
   ]);
+  // Set once this Agent Session's earlier approvals are back in memory.
+  private sessionApprovalsRestore: Promise<void> | null = null;
   private readonly redactionConfig = loadAgentEventLogRedactionConfig();
   private readonly normalizationConfig = loadProviderEventNormalizationConfig();
   private readonly attachmentContentReader: RunAttachmentContentReader;
@@ -430,6 +452,42 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       },
     });
   };
+
+  /**
+   * Always Approve lasts for the whole Agent Session, so a new runner reads the
+   * session's earlier answers from its event log. A log that cannot be read only
+   * means the user is asked again; the next request retries.
+   */
+  private restoreSessionApprovals(): Promise<void> {
+    const agenticSessionId = this.activeAgenticSessionId;
+    if (!agenticSessionId) {
+      return Promise.resolve();
+    }
+
+    this.sessionApprovalsRestore ??= this.runStore
+      .readDurableRunEvents(agenticSessionId)
+      .then((events) => {
+        const restored = alwaysApprovedClaudeTools(events);
+        for (const toolName of restored) {
+          this.alwaysAllowedTools.add(toolName.replace(/^mcp__heyhey-platform__/, ''));
+        }
+        requestContext.log(this.logger, 'info', 'local.runner.claude.session_approvals.restored', {
+          agenticSessionId,
+          tools: restored,
+        });
+      })
+      .catch((error: unknown) => {
+        this.sessionApprovalsRestore = null;
+        requestContext.log(
+          this.logger,
+          'warn',
+          'local.runner.claude.session_approvals.restore_failed',
+          { agenticSessionId, error },
+        );
+      });
+
+    return this.sessionApprovalsRestore;
+  }
 
   private readonly emitProcessingStatus = (input: {
     kind: 'loading.update' | 'tool.progress' | 'run.status';
@@ -602,6 +660,8 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         return this.askUserQuestion(toolInputRecord);
       }
 
+      await this.restoreSessionApprovals();
+
       const baseToolName = toolName.replace(/^mcp__heyhey-platform__/, '');
       // Auto-approve when the active handler allow-listed this exact tool
       // (mcp-server-config is the source of truth), or when it is in the static
@@ -705,6 +765,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           const coalescedId = `claude_permission_${crypto.randomUUID()}`;
           this.pendingPermissionRequests.set(coalescedId, {
             requestId: coalescedId,
+            shownToUser: false,
             sessionId: existingPending.sessionId,
             createdAt: new Date().toISOString(),
             toolName,
@@ -789,7 +850,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           : null;
       const permissionInputText = formatPermissionInputSummary(permissionInputSummary);
       const permissionReason = toolCommand
-        ? `${toolName}: ${toolCommand.length > 200 ? `${toolCommand.slice(0, 200)}…` : toolCommand}`
+        ? `${toolName}: ${toolCommand}`
         : toolFilePath
           ? `${toolName}: ${toolFilePath}`
           : permissionInputText
@@ -829,6 +890,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       const permissionPromise = new Promise<ClaudeCodePermissionResult>((resolve, reject) => {
         this.pendingPermissionRequests.set(requestId, {
           requestId,
+          shownToUser: true,
           sessionId,
           createdAt: timestamp,
           toolName,
@@ -881,6 +943,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
           agent_intent: null,
           referenced_files: referencedFiles,
           referenced_diffs: [],
+          ...(toolCommand ? { command: toolCommand } : {}),
         },
         raw_event: { toolName, toolInput: toolInputRecord },
       };
@@ -967,6 +1030,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
     const waiting = new Promise<ClaudeCodePermissionResult>((resolve, reject) => {
       this.pendingPermissionRequests.set(requestId, {
         requestId,
+        shownToUser: true,
         sessionId,
         createdAt: timestamp,
         toolName,
@@ -976,6 +1040,34 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         reject,
       });
     });
+
+    // A row is a request of its own: an answer to it is restored after a restart
+    // only if the log also says which tool it asked for.
+    if (this.activeAgenticSessionId) {
+      await this.runStore.appendEvent(this.activeAgenticSessionId, {
+        run_id: this.activeAgenticSessionId,
+        actor: 'agent',
+        event_type: 'agent_output',
+        state_version: 1,
+        payload: {
+          messageType: 'provider_event',
+          provider: 'claude',
+          eventType: 'permission_request',
+          timestamp,
+          session_id: sessionId,
+          agent_id: 'claude',
+          permission_request: {
+            id: requestId,
+            permission_type: toolName,
+            action: toolName,
+            target: describeGroupedPermissionRequest(toolName, toolInputRecord),
+            fingerprint: requestId,
+            created_at: timestamp,
+            expires_at: null,
+          },
+        },
+      });
+    }
 
     this.emitRawEvent({
       source: 'local',
@@ -2213,9 +2305,10 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
             ...(session.workspaceBound === true ? { withoutGitCredentials: true } : {}),
             ...(this.workspaceWriteBoundary
               ? {
-                  workspaceContainment: repositoryResearch
-                    ? this.workspaceWriteBoundary.claudeReadOnlyContainment()
-                    : this.workspaceWriteBoundary.claudeContainment(),
+                  workspaceContainment: claudeContainmentFor(this.workspaceWriteBoundary, {
+                    readOnly: Boolean(repositoryResearch),
+                    inert: this.inertExecution,
+                  }),
                 }
               : {}),
             ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
@@ -2689,16 +2782,18 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
         connected: this.connected,
       },
     );
-    if (pendingPermission.cardRequestId) {
-      this.sealedPermissionCards.add(pendingPermission.cardRequestId);
-    }
-    // Collect the primary request and only its structurally identical calls.
+    // Always Approve also answers every waiting request for the tool. A monitored
+    // session's requests each have one holder, so the Task Monitor answers those.
+    const answersSameTool =
+      dispatch.decision === 'always_approve' && !this.agentOutputOwner?.taskMonitorId;
+    // Collect the primary request and its structurally identical calls.
     const coalescedRequests: PendingClaudePermissionRequest[] = [];
     for (const [id, pending] of this.pendingPermissionRequests) {
       if (
         id === dispatch.routing.requestId ||
         (pending.toolName === pendingPermission.toolName &&
-          isDeepStrictEqual(pending.toolInputRecord, pendingPermission.toolInputRecord))
+          (answersSameTool ||
+            isDeepStrictEqual(pending.toolInputRecord, pendingPermission.toolInputRecord)))
       ) {
         coalescedRequests.push(pending);
       }
@@ -2706,7 +2801,13 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
     for (const req of coalescedRequests) {
       this.pendingPermissionRequests.delete(req.requestId);
     }
-    this.closeFullyDecidedPermissionCard(pendingPermission.cardRequestId);
+    const answeredCards = new Set(coalescedRequests.map((req) => req.cardRequestId));
+    for (const cardRequestId of answeredCards) {
+      if (cardRequestId) {
+        this.sealedPermissionCards.add(cardRequestId);
+      }
+      this.closeFullyDecidedPermissionCard(cardRequestId);
+    }
     if (coalescedRequests.length > 1) {
       requestContext.log(
         this.logger,
@@ -2764,6 +2865,22 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
       agenticSessionId: session.agentic_session_id,
       dispatch,
     });
+
+    if (answersSameTool) {
+      // The other cards and rows show the answer too, so none keeps live buttons.
+      for (const req of coalescedRequests) {
+        if (req.shownToUser && req.requestId !== dispatch.routing.requestId) {
+          await recordPermissionDecisionShown({
+            runStore: this.runStore,
+            emitRawEvent: this.emitRawEvent,
+            agenticSessionId: session.agentic_session_id,
+            dispatch,
+            requestId: req.requestId,
+            decidedAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
 
     requestContext.log(this.logger, 'debug', 'local.runner.claude.permission_decision.dispatched', {
       runId: dispatch.routing.runId,

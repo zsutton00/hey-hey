@@ -106,6 +106,16 @@ describe("AgentPermissionRequestField", () => {
     expect(screen.getByText(`Reason: ${command.summary}`)).toBeVisible();
   });
 
+  it("does not repeat the command as the reason", () => {
+    const text = "cat /etc/hosts | head -5";
+    renderField({ command: { text, summary: `command_execution: ${text}` } });
+
+    expect(screen.getByText(text)).toBeVisible();
+    expect(
+      screen.queryByTestId("permission-request-reason-request-1"),
+    ).not.toBeInTheDocument();
+  });
+
   afterEach(() => {
     vi.clearAllMocks();
     submitDecisionMock.mockResolvedValue(undefined as never);

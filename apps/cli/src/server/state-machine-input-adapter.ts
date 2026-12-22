@@ -272,6 +272,40 @@ export class TaskMonitorStateMachineInputAdapter {
     );
   }
 
+  /**
+   * The other requests for the same tool from the same Run that are waiting on a person. Requests
+   * the monitor still holds are not listed: it remains their one holder.
+   */
+  public async listMatchingHumanHeldPermissionRequests(
+    taskMonitorId: string,
+    answered: { readonly runId: string; readonly providerActionId: string },
+  ): Promise<readonly { providerActionId: string; providerSessionId: string }[]> {
+    if (!this.stateStore) {
+      throw new Error('Task Monitor permission-decision routing requires the durable state store.');
+    }
+    const instance = await this.stateStore.findByInstanceId(taskMonitorId);
+    if (instance?.snapshot.identity.machineType !== 'TASK_MONITOR') {
+      return [];
+    }
+    const { context } = instance.snapshot;
+    const match = findMonitoredRequest(context, answered.runId, answered.providerActionId);
+    if (!match) {
+      return [];
+    }
+
+    return [context.pendingIntervention, ...(context.queuedInterventions ?? [])]
+      .filter((request) => request !== null)
+      .filter(
+        (request) =>
+          request.runId === answered.runId &&
+          request.providerActionId !== answered.providerActionId &&
+          request.action === match.request.action &&
+          findMonitoredRequest(context, request.runId, request.providerActionId)?.hold ===
+            'HUMAN_HELD',
+      )
+      .map(({ providerActionId, providerSessionId }) => ({ providerActionId, providerSessionId }));
+  }
+
   public async admitPermissionDecision(
     input: TaskMonitorPermissionDecisionInput,
   ): Promise<TaskMonitorPermissionAdmissionResult> {

@@ -298,6 +298,7 @@ describe('RunWorkspaceWriteBoundary', () => {
           filesystem: { allowWrite: [canonicalLaunchRoot, canonicalAdditionalRoot], allowRead: [] },
           network: { allowAllUnixSockets: true, allowLocalBinding: true },
         },
+        permissions: { allow: ['Read(//**)'] },
       },
       settingSources: ['user', 'project', 'local'],
     });
@@ -316,6 +317,7 @@ describe('RunWorkspaceWriteBoundary', () => {
           },
           network: { allowAllUnixSockets: true, allowLocalBinding: true },
         },
+        permissions: { allow: ['Read(//**)'] },
       },
       settingSources: ['user', 'project', 'local'],
     });
