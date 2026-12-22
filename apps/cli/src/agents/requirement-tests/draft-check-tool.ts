@@ -29,13 +29,6 @@ const draftCheckInput = z.strictObject({
     .default([]),
 });
 
-/** Why the drafter left a requirement without a Test. */
-export interface NotDrafted {
-  reason: string;
-  /** The requirement's work falls wholly in a Service a person marked as not wanting Tests. */
-  notWantedByService: boolean;
-}
-
 export interface DraftCheckSources {
   readTests(): Promise<ExistingTest[]>;
   readLiveItemTypes(ids: readonly string[]): Promise<ReadonlyMap<string, string>>;
@@ -53,7 +46,8 @@ export class DraftCheckTool implements PassThroughSubmissionToolDeclaration {
   public readonly description =
     'Check new Tests for one Feature against its requirements and the Tests that already exist, and record the requirements you leave without a Test. Returns the problems to fix, or the exact proposals to submit in order.';
   public readonly inputSchema = z.toJSONSchema(draftCheckInput, { io: 'input' });
-  public readonly notDrafted = new Map<string, NotDrafted>();
+  /** By requirement id, the drafter's reason for leaving it without a Test. */
+  public readonly notDrafted = new Map<string, string>();
 
   public constructor(
     private readonly requirements: readonly RequirementToDraft[],
@@ -73,16 +67,15 @@ export class DraftCheckTool implements PassThroughSubmissionToolDeclaration {
       if (!known.has(requirementId)) {
         throw new Error(`Requirement ${requirementId} is not one you were given for this Feature.`);
       }
-      const notWantedByService = serviceId !== undefined;
       if (
-        notWantedByService &&
+        serviceId !== undefined &&
         !this.sources.notWantedServiceIds.get(requirementId)?.has(serviceId)
       ) {
         throw new Error(
           `Service ${serviceId} is not marked as not wanting Tests for all the work behind requirement ${requirementId}. Draft a Test, or leave serviceId out and give the reason.`,
         );
       }
-      this.notDrafted.set(requirementId, { reason, notWantedByService });
+      this.notDrafted.set(requirementId, reason);
     }
 
     const [tests, liveItemTypes] = await Promise.all([

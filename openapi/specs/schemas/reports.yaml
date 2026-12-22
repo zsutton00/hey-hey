@@ -3198,10 +3198,13 @@ InlineVisualReportPayload:
 RequirementTestsOutcome:
   type: string
   description: >
-    `DRAFTED` when the drafting step finished. `FAILED` when it did not, or when
-    the requirements it needed could not be read; proposals it made before
-    failing are still listed.
+    `LISTED` when the session recorded which requirements its work delivers and
+    which Tests check them, and nothing was drafted. `DRAFTED` when a person
+    asked for Tests and the drafting step finished. `FAILED` when either step did
+    not finish, or when the requirements or Tests it needed could not be read;
+    proposals it made before failing are still listed.
   enum:
+    - LISTED
     - DRAFTED
     - FAILED
 
@@ -3250,13 +3253,49 @@ RequirementTestsUncoveredRequirement:
     reason:
       type: string
       minLength: 1
-      description: Why no Test was drafted, when the drafting step said.
+      description: >
+        Why the requirement has no Test, when known: what the drafting step said,
+        or the Service choice that may mean none is wanted.
+
+RequirementTestsCoveringTest:
+  type: object
+  additionalProperties: false
+  description: >
+    A Test that checks a requirement: a live Test by `testId`, or a proposed one
+    still waiting for approval by `proposalId`. Exactly one is set.
+  properties:
+    testId:
+      type: string
+      format: uuid
+    proposalId:
+      type: string
+      format: uuid
+
+RequirementTestsCoveredRequirement:
+  type: object
+  additionalProperties: false
+  required:
+    - featureId
+    - requirementId
+    - tests
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    requirementId:
+      type: string
+      format: uuid
+    tests:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/RequirementTestsCoveringTest"
 
 RequirementTestsReportPayload:
   description: >
-    Payload for REQUIREMENT_TESTS reports: the Tests a coding session added and
-    updated for the requirements its work delivers, and the requirements that
-    still have none. Saved whether or not the session changed files. Each report
+    Payload for REQUIREMENT_TESTS reports: the requirements a coding session's
+    work delivers, which Tests check them, the Tests it added and updated when a
+    person asked, and the requirements that still have none. Saved whether or not the session changed files. Each report
     covers the whole session so far, so readers use the newest one. It refers to
     Tests and requirements by ID only; readers look up the wording.
   allOf:
@@ -3279,7 +3318,9 @@ RequirementTestsReportPayload:
         failureReason:
           type: string
           minLength: 1
-          description: Why drafting failed. Present only when `outcome` is `FAILED`.
+          description: >
+            Why listing or drafting failed. Present only when `outcome` is
+            `FAILED`.
         testsAdded:
           type: array
           items:
@@ -3288,10 +3329,17 @@ RequirementTestsReportPayload:
           type: array
           items:
             $ref: "#/RequirementTestsUpdatedTest"
+        requirementsWithTests:
+          type: array
+          description: >
+            Delivered requirements that a live or proposed Test checks, with
+            those Tests. Absent on reports saved before coverage was recorded.
+          items:
+            $ref: "#/RequirementTestsCoveredRequirement"
         requirementsWithoutTests:
           type: array
           description: >
-            Fulfilled requirements that no live or proposed Test checks. Leaves
+            Delivered requirements that no live or proposed Test checks. Leaves
             out requirements a person marked as not wanting Tests, directly or
             through a Service.
           items:

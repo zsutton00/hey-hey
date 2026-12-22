@@ -24,6 +24,8 @@ export interface RequirementTestDrafterPayload {
   sessionWork: { taskId: string; serviceIds: string[] };
   howToReach?: string | undefined;
   plannedTests?: string | undefined;
+  /** What the person asked for, in their words. */
+  guidance?: string | undefined;
   /** Names of Tests from this session that the person rejected. */
   rejectedTests: string[];
   /** Mentions of Tests whose checked requirements could not be read. */
@@ -64,11 +66,12 @@ export const buildRequirementTestDrafterPrompt = ({
   sessionWork,
   howToReach,
   plannedTests,
+  guidance,
   rejectedTests,
   unreadableTests,
 }: RequirementTestDrafterPayload): string => `# Draft Tests for delivered requirements
 
-A coding session has finished work that delivers the requirements below. Propose the Tests that check them, for a person to review. You cannot ask anyone a question, and you cannot see the code. Change nothing except by proposing Tests.
+A coding session has finished work that delivers the requirements below, and a person asked for Tests of them. Propose the Tests that check them, for the person to review. You cannot ask anyone a question, and you cannot see the code. Change nothing except by proposing Tests.
 
 ${testWritingRules({
   unobservable: 'list it in `notDrafted` with that reason',
@@ -97,9 +100,10 @@ ${testSubmissionSteps}
 ## Requirements
 
 ${describeRequirements(requirements)}${optionalSection(
-  'Tests the approved plan named',
-  plannedTests,
-)}${optionalSection(
+  'What the person asked for',
+  guidance &&
+    `Follow this, also where it differs from how many Tests you would otherwise draft. Expected outcomes still come from the requirements' wording.\n\n${guidance}`,
+)}${optionalSection('Tests the approved plan named', plannedTests)}${optionalSection(
   'How to reach the feature',
   howToReach &&
     `Use this only to write steps, never to decide an expected outcome.\n\n${howToReach}`,
@@ -116,7 +120,7 @@ ${describeRequirements(requirements)}${optionalSection(
 )}`;
 
 /**
- * Drafts Tests once a coding session's work is done. It gets no code, shell or file tools, so an
+ * Drafts Tests of a coding session's work when a person asks. It gets no code, shell or file tools, so an
  * expected outcome can only come from the requirement and the items it cites.
  */
 export const requirementTestDrafterHandler: PromptTypeHandler<RequirementTestDrafterPayload> = {

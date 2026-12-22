@@ -172,10 +172,11 @@ describe('buildValidationWalkthroughPrompt', () => {
 
         ## Finding the work's Tests
 
-        For each in-scope task, read its \`REQUIREMENT_TESTS\` reports (\`list_reports_by_entity\` with \`reportType: "REQUIREMENT_TESTS"\`, then \`get_report_body\`). Each session that drafted Tests saved its own, so read them all and combine them. They list Tests by identity:
+        For each in-scope task, read its \`REQUIREMENT_TESTS\` reports (\`list_reports_by_entity\` with \`reportType: "REQUIREMENT_TESTS"\`, then \`get_report_body\`). Each coding session saved its own, so read them all and combine them. They list Tests by identity:
 
         - \`testsUpdated[].testId\` is an existing Test.
         - \`testsAdded[].proposalId\` is a proposed Test. Call \`get_proposal\`; include it only when the proposal is APPROVED, using its \`targetEntityId\` as the Test. A Test still waiting for approval is not part of the walkthrough.
+        - \`requirementsWithTests[].tests\` are the Tests that check what the work delivers, including ones from before it, by \`testId\` or \`proposalId\` as above. Count each Test once.
 
         Read each Test with \`get_full_entity\` so you know what its steps and expected outcome already check. Skip archived Tests. When a task has no REQUIREMENT_TESTS report, it has no Tests; the walkthrough is then one-off checks only, as before.
 

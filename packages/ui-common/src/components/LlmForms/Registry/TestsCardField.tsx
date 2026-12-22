@@ -8,16 +8,13 @@ import {
   ReportRelatedEntityType,
   ReportType,
   RequirementTestsOutcome,
-  UpdateTaskResultStatus,
   ValidationLaunchContextScopeEnum,
   type ProposalResponseDto,
   type ReportDto,
+  type RequirementTestsUncoveredRequirement,
   type TestsCardPayload,
 } from "../../../api";
-import {
-  proposalsClient,
-  unifiedApiClient,
-} from "../../../clients/serviceClients";
+import { proposalsClient } from "../../../clients/serviceClients";
 import {
   proposalKeys,
   proposalQueryOptions,
@@ -51,15 +48,26 @@ import {
   type TestFailure,
 } from "./TestFailure";
 import {
+  GapRow,
+  GuidanceField,
+  RequirementText,
+  SubmitChoices,
+} from "./TestsCardGaps";
+import {
+  isCoveringTest,
   liveTestIdOf,
+  requirementKey,
   requirementKeysOf,
   resolveTestsCardView,
+  testsCardEntries,
   type TestsCardEntry,
+  type TestsCardEntryKind,
   type TestsCardResult,
   type TestsCardView,
 } from "./testsCardModel";
 import type { FieldComponentProps, FieldConfig } from "./types";
 import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
+import { useTestsCardChoices } from "./useTestsCardChoices";
 
 interface TestsCardFieldProps extends Omit<FieldComponentProps, "config"> {
   config: FieldConfig & { payload: TestsCardPayload };
@@ -71,6 +79,16 @@ type ResultRead =
 
 const plural = (count: number, one: string) =>
   `${count} ${one}${count === 1 ? "" : "s"}`;
+
+/** Says what this session did to a Test; one it only found needs no label. */
+const KIND_LABEL: Record<TestsCardEntryKind, string | null> = {
+  new: "New",
+  updated: "Updated",
+  existing: null,
+};
+
+const entryKey = ({ proposalId, testId }: TestsCardEntry): string =>
+  proposalId ?? testId ?? "";
 
 const RESULT_LABEL: Record<TestsCardResult, string> = {
   PASSED: "Passed",
@@ -93,9 +111,17 @@ function ResultChip({ result }: { result: TestsCardResult }) {
   );
 }
 
+/** A mention of the Test: the live one once approved, its proposal until then. */
+const testMention = (
+  view: Extract<TestsCardView, { state: "ready" }>,
+): string =>
+  view.proposal && !(view.decision === "approved" && view.testId)
+    ? `@[proposal:${view.proposal.id}|${view.name}]`
+    : `@[task:${view.testId}|${view.name}]`;
+
 /**
- * The Tests a coding session added or updated, what each one proves, the
- * requirements still without one, and the way to start checking. Everything
+ * The requirements a coding session delivered, the Tests that check them, the
+ * choice to test or leave the others, and the way to start checking. Everything
  * but identities is read live, so a decision or result made anywhere shows here.
  */
 export function TestsCardField({
@@ -140,31 +166,25 @@ function TestsCard({
     navigate,
   };
 
-  const entries = useMemo<TestsCardEntry[]>(
-    () => [
-      ...payload.testsAdded.map(({ proposalId }) => ({
-        proposalId,
-        kind: "new" as const,
-        testId: null,
-      })),
-      ...payload.testsUpdated.map(({ proposalId, testId }) => ({
-        proposalId,
-        kind: "updated" as const,
-        testId,
-      })),
-    ],
-    [payload.testsAdded, payload.testsUpdated],
+  const entries = useMemo(() => testsCardEntries(payload), [payload]);
+  const proposalIds = entries.flatMap(({ proposalId }) =>
+    proposalId ? [proposalId] : [],
   );
-
   const proposalReads = useQueries({
-    queries: entries.map(({ proposalId }) =>
+    queries: proposalIds.map((proposalId) =>
       proposalQueryOptions(organizationId, projectId, proposalId),
     ),
   });
-  const liveIds = entries.flatMap((entry, index) => {
-    const id = liveTestIdOf(entry, proposalReads[index]?.data);
-    return id ? [id] : [];
-  });
+  const proposalReadOf = ({ proposalId }: { proposalId: string | null }) =>
+    proposalId ? proposalReads[proposalIds.indexOf(proposalId)] : undefined;
+  const liveIds = [
+    ...new Set(
+      entries.flatMap((entry) => {
+        const id = liveTestIdOf(entry, proposalReadOf(entry)?.data);
+        return id ? [id] : [];
+      }),
+    ),
+  ];
   const liveReads = useProposalWorkItemTargets(
     { organizationId, projectId },
     liveIds,
@@ -197,10 +217,10 @@ function TestsCard({
     }
   }, [payload.requestId, resultFailureKey]);
 
-  const views = entries.map((entry, index) => {
-    const read = proposalReads[index];
+  const cards = entries.map((entry) => {
+    const read = proposalReadOf(entry);
     const liveId = liveTestIdOf(entry, read?.data);
-    return resolveTestsCardView(
+    const view = resolveTestsCardView(
       entry,
       {
         proposal: read?.data,
@@ -209,7 +229,17 @@ function TestsCard({
       },
       liveId ? liveReads[liveId] : undefined,
     );
+    return { entry, liveId, view };
   });
+  // Once approved, a Test this session proposed can also be named as an existing one.
+  const views = cards
+    .filter(
+      ({ entry, liveId }, index) =>
+        entry.kind !== "existing" ||
+        liveId === null ||
+        cards.findIndex((card) => card.liveId === liveId) === index,
+    )
+    .map(({ view }) => view);
 
   const latestReportOf = (testId: string): ReportDto | undefined =>
     resultReads[liveIds.indexOf(testId)]?.data?.[0];
@@ -244,12 +274,16 @@ function TestsCard({
   const featureIds = useMemo(
     () => [
       ...new Set([
-        ...payload.requirementsWithoutTests.map(({ featureId }) => featureId),
+        ...[
+          ...(payload.requirementsWithTests ?? []),
+          ...payload.requirementsWithoutTests,
+        ].map(({ featureId }) => featureId),
         ...payload.unreadableFeatureIds,
         ...inDoubtFeatureIds.split("|").filter(Boolean),
       ]),
     ],
     [
+      payload.requirementsWithTests,
       payload.requirementsWithoutTests,
       payload.unreadableFeatureIds,
       inDoubtFeatureIds,
@@ -276,26 +310,70 @@ function TestsCard({
     const { entry, record } = requirementOf(featureId, requirementId);
     return { featureName: entry?.data?.name, statement: record?.statement };
   };
-  const gaps = payload.requirementsWithoutTests.filter(
+  const textOf = (featureId: string, requirementId: string) => {
+    const { entry, record } = requirementOf(featureId, requirementId);
+    return {
+      featureId,
+      featureName: entry?.data?.name,
+      statement: record?.statement,
+      loading: entry === undefined || entry.status === "loading",
+    };
+  };
+
+  const listed = (payload.requirementsWithTests ?? []).map(
+    ({ tests, ...requirement }) => ({
+      requirement,
+      tests: tests.flatMap((test) => {
+        const view = cards.find(({ entry, liveId }) =>
+          isCoveringTest(test, entry, liveId),
+        )?.view;
+        // A proposed Test the person has since rejected no longer checks anything. An existing
+        // one still does, even when they reject this session's change to it.
+        const rejected =
+          Boolean(test.proposalId) &&
+          view?.state === "ready" &&
+          view.decision === "rejected";
+        return view && !rejected ? [{ view, testId: test.testId ?? null }] : [];
+      }),
+    }),
+  );
+  const tested = listed.filter(({ tests }) => tests.length > 0);
+  const gaps: RequirementTestsUncoveredRequirement[] = [
+    ...payload.requirementsWithoutTests,
+    ...listed
+      .filter(({ tests }) => tests.length === 0)
+      .map(({ requirement }) => requirement),
+  ].filter(
     ({ featureId, requirementId }) =>
       !requirementOf(featureId, requirementId).record?.testsNotWanted,
+  );
+  const choices = useTestsCardChoices(
+    payload,
+    context,
+    gaps,
+    (featureId) => void rereadFeature(featureId),
   );
 
   const readyViews = views.filter(
     (view): view is Extract<TestsCardView, { state: "ready" }> =>
       view.state === "ready",
   );
-  const covered = new Set(
-    readyViews
-      .filter(({ decision }) => decision !== "rejected")
-      .flatMap(({ checkedItems }) => requirementKeysOf(checkedItems)),
-  );
+  // Cards posted before coverage was recorded count what their own Tests say they check.
+  const coveredCount = payload.requirementsWithTests
+    ? tested.length
+    : new Set(
+        readyViews
+          .filter(({ decision }) => decision !== "rejected")
+          .flatMap(({ checkedItems }) => requirementKeysOf(checkedItems)),
+      ).size;
   const results = readyViews.flatMap(({ testId, decision }) =>
     testId && decision === "approved" ? [resultOf(testId)] : [],
   );
   const passed = results.filter((result) => result === "PASSED").length;
   const failed = results.filter((result) => result === "FAILED").length;
-  const waiting = readyViews.filter(({ decision }) => decision === "waiting");
+  const waiting = readyViews.flatMap(({ name, proposal, decision }) =>
+    proposal && decision === "waiting" ? [{ name, proposal }] : [],
+  );
 
   // Approved Tests whose latest result is a failure. Being fixed or ready to check
   // again holds only for the result that was sent back; a newer check replaces it.
@@ -505,13 +583,50 @@ function TestsCard({
     );
   }
 
-  const testCount = entries.length;
+  const testCount = views.length;
+  const hasOwnTests =
+    payload.testsAdded.length + payload.testsUpdated.length > 0;
+  const testsLead = `${plural(testCount, "Test")} check${testCount === 1 ? "s" : ""} this work.`;
+  const gapCount = plural(gaps.length, "requirement");
+  const has = gaps.length === 1 ? "has" : "have";
   const lead =
-    testCount === 0
-      ? `No Tests were drafted. ${plural(gaps.length, "requirement")} still ${gaps.length === 1 ? "has" : "have"} none.`
-      : gaps.length === 0
-        ? `${plural(testCount, "Test")} check${testCount === 1 ? "s" : ""} this work.`
-        : `${plural(testCount, "Test")} check${testCount === 1 ? "s" : ""} this work. ${plural(gaps.length, "requirement")} still ${gaps.length === 1 ? "has" : "have"} none.`;
+    gaps.length === 0
+      ? testCount === 0
+        ? "No requirement is waiting for a Test."
+        : testsLead
+      : hasOwnTests
+        ? `${testsLead} ${gapCount} still ${has} none.`
+        : `${gapCount} ${has} no Test. Choose the ones you want tested.`;
+
+  // Choosing what to test comes first; running takes over once there are Tests to run.
+  const canRunAll = runnable.length > 0 && (hasOwnTests || gaps.length === 0);
+  const submitIsPrimary = choices.hasOpen && !canRunAll;
+  const alerts = [
+    sendError ? (
+      <Alert key="send" severity="error" data-testid="tests-card-send-error">
+        The coding session could not be reached, so nothing was sent:{" "}
+        {sendError}
+      </Alert>
+    ) : null,
+    runAllFailures.length > 0 ? (
+      <Alert
+        key="run-all"
+        severity="warning"
+        data-testid="tests-card-run-all-failures"
+      >
+        Could not approve {runAllFailures.join(", ")}. The others went ahead.
+      </Alert>
+    ) : null,
+    launcher.error ? (
+      <Alert
+        key="launch"
+        severity="error"
+        data-testid="tests-card-launch-error"
+      >
+        The walkthrough did not open: {launcher.error}
+      </Alert>
+    ) : null,
+  ].filter(Boolean);
 
   return (
     <ConversationCard
@@ -535,7 +650,7 @@ function TestsCard({
             size="small"
             variant="outlined"
             data-testid="tests-card-coverage"
-            label={`${covered.size} of ${covered.size + gaps.length} requirements covered`}
+            label={`${coveredCount} of ${coveredCount + gaps.length} requirements covered`}
           />
           {passed > 0 ? (
             <Chip size="small" color="success" label={`${passed} passed`} />
@@ -547,76 +662,59 @@ function TestsCard({
       }
       lead={lead}
       footer={
-        runnable.length > 0
+        canRunAll || submitIsPrimary || alerts.length > 0
           ? {
               content: (
                 <Stack spacing={1} sx={{ width: "100%" }}>
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    alignItems="center"
-                    useFlexGap
-                    sx={{ flexWrap: "wrap" }}
-                  >
-                    <Button
-                      variant="contained"
-                      size="small"
-                      disableElevation
-                      data-testid="tests-card-approve-and-run-all"
-                      disabled={runningAll || deciding !== undefined}
-                      onClick={() => void approveAndRunAll()}
-                      sx={{
-                        backgroundColor: "var(--card-main)",
-                        color: "var(--card-contrast)",
-                        "&:hover": {
-                          backgroundColor: "var(--card-main)",
-                          filter: "brightness(0.92)",
-                        },
-                      }}
+                  {submitIsPrimary ? (
+                    <SubmitChoices choices={choices} primary />
+                  ) : null}
+                  {canRunAll ? (
+                    <Stack
+                      direction="row"
+                      spacing={1}
+                      alignItems="center"
+                      useFlexGap
+                      sx={{ flexWrap: "wrap" }}
                     >
-                      {waiting.length > 0 ? "Approve and run all" : "Run all"}
-                    </Button>
-                    <Typography variant="caption" color="text.secondary">
-                      Opens the walkthrough: {plural(runnable.length, "Test")}
-                    </Typography>
-                    {unsent.length > 1 ? (
                       <Button
+                        variant="contained"
                         size="small"
-                        variant="outlined"
-                        data-testid="tests-card-send-all-back"
-                        onClick={() => void sendBack(unsent)}
+                        disableElevation
+                        data-testid="tests-card-approve-and-run-all"
+                        disabled={runningAll || deciding !== undefined}
+                        onClick={() => void approveAndRunAll()}
                         sx={{
-                          borderColor: "var(--card-main)",
-                          color: "var(--card-main)",
+                          backgroundColor: "var(--card-main)",
+                          color: "var(--card-contrast)",
+                          "&:hover": {
+                            backgroundColor: "var(--card-main)",
+                            filter: "brightness(0.92)",
+                          },
                         }}
                       >
-                        Send {unsent.length} failures back to be fixed
+                        {waiting.length > 0 ? "Approve and run all" : "Run all"}
                       </Button>
-                    ) : null}
-                  </Stack>
-                  {sendError ? (
-                    <Alert severity="error" data-testid="tests-card-send-error">
-                      The coding session could not be reached, so nothing was
-                      sent: {sendError}
-                    </Alert>
+                      <Typography variant="caption" color="text.secondary">
+                        Opens the walkthrough: {plural(runnable.length, "Test")}
+                      </Typography>
+                      {unsent.length > 1 ? (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          data-testid="tests-card-send-all-back"
+                          onClick={() => void sendBack(unsent)}
+                          sx={{
+                            borderColor: "var(--card-main)",
+                            color: "var(--card-main)",
+                          }}
+                        >
+                          Send {unsent.length} failures back to be fixed
+                        </Button>
+                      ) : null}
+                    </Stack>
                   ) : null}
-                  {runAllFailures.length > 0 ? (
-                    <Alert
-                      severity="warning"
-                      data-testid="tests-card-run-all-failures"
-                    >
-                      Could not approve {runAllFailures.join(", ")}. The others
-                      went ahead.
-                    </Alert>
-                  ) : null}
-                  {launcher.error ? (
-                    <Alert
-                      severity="error"
-                      data-testid="tests-card-launch-error"
-                    >
-                      The walkthrough did not open: {launcher.error}
-                    </Alert>
-                  ) : null}
+                  {alerts}
                 </Stack>
               ),
             }
@@ -625,14 +723,14 @@ function TestsCard({
     >
       {payload.outcome === RequirementTestsOutcome.Failed ? (
         <Alert severity="warning" data-testid="tests-card-drafting-failed">
-          Drafting the Tests did not finish, so some requirements may be listed
-          as having no Test.
+          Reading or drafting the Tests did not finish, so some requirements may
+          be listed as having no Test.
         </Alert>
       ) : null}
 
       {views.map((view) => (
         <TestSection
-          key={view.entry.proposalId}
+          key={entryKey(view.entry)}
           view={view}
           mentionConfig={mentionConfig}
           result={
@@ -642,8 +740,11 @@ function TestsCard({
               ? resultOf(view.testId)
               : undefined
           }
-          deciding={deciding === view.entry.proposalId || runningAll}
-          error={decisionErrors[view.entry.proposalId]}
+          deciding={
+            runningAll ||
+            (deciding !== undefined && deciding === view.entry.proposalId)
+          }
+          error={decisionErrors[view.entry.proposalId ?? ""]}
           onDecide={(proposal, approve) => void decide(proposal, approve)}
           running={runningAll || launcher.isPending}
           onRun={(testId) => void openWalkthrough(testId)}
@@ -655,33 +756,53 @@ function TestsCard({
         />
       ))}
 
-      {gaps.length > 0 ? (
-        <ConversationCardSection label="No Test yet">
+      {tested.length > 0 ? (
+        <ConversationCardSection label="Tested">
           <Stack spacing={1.5}>
-            {gaps.map(({ featureId, requirementId, reason }) => {
-              const { entry, record } = requirementOf(featureId, requirementId);
-              return (
-                <GapRow
-                  key={`${featureId}:${requirementId}`}
-                  payload={payload}
-                  context={context}
-                  featureId={featureId}
-                  featureName={entry?.data?.name}
-                  requirementId={requirementId}
-                  statement={record?.statement}
-                  failureReason={
-                    payload.outcome === RequirementTestsOutcome.Failed
-                      ? reason
-                      : undefined
-                  }
-                  loading={entry === undefined || entry.status === "loading"}
+            {tested.map(({ requirement, tests }) => (
+              <Box
+                key={requirementKey(requirement)}
+                data-testid="tests-card-covered"
+                data-requirement={requirementKey(requirement)}
+                sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
+              >
+                <RequirementText
+                  {...textOf(requirement.featureId, requirement.requirementId)}
                   mentionConfig={mentionConfig}
-                  onRecorded={() => void rereadFeature(featureId)}
                 />
-              );
-            })}
+                {tests.map(({ view, testId }) => (
+                  <CoveringTest
+                    key={testId ?? entryKey(view.entry)}
+                    view={view}
+                    testId={testId}
+                    mentionConfig={mentionConfig}
+                  />
+                ))}
+              </Box>
+            ))}
           </Stack>
         </ConversationCardSection>
+      ) : null}
+
+      {gaps.length > 0 ? (
+        <ConversationCardSection label="No Test yet">
+          <Stack spacing={2}>
+            {gaps.map((gap) => (
+              <GapRow
+                key={requirementKey(gap)}
+                requirementKey={requirementKey(gap)}
+                {...textOf(gap.featureId, gap.requirementId)}
+                reason={gap.reason}
+                choices={choices}
+                mentionConfig={mentionConfig}
+              />
+            ))}
+          </Stack>
+        </ConversationCardSection>
+      ) : null}
+      {choices.hasOpen ? <GuidanceField choices={choices} /> : null}
+      {choices.hasOpen && !submitIsPrimary ? (
+        <SubmitChoices choices={choices} primary={false} />
       ) : null}
 
       {loggingBug ? (
@@ -705,6 +826,46 @@ function TestsCard({
         </Alert>
       ) : null}
     </ConversationCard>
+  );
+}
+
+/** One Test that checks a requirement, by name. */
+function CoveringTest({
+  view,
+  testId,
+  mentionConfig,
+}: {
+  view: TestsCardView;
+  /** Set when a live Test checks the requirement, whatever happens to a change to it. */
+  testId: string | null;
+  mentionConfig: MarkdownRendererMentionConfig;
+}) {
+  if (view.state !== "ready") {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {view.state === "loading"
+          ? "Loading Test…"
+          : "Its Test could not be loaded."}
+      </Typography>
+    );
+  }
+
+  return (
+    <Box
+      data-testid="tests-card-covering-test"
+      sx={{ display: "flex", alignItems: "center", gap: 1 }}
+    >
+      <Box sx={{ fontSize: "0.875rem" }}>
+        <MarkdownRenderer mentionConfig={mentionConfig}>
+          {testId ? `@[task:${testId}|${view.name}]` : testMention(view)}
+        </MarkdownRenderer>
+      </Box>
+      {testId === null && view.decision === "waiting" ? (
+        <Typography variant="caption" color="text.secondary">
+          Waiting for approval
+        </Typography>
+      ) : null}
+    </Box>
   );
 }
 
@@ -740,7 +901,7 @@ function TestSection({
   onSendBack: (failure: TestFailure) => void;
   onLogBug: (failure: TestFailure) => void;
 }) {
-  const kindLabel = view.entry.kind === "new" ? "New" : "Updated";
+  const kindLabel = KIND_LABEL[view.entry.kind];
 
   if (view.state === "loading") {
     return (
@@ -762,10 +923,7 @@ function TestSection({
     );
   }
 
-  const link =
-    view.decision === "approved" && view.testId
-      ? `@[task:${view.testId}|${view.name}]`
-      : `@[proposal:${view.proposal.id}|${view.name}]`;
+  const { proposal } = view;
 
   return (
     <Box
@@ -782,18 +940,20 @@ function TestSection({
       >
         <Box sx={{ flex: 1, minWidth: 160, fontWeight: 600 }}>
           <MarkdownRenderer mentionConfig={mentionConfig}>
-            {link}
+            {testMention(view)}
           </MarkdownRenderer>
         </Box>
-        <Chip size="small" variant="outlined" label={kindLabel} />
-        {view.decision === "waiting" ? (
+        {kindLabel ? (
+          <Chip size="small" variant="outlined" label={kindLabel} />
+        ) : null}
+        {proposal && view.decision === "waiting" ? (
           <>
             <Button
               size="small"
               variant="outlined"
               data-testid="tests-card-approve"
               disabled={deciding}
-              onClick={() => onDecide(view.proposal, true)}
+              onClick={() => onDecide(proposal, true)}
               sx={{
                 borderColor: "var(--card-main)",
                 color: "var(--card-main)",
@@ -806,7 +966,7 @@ function TestSection({
               variant="text"
               data-testid="tests-card-reject"
               disabled={deciding}
-              onClick={() => onDecide(view.proposal, false)}
+              onClick={() => onDecide(proposal, false)}
               sx={{ color: "text.secondary" }}
             >
               Reject
@@ -986,183 +1146,5 @@ function LabeledText({
         </MarkdownRenderer>
       </Box>
     </ConversationCardSection>
-  );
-}
-
-function GapRow({
-  payload,
-  context,
-  featureId,
-  featureName,
-  requirementId,
-  statement,
-  failureReason,
-  loading,
-  mentionConfig,
-  onRecorded,
-}: {
-  payload: TestsCardPayload;
-  context: TestsCardFieldProps["context"];
-  featureId: string;
-  featureName: string | undefined;
-  requirementId: string;
-  statement: string | undefined;
-  /** Why drafting failed to give this requirement a Test. */
-  failureReason: string | undefined;
-  loading: boolean;
-  mentionConfig: MarkdownRendererMentionConfig;
-  onRecorded: () => void;
-}) {
-  const { organizationId, projectId, agentSessionId } = context;
-  const { submit } = useSubmitControllerAuthorizedQuestionAnswer(
-    organizationId,
-    projectId,
-    agentSessionId,
-  );
-  const [busy, setBusy] = useState(false);
-  const [state, setState] = useState<"asked" | "waiting-approval">();
-  const [error, setError] = useState<string>();
-
-  async function addTest(requirement: string) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await submit({
-        requestId: payload.requestId,
-        sessionId: payload.sessionId,
-        agentType: payload.agentType,
-        idempotencyToken: crypto.randomUUID(),
-        answers: {
-          action: "add_test",
-          featureId,
-          requirementId,
-          statement: requirement,
-        },
-      });
-      setState("asked");
-    } catch (cause) {
-      setError(getErrorMessage(cause, "The request was not sent."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /** The same requirement update as choosing Not wanted on the Feature. */
-  async function notWanted() {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const response = await unifiedApiClient.updateTask({
-        organizationId,
-        projectId,
-        taskId: featureId,
-        updateTaskDto: {
-          requirementOps: [
-            { op: "update", targetId: requirementId, testsNotWanted: {} },
-          ],
-        },
-      });
-      if (response.data.data?.status === UpdateTaskResultStatus.Pending) {
-        setState("waiting-approval");
-      }
-      onRecorded();
-    } catch (cause) {
-      const message = getErrorMessage(cause, "The choice was not saved.");
-      log.error("conversation_viewer", "Not wanted could not be recorded", {
-        code: "TESTS_CARD_NOT_WANTED_FAILED",
-        featureId,
-        requirementId,
-        error: message,
-      });
-      setError(message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Box
-      data-testid="tests-card-gap"
-      sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
-    >
-      {loading ? (
-        <Typography variant="body2" color="text.secondary">
-          Loading requirement…
-        </Typography>
-      ) : statement ? (
-        <Typography variant="body2">{statement}</Typography>
-      ) : (
-        <Typography variant="body2" color="text.secondary">
-          This requirement could not be read.
-        </Typography>
-      )}
-      {featureName ? (
-        <Box sx={{ fontSize: "0.8125rem" }}>
-          <MarkdownRenderer mentionConfig={mentionConfig}>
-            {`@[feature:${featureId}|${featureName}]`}
-          </MarkdownRenderer>
-        </Box>
-      ) : null}
-      {failureReason ? (
-        <Alert severity="warning" data-testid="tests-card-gap-reason">
-          <MarkdownRenderer mentionConfig={mentionConfig}>
-            {failureReason}
-          </MarkdownRenderer>
-        </Alert>
-      ) : null}
-      <Stack
-        direction="row"
-        spacing={1}
-        alignItems="center"
-        useFlexGap
-        sx={{ flexWrap: "wrap" }}
-      >
-        {state === "asked" ? (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            data-testid="tests-card-gap-asked"
-          >
-            Drafting a Test. It will join the card for review.
-          </Typography>
-        ) : state === "waiting-approval" ? (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            data-testid="tests-card-gap-pending"
-          >
-            Not wanted is waiting for approval.
-          </Typography>
-        ) : (
-          <>
-            <Button
-              size="small"
-              variant="text"
-              data-testid="tests-card-add-test"
-              disabled={busy || !statement}
-              onClick={() => statement && void addTest(statement)}
-              sx={{ color: "var(--card-main)" }}
-            >
-              Add a Test
-            </Button>
-            <Button
-              size="small"
-              variant="text"
-              data-testid="tests-card-not-wanted"
-              disabled={busy || loading}
-              onClick={() => void notWanted()}
-              sx={{ color: "text.secondary" }}
-            >
-              Not wanted
-            </Button>
-          </>
-        )}
-      </Stack>
-      {error ? (
-        <Alert severity="error" data-testid="tests-card-gap-error">
-          {error}
-        </Alert>
-      ) : null}
-    </Box>
   );
 }

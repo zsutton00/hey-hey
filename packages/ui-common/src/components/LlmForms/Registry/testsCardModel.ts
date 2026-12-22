@@ -1,8 +1,10 @@
 import {
   ProposalStatus,
   type ProposalResponseDto,
+  type RequirementTestsCoveringTest,
   type TaskResponseDto,
   type TestReportPayload,
+  type TestsCardPayload,
 } from "../../../api";
 import type { ProposalTargetRead } from "../../../data/hooks/proposalTargetRead";
 import {
@@ -10,15 +12,69 @@ import {
   readTestRequirementCitations,
 } from "../../../utils/testItem";
 
-export type TestsCardEntryKind = "new" | "updated";
+/** Existing means the Test was there before this session, or came from another one. */
+export type TestsCardEntryKind = "new" | "updated" | "existing";
 
 /** One Test on the card, as the stored payload names it. */
 export interface TestsCardEntry {
-  proposalId: string;
+  /** Null for an existing Test named by itself, not by a proposal. */
+  proposalId: string | null;
   kind: TestsCardEntryKind;
-  /** The existing Test an update changes; null for a new Test. */
+  /** The live Test an update changes or an existing entry names; null for a proposed Test. */
   testId: string | null;
 }
+
+export const requirementKey = ({
+  featureId,
+  requirementId,
+}: {
+  featureId: string;
+  requirementId: string;
+}): string => `${featureId}:${requirementId}`;
+
+/** Whether an entry is the Test a covered requirement names. */
+export const isCoveringTest = (
+  { proposalId, testId }: RequirementTestsCoveringTest,
+  entry: TestsCardEntry,
+  liveTestId: string | null,
+): boolean =>
+  proposalId ? entry.proposalId === proposalId : liveTestId === testId;
+
+/** Every Test on the card: the session's own first, then the others that check its work. */
+export const testsCardEntries = ({
+  testsAdded,
+  testsUpdated,
+  requirementsWithTests = [],
+}: TestsCardPayload): TestsCardEntry[] => {
+  const own: TestsCardEntry[] = [
+    ...testsAdded.map(({ proposalId }) => ({
+      proposalId,
+      kind: "new" as const,
+      testId: null,
+    })),
+    ...testsUpdated.map(({ proposalId, testId }) => ({
+      proposalId,
+      kind: "updated" as const,
+      testId,
+    })),
+  ];
+  const entries = [...own];
+  for (const { proposalId, testId } of requirementsWithTests.flatMap(
+    ({ tests }) => tests,
+  )) {
+    const known = entries.some((entry) =>
+      proposalId ? entry.proposalId === proposalId : entry.testId === testId,
+    );
+    if (!known) {
+      entries.push({
+        proposalId: proposalId ?? null,
+        kind: "existing",
+        testId: testId ?? null,
+      });
+    }
+  }
+  return entries;
+};
 
 interface SectionInput {
   key: string;
@@ -34,7 +90,8 @@ export type TestsCardView =
   | {
       state: "ready";
       entry: TestsCardEntry;
-      proposal: ProposalResponseDto;
+      /** Null for an existing Test named by itself. */
+      proposal: ProposalResponseDto | null;
       decision: TestsCardDecision;
       /** The live Test, once it exists: the updated Test, or a new one after approval. */
       testId: string | null;
@@ -69,6 +126,12 @@ const textOf = (sections: readonly SectionInput[], key: string): string => {
   return typeof content === "string" ? content.trim() : "";
 };
 
+const contentOf = (sections: readonly SectionInput[]) => ({
+  goal: textOf(sections, "goal"),
+  assumptions: textOf(sections, "assumptions"),
+  checkedItems: sections.find(({ key }) => key === "requirements")?.content,
+});
+
 const decisionOf = ({ status }: ProposalResponseDto): TestsCardDecision => {
   if (status === ProposalStatus.Approved) {
     return "approved";
@@ -91,6 +154,30 @@ export const liveTestIdOf = (
     : null;
 };
 
+/** An approved Test this session did not propose, as it is now. */
+const existingTestView = (
+  entry: TestsCardEntry,
+  liveRead: ProposalTargetRead<TaskResponseDto> | undefined,
+): TestsCardView => {
+  if (!liveRead || liveRead.state === "loading") {
+    return { state: "loading", entry };
+  }
+  if (liveRead.state === "unavailable") {
+    return { state: "unavailable", entry, reason: liveRead.failure.message };
+  }
+
+  const sections = liveSections(liveRead.item);
+  return {
+    state: "ready",
+    entry,
+    proposal: null,
+    decision: "approved",
+    testId: entry.testId,
+    name: liveRead.item.name,
+    ...contentOf(sections),
+  };
+};
+
 /**
  * What the card shows for one Test. An approved Test shows its live content;
  * a waiting or rejected one shows what was proposed, over the live Test it
@@ -105,6 +192,10 @@ export const resolveTestsCardView = (
   },
   liveRead: ProposalTargetRead<TaskResponseDto> | undefined,
 ): TestsCardView => {
+  if (entry.proposalId === null) {
+    return existingTestView(entry, liveRead);
+  }
+
   const { proposal, isLoading, error } = proposalRead;
   if (error) {
     return { state: "unavailable", entry, reason: error.message };
@@ -152,9 +243,7 @@ export const resolveTestsCardView = (
       proposal.title ??
       live?.name ??
       "Test",
-    goal: textOf(sections, "goal"),
-    assumptions: textOf(sections, "assumptions"),
-    checkedItems: sections.find(({ key }) => key === "requirements")?.content,
+    ...contentOf(sections),
   };
 };
 
@@ -165,9 +254,7 @@ export const requirementKeysOf = (checkedItems: unknown): string[] => {
     return [];
   }
 
-  return read.citations
-    .filter(isRequirementCitation)
-    .map(({ featureId, requirementId }) => `${featureId}:${requirementId}`);
+  return read.citations.filter(isRequirementCitation).map(requirementKey);
 };
 
 /** A Test's latest result; Not run when it has none. */

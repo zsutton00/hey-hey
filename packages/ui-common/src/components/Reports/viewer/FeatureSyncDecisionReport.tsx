@@ -1,15 +1,6 @@
 import CheckCircle from "@mui/icons-material/CheckCircle";
 import SyncAlt from "@mui/icons-material/SyncAlt";
-import {
-  Box,
-  FormControl,
-  FormControlLabel,
-  Radio,
-  RadioGroup,
-  Stack,
-  Typography,
-  type Theme,
-} from "@mui/material";
+import { Box, FormControl, RadioGroup, Stack, Typography } from "@mui/material";
 import React from "react";
 import type {
   DecisionReportAnswer,
@@ -29,6 +20,8 @@ import { ReportUsageBar } from "./ReportUsageBar";
 import type { EntityMention } from "../../SmarterTextAreaCard/types";
 import {
   ConversationCard,
+  ConversationCardChoiceOption,
+  conversationCardChoiceSurfaceSx,
   ConversationCardRelatedRows,
   ConversationCardSection,
 } from "../../Conversation/Card";
@@ -675,7 +668,7 @@ const FeatureSyncDecisionGroupBlock: React.FC<
               data-testid={`${testIdPrefix}-choice`}
               key={choice.id}
               sx={(theme) => ({
-                ...decisionChoiceSurfaceSx(theme),
+                ...conversationCardChoiceSurfaceSx(theme),
                 alignItems: "flex-start",
                 display: "flex",
                 gap: 1,
@@ -715,7 +708,8 @@ interface FeatureSyncDecisionChoiceOptionProps {
 const FeatureSyncDecisionChoiceOption: React.FC<
   FeatureSyncDecisionChoiceOptionProps
 > = ({ choice, choiceIndex, testIdPrefix }) => (
-  <FormControlLabel
+  <ConversationCardChoiceOption
+    alignTop={Boolean(choice.description)}
     data-choice-id={choice.id}
     data-choice-index={choiceIndex}
     data-no-change={choice.isNoChange}
@@ -727,14 +721,6 @@ const FeatureSyncDecisionChoiceOption: React.FC<
       />
     }
     value={choice.id}
-    control={<Radio />}
-    sx={(theme) => ({
-      ...decisionChoiceSurfaceSx(theme),
-      alignItems: choice.description ? "flex-start" : "center",
-      m: 0,
-      width: "100%",
-      "& .MuiFormControlLabel-label": { flex: 1 },
-    })}
   />
 );
 
@@ -770,14 +756,6 @@ const FeatureSyncDecisionChoiceText: React.FC<
     )}
   </Stack>
 );
-
-const decisionChoiceSurfaceSx = (theme: Theme) => ({
-  bgcolor: theme.palette.action.hover,
-  borderRadius: 1,
-  px: 1.5,
-  py: 1.5,
-  "&:hover": { bgcolor: theme.palette.action.selected },
-});
 
 const getUniqueAffectedEntities = (
   entities: FeatureSyncDecisionGroup["affectedEntities"],

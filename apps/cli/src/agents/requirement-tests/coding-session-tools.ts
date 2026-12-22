@@ -7,9 +7,50 @@ import {
 } from '../test-setup/test-setup';
 import { requirementRefSchema } from './named-requirements';
 
+export const LIST_REQUIREMENT_TESTS_TOOL_NAME = 'list_requirement_tests';
+
+const listInput = z.strictObject({
+  requirements: z
+    .array(requirementRefSchema)
+    .max(100)
+    .optional()
+    .describe(
+      "Every Feature requirement you judge this session has delivered so far. Replaces the session's list; empty when the work delivers none. Omit to get the recorded links without saving a list.",
+    ),
+});
+
+const listRequirementTestsTool: PassThroughSubmissionToolDeclaration = {
+  kind: 'pass_through',
+  name: LIST_REQUIREMENT_TESTS_TOOL_NAME,
+  description:
+    'Once the code is done, record the Feature requirements you judge the work delivers and which Tests already check them. The person sees the list on the Tests card and chooses there what to test. Drafts nothing. Returns what to tell the person and whether to offer test setup. Called without requirements, it only returns the requirements recorded as naming this task, as a starting point.',
+  inputSchema: z.toJSONSchema(listInput),
+  async execute({ run, args }) {
+    if (!run) {
+      throw new Error('Listing Tests requires an active coding turn.');
+    }
+    const text = await run.requirementTests.list(listInput.parse(args).requirements);
+    return { content: [{ type: 'text', text }] };
+  },
+};
+
 export const DRAFT_REQUIREMENT_TESTS_TOOL_NAME = 'draft_requirement_tests';
 
+/** The longest guidance a person can give with their choices. */
+export const MAX_GUIDANCE_LENGTH = 4000;
+
 const draftInput = z.strictObject({
+  requirements: z
+    .array(requirementRefSchema)
+    .min(1)
+    .max(100)
+    .describe('The requirements the person asked for Tests of, and no others.'),
+  guidance: z
+    .string()
+    .trim()
+    .max(MAX_GUIDANCE_LENGTH)
+    .optional()
+    .describe('What the person wants from these Tests, word for word.'),
   howToReach: z
     .string()
     .trim()
@@ -23,29 +64,14 @@ const draftInput = z.strictObject({
     .trim()
     .max(12000)
     .optional()
-    .describe('The Tests the approved plan named, copied as written.'),
-  requirements: z
-    .array(requirementRefSchema)
-    .max(100)
-    .optional()
-    .describe(
-      "Every Feature requirement you judge this session has delivered so far. Replaces the session's list; empty when the work delivers none. Omit, with draftOnly, to get the recorded links without drafting.",
-    ),
-  draftOnly: z
-    .array(requirementRefSchema)
-    .min(1)
-    .max(100)
-    .optional()
-    .describe(
-      'Draft only for these requirements, as a person asked from the Tests card. The list keeps the others.',
-    ),
+    .describe('The Tests the approved plan named for these requirements, copied as written.'),
 });
 
 const draftRequirementTestsTool: PassThroughSubmissionToolDeclaration = {
   kind: 'pass_through',
   name: DRAFT_REQUIREMENT_TESTS_TOOL_NAME,
   description:
-    'Once the code is done, propose the Tests for the Feature requirements you judge the work delivers and save the list of Tests added, updated and missing. A separate agent writes them from the requirements, which takes several minutes. Returns what to tell the person and whether to offer test setup, also when there is nothing to draft. Called without requirements or draftOnly, it only returns the requirements recorded as naming this task, as a starting point.',
+    'Propose Tests for the requirements a person asked to have tested, from the Tests card or in chat. Only when the person asks: finishing work or an approved plan that names Tests is not a request. A separate agent writes them from the requirements, which takes several minutes. The other requirements stay on the list. Returns what to tell the person.',
   inputSchema: z.toJSONSchema(draftInput),
   maxDurationMs: 60 * 60 * 1000,
   async execute({ run, args }) {
@@ -96,7 +122,7 @@ export const turnCheckIntoTestTool: PassThroughSubmissionToolDeclaration = {
     const text = await run.requirementTests.draft(
       {
         plannedTests: `Turn this one-off check from the validation walkthrough into one reusable Test. Take its expected outcome from the requirement's wording, not from this text.\n\n${check}`,
-        draftOnly: requirements,
+        requirements,
       },
       signal,
     );
@@ -128,6 +154,7 @@ export const readRequirementTestsTool: PassThroughSubmissionToolDeclaration = {
 
 /** What every coding mode carries for the Tests of the requirements it delivers. */
 export const requirementTestTools: readonly PassThroughSubmissionToolDeclaration[] = [
+  listRequirementTestsTool,
   draftRequirementTestsTool,
   offerTestSetupTool((run) => run.taskId, {
     lead: (serviceName) => `Nothing is recorded as testing ${serviceName} yet.`,

@@ -70,13 +70,20 @@ describe('Tests for the requirements a session delivers', () => {
     ['quick', () => quickHandler.buildPrompt({ userMessage: '' })],
   ] as const;
 
-  it.each(everyCodingMode)('asks %s to draft them once, after the code is done', (_name, build) => {
-    expect(build().split(requirementTestsResponsibility)).toHaveLength(2);
-  });
+  it.each(everyCodingMode)(
+    'has %s list them once the code is done, and draft only when the person asks',
+    (_name, build) => {
+      expect(build().split(requirementTestsResponsibility)).toHaveLength(2);
+      expect(requirementTestsResponsibility).toContain('call `list_requirement_tests`');
+      expect(requirementTestsResponsibility).toContain(
+        'Do not create or propose Tests, even ones an approved plan names, unless the person asks',
+      );
+    },
+  );
 
   it('has the coding plan name the Tests without drafting them', () => {
     const prompt = buildCodingPlanPrompt({ userMessage: '' });
-    expect(prompt).toContain('name the Tests to create or update');
+    expect(prompt).toContain('name the Tests the person can ask for from the Tests card');
     expect(prompt).not.toContain('draft_requirement_tests');
   });
 });
