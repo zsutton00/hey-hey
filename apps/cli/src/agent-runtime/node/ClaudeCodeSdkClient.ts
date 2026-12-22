@@ -112,7 +112,10 @@ export type ClaudeCodeSandboxSettings = {
 
 export interface ClaudeCodeWorkspaceContainment {
   readonly additionalDirectories: readonly string[];
-  readonly settings: { readonly sandbox: ClaudeCodeSandboxSettings };
+  readonly settings: {
+    readonly sandbox: ClaudeCodeSandboxSettings;
+    readonly permissions?: { readonly allow: readonly string[] } | undefined;
+  };
   readonly settingSources: readonly string[];
 }
 
@@ -657,11 +660,15 @@ export class ClaudeCodeSdkClient {
     }
 
     const askTools = config.alwaysAskTools ?? [];
+    const permissions = {
+      ...config.workspaceContainment?.settings.permissions,
+      ...(askTools.length > 0 ? { ask: [...askTools] } : {}),
+    };
     args.push(
       '--settings',
       JSON.stringify({
         ...config.workspaceContainment?.settings,
-        ...(askTools.length > 0 ? { permissions: { ask: [...askTools] } } : {}),
+        ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
         fastMode: config.fastMode,
         ...(config.toolExecutionHooks
           ? {

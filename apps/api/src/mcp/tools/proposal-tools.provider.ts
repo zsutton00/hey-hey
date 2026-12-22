@@ -949,7 +949,7 @@ const imageNoticesField = z
   .array(z.string())
   .optional()
   .describe(
-    'Images that were shrunk to fit before this was proposed. Tell the user.',
+    'Images that were shrunk to fit, or are large and kept at full size. Tell the user.',
   );
 
 export const createWorkItemOutput = z.discriminatedUnion('status', [

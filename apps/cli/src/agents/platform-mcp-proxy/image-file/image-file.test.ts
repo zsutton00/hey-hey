@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import decodeWebp from '@jsquash/webp/decode.js';
 import encodeJpeg, { init as loadJpegEncoder } from '@jsquash/jpeg/encode.js';
 import { ActivePlatformToolCatalog } from '../catalog';
@@ -72,6 +72,10 @@ describe('naming an image file as section content', () => {
 
   afterAll(async () => {
     await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   const save = async (name: string, bytes: Buffer): Promise<string> => {
@@ -192,6 +196,20 @@ describe('naming an image file as section content', () => {
     expect(result).toContain('was resized from');
     expect(result).not.toContain(image.data.slice(0, 64));
   }, 60_000);
+
+  it('keeps a large image byte for byte on a local install and says it is large', async () => {
+    vi.stubEnv('HEYHEY_LOCAL_APPLICATION', 'true');
+    const bytes = noisyPng(1300, 1200);
+    expect(bytes.length).toBeGreaterThan(5_000_000);
+    const filePath = await save('local-large.png', bytes);
+
+    const { sent, result } = await call('create_work_item', {
+      sections: [section({ path: filePath })],
+    });
+
+    expect(sentImage(sent)).toEqual({ mimeType: 'image/png', data: bytes.toString('base64') });
+    expect(result).toContain('kept at full size');
+  });
 
   it('keeps the camera rotation of a shrunk JPEG', async () => {
     const bytes = await rotatedJpeg(1200, 800);

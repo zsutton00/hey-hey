@@ -67,6 +67,8 @@ export interface ImageFileContext {
   turnId: string;
   toolName: string;
   attachments: RunAttachmentStore | undefined;
+  /** A local install stores images unchanged instead of shrinking them. */
+  keepAsSupplied: boolean;
   logger: ServerLogger | undefined;
 }
 
@@ -157,13 +159,18 @@ const attachmentPath = async (attachmentId: string, context: ImageFileContext): 
 
 const encodeImage = async (
   bytes: Buffer,
-): Promise<{ content: ImageSectionContent; resized?: string }> => {
+  keepAsSupplied: boolean,
+): Promise<{ content: ImageSectionContent; resized?: string; large?: string }> => {
   const mimeType = sniffMimeType(bytes);
   if (!mimeType) {
     throw new ImageFileError('unsupported_type', { sizeBytes: bytes.length });
   }
-  if (bytes.length <= IMAGE_SECTION_MAX_BYTES) {
-    return { content: { mimeType, data: bytes.toString('base64') } };
+  const isLarge = bytes.length > IMAGE_SECTION_MAX_BYTES;
+  if (!isLarge || keepAsSupplied) {
+    return {
+      content: { mimeType, data: bytes.toString('base64') },
+      ...(isLarge ? { large: formatBytes(bytes.length) } : {}),
+    };
   }
   const shrunk = await shrinkImage(bytes, mimeType, IMAGE_SECTION_MAX_BYTES).catch(
     (error: unknown) => {
@@ -238,9 +245,15 @@ class ImageFileWalk {
       }
       const filePath =
         source.data.path ?? (await attachmentPath(source.data.attachmentId ?? '', this.context));
-      const { content, resized } = await encodeImage(await readImageFile(filePath));
+      const { content, resized, large } = await encodeImage(
+        await readImageFile(filePath),
+        this.context.keepAsSupplied,
+      );
       if (resized) {
         this.notices.push(`The image in ${section} was ${resized} to fit the 1 MB limit.`);
+      }
+      if (large) {
+        this.notices.push(`The image in ${section} is large (${large}) and was kept at full size.`);
       }
       logger?.debug('local.image_file.resolved', {
         runId,
@@ -269,7 +282,7 @@ class ImageFileWalk {
 }
 
 /**
- * Repeats each resize notice to the agent on a successful proposal. The field
+ * Repeats each image notice to the agent on a successful proposal. The field
  * is declared as `imageNotices` on the proposal tools' outputs.
  */
 export const withImageNotices = (result: JsonValue, notices: readonly string[]): JsonValue => {

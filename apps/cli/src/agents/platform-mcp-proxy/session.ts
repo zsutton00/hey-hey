@@ -14,6 +14,7 @@ import {
 } from './proposal-group-finalization-guard';
 import { SECTION_ASSET_TOOL, type SectionAssetStore } from './section-asset-store';
 import { resolveImageFiles, withImageNotices } from './image-file/resolve-image-files';
+import { isLocalInstall } from '../../local-app/local-install';
 import { carriesSectionContent } from './proposal-result';
 import type { RunAttachmentStore } from '../../server/run-attachment-store';
 
@@ -517,6 +518,7 @@ export class PlatformMcpProxySession {
         turnId: this.runtime.turnId,
         toolName: normalizedName,
         attachments: this.runtime.attachments,
+        keepAsSupplied: isLocalInstall(),
         logger: this.runtime.logger,
       });
       if (resolution.status === 'rejected') {

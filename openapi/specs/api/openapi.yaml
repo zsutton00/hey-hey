@@ -34701,8 +34701,14 @@ components:
       $ref: "../schemas/reports.yaml#/RequirementTestsUpdatedTest"
     RequirementTestsUncoveredRequirement:
       $ref: "../schemas/reports.yaml#/RequirementTestsUncoveredRequirement"
+    RequirementTestsCoveringTest:
+      $ref: "../schemas/reports.yaml#/RequirementTestsCoveringTest"
+    RequirementTestsCoveredRequirement:
+      $ref: "../schemas/reports.yaml#/RequirementTestsCoveredRequirement"
     RequirementTestsReportPayload:
       $ref: "../schemas/reports.yaml#/RequirementTestsReportPayload"
+    TestsCardAddTestsAnswer:
+      $ref: "../schemas/conversations.yaml#/TestsCardAddTestsAnswer"
     TestReportCheckedBy:
       $ref: "../schemas/reports.yaml#/TestReportCheckedBy"
     TestReportFailedStep:

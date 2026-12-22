@@ -371,10 +371,12 @@ rl.on("line", (line) => {
         builtinTools: ['Read'],
         appendSystemPrompt: platformPrompt,
         ...(resumeSessionId ? { resumeSessionId } : {}),
+        alwaysAskTools: ['Write'],
         workspaceContainment: {
           additionalDirectories: ['/allowed/other'],
           settings: {
             sandbox: sandboxSettings,
+            permissions: { allow: ['Read(//**)'] },
           },
           settingSources: [],
         },
@@ -405,6 +407,7 @@ rl.on("line", (line) => {
       const settings = JSON.parse(launch.args[launch.args.indexOf('--settings') + 1]!);
       expect(settings.fastMode).toBe(false);
       expect(settings.sandbox).toEqual(sandboxSettings);
+      expect(settings.permissions).toEqual({ allow: ['Read(//**)'], ask: ['Write'] });
       expect(Object.keys(settings.hooks).sort()).toEqual([
         'PostToolUse',
         'PostToolUseFailure',
