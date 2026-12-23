@@ -1,0 +1,3454 @@
+	Hacker Newsnew | threads | past | comments | ask | show | jobs | submit	hey-hey (4) | logout
+Ask HN: Where did you move to from Claude Code
+1023 points by fnoef 11 hours ago | hide | past | favorite | 441 comments
+For the past year I’ve been paying Anthropic for a max subscription, and was very happy with the results.
+With the recent guardrails changes, I no longer trust the model to write secure code.
+
+Where did you move your agentic coding to? Do you pay subscription or per token? What harness do you use?
+
+Thanks!
+
+
+ help
+
+
+	
+abalashov 5 hours ago | next [–]
+
+I've been using mostly Chinese open-weight models for a year and a half (via OpenRouter). For smart/important stuff, Kimi K3, for daily drivers (including our operations chatbot) GLM-5.3-Flash and DeepSeek-V4.x-Flash, for local pedestrian stuff, Qwen4-35B-A3B (it's the goat, even though it's an MoE). I'll dabble in others, too.
+Much of my model interaction is via our own Matrix bot, backed by Goose and GLM-5.3-Flash. For code stuff, it'll either be OpenCode or the AI agent panel inside the Zed IDE, though I use neither too much. For general chat, Goose Desktop wired to Kimi through OpenRouter.
+
+I am thrilled to see more work in this area from Mistral and Inkling, too. I'm becoming more interested in going direct to various inference providers, and recent discussions on HN have illuminated some good options for me, such as Entrim.ai.
+
+In response to this kind of discussion, I wrote a primer yesterday on how to get started with open models, both local and remote:
+
+https://gist.github.com/abalashov/8d0dcc9f036381b235c0e22954...
+
+Maybe it'll be useful to someone here, too. Spread the word. Viva la revolución!
+
+---
+
+	
+YPCrumble 4 hours ago | parent | next [–]
+
+This is great! What's the price comparison to the $200/month Claude subscription for the "daily driver" models you recommend here? You say I'll be shocked by how little I'll pay, but one of the nice parts of Claude Code is that I know I won't ever pay more than $200/month.
+I'm also curious whether deploying on DigitalOcean's inference cloud might be even cheaper than OpenCode.
+
+Thanks for the writeup in any case!
+
+---
+
+	
+f_devd 4 hours ago 
+
+Deepseek v4.1 Flash w/ OpenCode picking the right providers on OR (ZDR, high cache rate, low cache read cost) I can run it pretty much 24/7 for less than $200/month. But to be fair I have mostly tasks with longer wait times for commands.
+---
+
+	
+abalashov 3 hours ago 
+
+Yeah, this is the real answer. You need to pick the right model for the right task, and if you want to keep spending under control but have a lot of usage, you'll need to cultivate that skill.
+But it's a very valuable skill, because the era of unmetered subscriptions will not last -- of that, we can be positively sure. When the "tokenmaxxxing" of most large organisations becomes economically untenable, you want to be the guy they'll call.
+
+---
+
+	
+rp- 2 hours ago 
+
+that's not a real skill, it's just something temporarily useful because of where models are right now. it's a moving target, and you can have an llm do any of that routing or orchestration. it's a skill like "prompt engineering", which is (mostly) unnecessary now.
+deepseek 4.1 flash is already cheap enough to run near constantly, even paying the full cost, and will handle 95%+ of the typical things people thrown at an llm.
+
+it doesn't take much advancement before the answer is mostly "default to a cheap model" and you only try something else when that fails. but even then, why do you have to think about it?
+
+---
+
+	
+abalashov 2 hours ago 
+
+I agree that it's a moving target, but there are broader, more categorical intuitions that, I think, are more enduring than any given shortlived era in model evolution.
+With that said, I largely agree with everything you said. DeepSeek-Flash & GLM-Flash will do almost anything anyone actually needs them to do, Kimi and full fat GLM or DeepSeek will do the rest, Kimi K3.1 Pro will give you true frontier quality (priced accordingly), and if you need anything else, you're insane.
+
+---
+
+	
+dlisboa 1 hour ago 
+
+I think it's too have enduring intuitions. There was a strong consensus on the value of harnesses, prompt hacking, workflows, etc, which have mostly been subsumed by models that can do all of it without the ceremony.
+Right now we have a good idea of having overseeing models and cheaper ones for small tasks, but if cheap models get better like they're doing there is less value in that.
+
+Plus it could be that newer models unlock completely new levels of productivity, like the previous ones have, which change our thinking entirely.
+
+---
+
+	
+abalashov 58 minutes ago 
+
+> Right now we have a good idea of having overseeing models and cheaper ones for small tasks
+Well, maybe that's just the useful intuition, right now, and the skill is just knowing which of the current crop of models go into which bucket.
+
+Subject to change, as you say.
+
+---
+
+	
+dlisboa 11 minutes ago 
+
+> and the skill is just knowing which of the current crop of models go into which bucket.
+Yeah, that's probably going to remain valuable in the following years.
+
+
+	
+abalashov 3 hours ago | root | parent | prev | next [–]
+
+> This is great! What's the price comparison to the $200/month Claude subscription for the "daily driver" models you recommend here? You say I'll be shocked by how little I'll pay, but one of the nice parts of Claude Code is that I know I won't ever pay more than $200/month.
+It's just very hard to say without knowing your usage patterns. I can only speak to my own spending, which is $20-$50/mo, depending on whether it's a light or heavy month. However, that includes a fair bit of Kimi (expensive), and our internal operations chatbot (backed by Goose and GLM-5.3-Flash), which gets used quite a lot.
+
+I'm not really too big into agentic coding, vibe coding, etc., though. I could easily imagine my bill being quite a bit higher if I were. Even when I have undertaken such ventures experimentally, and used the most expensive models, I've never spent more than $100 in a month. But I'm literally the opposite of one of these "I've got 60 subagents running in the singularity, bruh", people, and my development work is mostly old-fashioned.
+
+> I'm also curious whether deploying on DigitalOcean's inference cloud might be even cheaper than OpenCode.
+
+You mean OpenRouter?
+
+I haven't gotten into the weeds of OpenRouter's markups. It's very hard to guesstimate token costs of anything, anyway, so, apart from big, round, 50,000 ft views, I really don't care.
+
+---
+
+	
+ryandrake 3 hours ago | parent | prev | next [–]
+
+Naive question: Do you need OpenRouter to use these? Or can you just point opencode or something at them? It's bad enough that these cloud-provided models all need their own accounts, but then you need yet another account for OpenRouter? yeessh...
+That's one of the benefits of local models: No juggling multiple accounts and credentials just to use the thing.
+
+---
+
+	
+abalashov 3 hours ago 
+
+To echo the sibling response, the point of OpenRouter is precisely so that you don't have to have a bunch of inference accounts. One account, and you can use hundreds of models served by dozens of entities.
+You can point OpenCode at OpenRouter, or a third-party inference API (which likely sells inference capacity through OpenRouter), or directly to an AI model vendor's inference API, which they all have. There are pluses and minuses to every option.
+
+---
+
+	
+ryandrake 2 hours ago 
+
+Oh, interesting. I kind of just assumed you needed to go start accounts at each inference provider and bring keys/credentials over to OpenRouter. Maybe I should RTFM instead of asking HN stupid questions. Thanks!
+---
+
+	
+abalashov 2 hours ago 
+
+It's not a stupid question! That's why I wrote the guide. This is a very confusing space.
+---
+
+	
+saikia81 2 hours ago | root | parent | prev | next [–]
+
+Also take a look at nano gpt. They accept anonymous accounts and crypto payments
+---
+
+	
+RussianCow 3 hours ago | root | parent | prev | next [–]
+
+Not OP, but I use OpenRouter precisely so that I don't need a separate account with every provider I use.
+---
+
+	
+sroerick 2 hours ago | parent | prev | next [–]
+
+What was the first open-weight you used? Do you remember? I'm trying to think back, I think it might have been GLM 5.1? I didn't start using them until a few months after the 'Opus 4.5 moment' last thanksgiving-ish? When all the models got good.
+---
+
+	
+abalashov 2 hours ago 
+
+I tried DeepSeek R1 seriously when it first came out and made its big splash, but I think the first one I seriously tried to use was Qwen3.6-35B-A3B (locally runnable), then moved up to Kimi K2.5.
+In my opinion, Kimi K2.5 or K2.6 is when the open-weight models got really, really good, and that would have been in Q1-Q2 2026.
+
+---
+
+	
+rramadass 4 hours ago | parent | prev | next [–]
+
+Thank you for sharing your primer on open models; it is really good. Maybe you can expand it into a "definitive guide" book with even more details, which i am sure will become a "bestseller" since a lot of folks are looking for this. Any other articles/papers/books on this that you can recommend?
+I have a related question - Have you (and/or others here) looked at the Open-Source (code+weights+data) models? How good are they (say for coding)? What are some security concerns with them? What are the steps/configurations involved to use them effectively?
+
+Appreciate your (and/or any others) response on this.
+
+---
+
+	
+abalashov 3 hours ago 
+
+> I have a related question - Have you (and/or others here) looked at the Open-Source (code+weights+data) models? How good are they (say for coding)? What are some security concerns with them? What are the steps/configurations involved to use them effectively?
+I'm concerned that you may not have actually read my article. The whole article was about open-weight models. It's literally in the title, and you used it in the first sentence of your own comment. Are you a bot?
+
+---
+
+	
+jonah 3 hours ago 
+
+I believe they are asking about fully "Open-Source" vs. merely "Open-Weight" models.
+---
+
+	
+abalashov 2 hours ago 
+
+Oh. I didn't think to consider the possibility that they actually used the word "open source" intentionally, since 99.9% of people who say "open-source model" mean "open-weight model". D'oh.
+Sadly, I don't know much about this topic.
+
+---
+
+	
+rramadass 1 hour ago 
+
+I had explicitly listed (code+weights+data) next to the phrase "Open-Source" to clarify what i meant; i thought you knew the stuff ;-) But i agree it is confusing since the media uses the phrase Open-Source rather loosely. Your primer will be useful here too but since you now have access to training code and training data composition you can configure and train the model itself for specific needs. I expect this is going to become more important going forward.
+Some resources;
+
+1) Open Source AI Definition (OSAID) by Open Source Initiative org - https://opensource.org/ai
+
+2) Why Experienced Developers Are Choosing Open-Source and Open-Weight AI Models - https://gfoss.eu/why-experienced-developers-are-choosing-ope...
+
+3) The best open-source AI models: All your free-to-use options explained - https://www.zdnet.com/article/the-best-open-source-ai-models...
+
+4) Your open source LLM guide for 2026: models, benefits, and deployment - https://mastra.ai/articles/open-source-llm
+
+---
+
+	
+abalashov 1 hour ago 
+
+Consider me humbled and please accept my apologies for my reflexive response.
+Unfortunately, I do not know much about truly open-source models, and my guide was written from the perspective of a user, not an ML expert.
+
+---
+
+	
+rramadass 1 hour ago 
+
+Ha, Ha, no apologies needed :-) I know even less (still trying to get the big picture) and hence my question.
+Since you already have everything setup you might want to try out some of these models. The "Olmo" models from Allen AI seems to be the most famous - https://allenai.org/olmo
+
+Once again, thanks for your write-up.
+
+---
+
+	
+lukehandcool 10 hours ago | prev | next [–]
+
+I pivoted to 100% open weight models, built my own harness and even started a consulting company for businesses that want to implement local, private AI solutions.
+Personally I switch models fairly often but lately I most often use DeepSeek V 4.1 Flash. I'm more productive now then I ever have been.
+
+I'm convinced that open weights/ open source is the best way forward. People should own their own data and AI should work for the user not a company.
+
+---
+
+	
+vinni2 9 hours ago | parent | next [–]
+
+Wondering what is your hardware/ infra setup and how much it costs.
+---
+
+	
+JeremyNT 1 hour ago 
+
+Yeah this is the crucial piece of information.
+Anthropic's unique selling point is the $200 subscription so talking about infra buildouts without any costs is kind of pointless.
+
+Buying a bunch of hardware and running open weight models on it is 1) worse than frontier models and 2) a big investment with an uncertain payoff.
+
+---
+
+	
+mixmastamyk 56 minutes ago 
+
+Well 2, if you’re happy with current models, and they’ll likely get better.
+---
+
+	
+kevinfarrugia 8 hours ago | parent | prev | next [–]
+
+Why did you build your own harness instead of using something like OpenCode connected to your local model?
+---
+
+	
+freakynit 6 hours ago 
+
+Writing your own harness many-a-times lets you better control tools, hooks, prompts, integrations, and much more. Not saying ready-made ones do not. But with such powerful AI models now available at your disposal, the cost and time of building such tools yourself, from scratch, have dropped to almost zero.
+I, for example, now have 4 specialised harnesses (more like agentic cli's) for special purpose use-cases. It just feels better. I don't even use any ready-made sdk. Just raw-dog it using agents themselves.
+
+One of these that I'm super proud is the one that allows me to run super long-running tasks (multiple 10's of hours) without getting restricted due to context limits. Works with any model.
+
+I've been using this to build this: https://github.com/freakynit/llm-engineering-techniques . You can explore the UI here: https://llm-techniques.better-engines.online/
+
+---
+
+	
+un1xl0ser 5 hours ago 
+
+Don't you feel like you are on an island when you do that?
+---
+
+	
+sunir 5 hours ago 
+
+This is Hacker News. It’s for hackers. Don’t question the need to hack. Embrace it and wonder at the joy of it.
+---
+
+	
+ozim 1 hour ago 
+
+It is not for hackers.
+It is outlet of VC called YCombinator.
+
+Hackers in this context mean unicorn CEO wannabes not actually hackers as MIT hackers even though there might be common set.
+
+---
+
+	
+ZeWaka 15 minutes ago 
+
+projecting?
+---
+
+	
+freakynit 5 hours ago | root | parent | prev | next [–]
+
+Most of the times I'm just watching it work in complete awe :)
+---
+
+	
+micromacrofoot 1 hour ago | root | parent | prev | next [–]
+
+I thought owning a private island was always the dream ;)
+---
+
+	
+plagiarist 2 hours ago | root | parent | prev | next [–]
+
+Could you describe what you did for the long-running tasks? I am trying to find a solution for this myself.
+---
+
+	
+freakynit 2 hours ago 
+
+I have an orchestrator agent that breaks down the task and delegates chunks of work to worker agents, each with its own context window.
+When the orchestrator hits ~75% of its context window, I get it to write a hand-off for its future self and start it off with a fresh context, the original prompt, current task state and the hand-off. Everything is persisted in SQLite.
+
+The agent also has access to searchable long-term memory and can look up previous conversations and tool outputs as needed.
+
+This cycle repeats until the task is done.
+
+A run I did 2 days back lasted for around ~8 hours, and in this time, orchestrator agent faced 12 compactions. Yet, it was able to continue with the task and complete it successfully.
+
+---
+
+	
+hedgehog 1 hour ago 
+
+I have a similar tool and one project using it has been running almost 24/7 since May (the job involves baby-sitting non-LLM tools that take a while to run so it doesn't actually use a lot of tokens)
+---
+
+	
+hn937758 1 hour ago | root | parent | prev | next [–]
+
+Not op but I tried building one to learn how harnesses work. I'm on my 3rd rebuild now because progress stalled on the first 2.
+The 3rd try is shaping up nicely. I'm not sure if it's still a harness or a harness backend. This time I'm using open tools for the frontend so that the "meat and potatoes" of the logic is agnostic to the actual user facing harness.
+
+---
+
+	
+gobdovan 6 hours ago | root | parent | prev | next [–]
+
+If a tech is <5 years old and they rewrite their entire UI on a whim, that's not a default you need to defend against while building your harness specific to your clients' needs.
+---
+
+	
+dominotw 1 hour ago | root | parent | prev | next [–]
+
+because you can
+---
+
+	
+simianwords 6 hours ago | root | parent | prev | next [–]
+
+I don't wanna build my own harness because of The Bitter Lesson. What's the point if models keep getting better?
+---
+
+	
+sunir 5 hours ago 
+
+The point is you won’t have access to these models today and maybe not tomorrow. So in the meantime, you got to do what you got to do.
+---
+
+	
+odyssey7 6 hours ago | root | parent | prev | next [–]
+
+Before enlightenment, chop wood, carry water; after enlightenment, chop wood, carry water.
+Unfortunately, we can’t just stop working and wait for AI to make our living for us next year, or two years from now… if a custom harness fits your processes better, why not.
+
+---
+
+	
+tensor 43 minutes ago | root | parent | prev | next [–]
+
+The models won’t magically make tools call appear. You always need a harness.
+---
+
+	
+ygjb 5 hours ago | root | parent | prev | next [–]
+
+Then abandon your harness? The lessons you learn from the process will still help you understand and question the tech you are using more effectively than you might if hadn't built your own harness.
+It's the same reason so many technologies start. Build something that suits your need, and if it's good enough for you, share it.
+
+---
+
+	
+diamondage 4 hours ago | root | parent | prev | next [–]
+
+Quoting the Bitter Lesson is now an argument for never doing anything except giving the machines more data
+---
+
+	
+cootsnuck 3 hours ago 
+
+It's disappointing to see. I literally wrote about it a year ago and it's a sentiment that is still going strong I guess... https://blog.insidevoice.ai/p/effortless-ai
+---
+
+	
+wglb 2 hours ago | root | parent | prev | next [–]
+
+Well, ask Gemini to build one for you. Works nicely.
+---
+
+	
+jazzypants 5 hours ago | root | parent | prev | next [–]
+
+You understand how things work and it gives you a leg up in the industry that seems to be consuming all the others?
+---
+
+	
+john01dav 9 hours ago | parent | prev | next [–]
+
+Where are you getting your deepseek tokens from? I don't trust the main China-hosted endpoint for data security for sensitive things. It is also currently my favorite model though.
+---
+
+	
+mentalgear 7 hours ago 
+
+Mistral (EU) hosts deepseek as well https://docs.mistral.ai/models/deepseek-v4-flash-1017
+---
+
+	
+pistoriusp 7 hours ago 
+
+This is unfortunately the version from October.
+---
+
+	
+purerandomness 6 hours ago 
+
+entrim.ai and melious.ai host the newest DeepSeek 4.1 Flash in the EU (also GLM the abliterated variants of it, and DS)
+---
+
+	
+detourdog 4 hours ago 
+
+Forgive this newbie question. I thought one would download deepseek once and use that version until it doesn’t meet one’s needs. The sources listed are just “repositories”?
+---
+
+	
+purerandomness 1 hour ago 
+
+> I thought one would download deepseek once and use that version
+You can download it, but to actually run it, and use it, you'd need hardware in the ballpark of $20,000–$30,000, and so most of us are simply buying tokens from inference providers, instead of self-hosting it.
+
+---
+
+	
+albedoa 2 hours ago | root | parent | prev | next [–]
+
+These comments are talking about inference providers. Mistral hosts the model(s), and you pay to use them remotely.
+It sounds like you were thinking of local models. In that case, you would download one version of a model from e.g. Hugging Face and host it locally. Obviously, that comes with different hardware considerations.
+
+---
+
+	
+ashkankiani 8 hours ago | root | parent | prev | next [–]
+
+I use https://www.coralbricks.ai/. They have a discord and the owners are very responsive and active, and the speeds and varieties in pricing (you can trade speed for price on deepseek and others) are good. They're always asking for feedback on the models to support and how to improve things. Their dashboard for monitoring is clean. And they recently listed abliterated models. Oh and when 1214 was released, they had already updated by the time I checked the site.
+I do have 2 strix halos and have used DS 4.1 Flash in local on just one machine before, but I haven't touched the setup lately since coralbricks was just faster and very cheap anyway (20 tok/s vs ~200 tok/s, and the prefill speed is a huge difference).
+
+---
+
+	
+amritananda 6 hours ago 
+
+I would highly recommend revisiting inference with Gufo if you haven't already. I just switched over to it on my Strix Point laptop and went from about 20t/s decode to about 35t/s average (DSpark) with Qwen 4. I also got a 4x improvement on prefill to about 1000t/s, which makes local agentic coding actually kind of usable now.
+They even have a guide explicitly for 2 Strix Halo machines and DS 4.1 Flash: https://github.com/gufo-org/gufo/blob/main/docs/two-machines.... For a Q2 Quant of DeepSeek, they benchmark at about 2000t/s prefill and 45t/s decode when running on 2 machines.
+
+---
+
+	
+kuczmama 8 hours ago | root | parent | prev | next [–]
+
+It looks really impressive. Do you know if they run full precision models or are they quantized?
+---
+
+	
+ashkankiani 6 hours ago 
+
+Asking on discord now since I never checked, I'll --- again when they respond.
+Edit: They responded and it's full precision, the "DS official checkpoint."
+
+---
+
+	
+FranGro78 4 hours ago | root | parent | prev | next [–]
+
+Ollama hosts it: https://ollama.com/library/deepseek-v4.1-flash
+---
+
+	
+brachkow 9 hours ago | root | parent | prev | next [–]
+
+There are a lot of providers available on Open Router, and for sure you won't use OG Chinese one as it has no ZDR and higher price
+---
+
+	
+autuni 8 hours ago | root | parent | prev | next [–]
+
+No such thing as a trustworthy endpoint, no matter who hosts it. If you want data privacy, local/self-hosted is the only way.
+---
+
+	
+gw0 8 hours ago 
+
+Yes, there are. At least at Sference we actually have ZDR and on own infra. Not seeing the prompts is making my job to optimize much much harder...
+---
+
+	
+seasox 7 hours ago 
+
+> we actually have ZDR
+While I believe that you probably have that and mean it, I don’t see why anyone should trust an inference provider with this marketing claim. What if somebody used your inference infrastructure to violate "national interests" and you receive a strongly worded letter from a three-letter agency? How many config files need editing to switch from ZDR to not ZDR?
+
+---
+
+	
+kasey_junk 7 hours ago 
+
+You of course can make the same argument about your chip supply chain as well. That’s why reasonable people actually define their threat model first.
+If you are trying to rule out directed attacks by nation state adversaries I’d suggest to you that anything as sophisticated as an llm is off the table.
+
+---
+
+	
+bartread 4 hours ago | root | parent | prev | next [–]
+
+What is this argument?
+If your HR department uses a SaaS you can make the same argument about them. If you host your systems in the cloud you can make the same argument about your cloud provider. Ditto your email, or your documents, your ticket tracking, your accounting system, or whatever.
+
+So, what? What is the argument here? That we host and manage everything internally? Because that is the only way to answer the criticism you're making.
+
+And even then it wouldn't be enough: the hardware you're running on, the operating system, the open source components you depend on. It can all be compromised. All of it.
+
+Sooner or later you have to trust something and, one of the benefits of living in a high trust society is that we can (in general) put our trust in the businesses we work with and they can put their trust in us. Without that trust meaningful progress is virtually impossible.
+
+---
+
+	
+traceroute66 5 hours ago | root | parent | prev | next [–]
+
+> No such thing as a trustworthy endpoint, no matter who hosts it. If you want data privacy, local/self-hosted is the only way.
+For cryptographically verifiable privacy instead of "trust me bro" ZDR, you have Tinfoil (US)[1] or Privatemode (Germany)[2] both of whom host deepseek.
+
+Yes, of course, for the benefit of the pedantic purists in the room, in an ideal world self-hosted is best. But the next best thing is confidential compute.
+
+[1] https://tinfoil.sh [2] https://privatemode.ai
+
+---
+
+	
+blaaarg123 4 hours ago | root | parent | prev | next [–]
+
+> I don't trust the main China-hosted endpoint for data security for sensitive things.
+that would disqualify the US services even more so. The only option left at that point is self hosting
+
+---
+
+	
+traceroute66 5 hours ago | root | parent | prev | next [–]
+
+> Where are you getting your deepseek tokens from?
+There are many options...
+
+If you want Confidential Compute cryptographically verifiable privacy instead of "trust me bro" ZDR, you have Tinfoil (US)[1] or Privatemode (Germany)[2] both of whom host deepseek.
+
+Otherwise, in "trust me bro" ZDR land you have Mistral ("France" - fake-EU AWS)[3] or Verda[4] (Germany/Finland)
+
+[1] https://tinfoil.sh/models [2] https://docs.privatemode.ai/models/overview/ [3] https://mistral.ai/ [4] https://verda.com/models/deepseek-v4-1-flash
+
+---
+
+	
+mbesto 5 hours ago | root | parent | prev | next [–]
+
+I personally just setup Hermes on a VM with Tinfoil and DeepSeek V4.1 Flash (1214)
+https://tinfoil.sh/
+
+---
+
+	
+kqr 4 hours ago 
+
+I also use Tinfoil. Your request and response is cryptographically handled by their inference hardware itself, so you don't need to trust anyone's promises. (Well, I suppose you have to trust the chips themselves.)
+(But note that if you connect your harness to the internet, your model can decide to leak whatever it has access to anyway.)
+
+Tinfoil exposes the latest snapshot of DeepSeek V4.1, but it's not the default under the "DeepSeek V4.1 Flash" name yet. (That said, in my private benchmarks the December snapshot isn't significantly better than the October one anyway.)
+
+---
+
+	
+0xsmn 9 hours ago | root | parent | prev | next [–]
+
+what? He said local, what tokens do you mean?
+---
+
+	
+john01dav 9 hours ago 
+
+They said that they help businesses do things locally, not that they can afford such hardware for themself (or consider it worth it). The answer may well still be "local" however.
+Mostly, I want recommendations for where to get my deepseek tokens from.
+
+---
+
+	
+jorisw 7 hours ago 
+
+From their website:
+  The future of AI is local and open source.
+  On machines you own. [...] on hardware you control, in your building, under your rules.
+  Your data stays yours. It stays local and private, never sent to a big tech company.
+---
+
+	
+Mkengin 7 hours ago | root | parent | prev | next [–]
+
+I use Cloudflare via Openrouter for Deepseek 4.1 Flash 1214, 97% cache hits with DSH and on average a PR costs me 10 cent.
+---
+
+	
+amelius 8 hours ago | root | parent | prev | next [–]
+
+What you mean is local, off-premises.
+---
+
+	
+embedding-shape 8 hours ago | root | parent | prev | next [–]
+
+> Mostly, I want recommendations for where to get my deepseek tokens from.
+I don't think you should send your "sensitive things" where you're worried about data security to any 3rd party. If that's the reason for not using DeepSeek's own API, I think you can apply the same reasoning to pretty much everyone out there.
+
+Maybe it's because US is as foreign to me as China, but they're pretty much the same from my perspective, and then anything else is too tiny to trust, personally I only use local models for stuff I don't want to share with others.
+
+---
+
+	
+shubb 7 hours ago 
+
+This is true but also there are hundreds of providers selling deepseek compute. In this way it is not like the closed models.
+You can buy deepseek with zero data retention from an EU owned and run data centre. You can buy from a tiny mom and pop or a giant like coreweave.
+
+Unfortunately you also have to contend with varying reliability, price, trustworthiness, and quantisation that may not be publicly declared.
+
+These problems don’t go away for closed models, these is a lot of news flow about them, you are just unable to mitigate.
+
+---
+
+	
+pierluc-works 3 hours ago | parent | prev | next [–]
+
+I was stuck at home last weekend and I bootstrapped my own harness. It is a very fun project, but I'm still wondering if I should continue investing in that or move to something like pi.dev
+---
+
+	
+allthetime 3 hours ago 
+
+Can you do better than pi? Or do you just want to get work done?
+---
+
+	
+Aldipower 9 hours ago | parent | prev | next [–]
+
+What are you using DS 4.41 Flash for? Coding and what's a good model for writing, for feature announcements for example. The problem still exists, I can implement a look of things with LLMs, but announcing it to my users and Google is quite hard. Claudish is filtered by Google pretty much, so it is basically worthless to let Claude describe it's own implementation to a user base. I even consider it harmful. :-)
+---
+
+	
+rkozik1989 1 hour ago | parent | prev | next [–]
+
+Owning your own infrastructure is the only way to build sustainable businesses, but that's not to say you shouldn't leverage third-party platforms like AWS, Mailchimp, or Claude/ChatGPT. You just need a way of seamlessly switching to backup solution that's on servers you control in at least emergency situations. Otherwise integral parts of your business can cease to exist overnight because of a policy or policing change that third-party made, and unless you're a Fortune-scale business they're not going to waste their time addressing your issue with any sense of priority.
+Can you even name one tech startup that after their IPO hasn't begun nickel-and-diming users, rolling back policies, and banning entire communities or use cases they used to welcome?
+
+---
+
+	
+zwnzero 6 hours ago | parent | prev | next [–]
+
+Just gotta save up for a year to be able to afford that 10k machine required for running these models efficiently. Talking about private use here.
+---
+
+	
+oinoom 1 hour ago | parent | prev | next [–]
+
+how is the business going, and how are you finding leads?
+---
+
+	
+panicinducer 7 hours ago | parent | prev | next [–]
+
+> I'm more productive now then I ever have been.
+Can you explain how more limited models have actually increased your productivity?
+
+---
+
+	
+passwordoops 7 hours ago 
+
+Can you explain why you draw a conclusion that benchmark performance lag of several months is related to productivity?
+---
+
+	
+panicinducer 7 hours ago 
+
+Was my wording bad? I just want to know what parts his current setup increased his productivity and how. I'm actually interested in the details.
+Is it that he doesn't have to worry about limits? Is it faster because he can tune to his repos? Does it do less refusals for his particular work?
+
+Any of these answers would be interesting.
+
+---
+
+	
+Lalabadie 6 hours ago 
+
+DS4.1 served from Neuralwatt is 500+tok/s, with affordable API pricing. There's a fast lane if you want to pay a bit more to avoid congestion slowdowns.
+I don't see it refusing much – it's reverse-engineering stuff for me with no refusal or misinterpretation, and since it's open-weights, there are surely abliterated versions available should you need them.
+
+It's primarily a coding and multilingual model, so I don't expect the best prose from it. For my situation, I don't mind; I do projects where I decide all content and style anyway.
+
+---
+
+	
+kasey_junk 6 hours ago | root | parent | prev | next [–]
+
+I regularly use ds flash over the frontier models available to me because it’s extremely fast. There are lots of tasks where speed and decent intelligence is more productive than the top intelligence level for a task.
+---
+
+	
+ghusto 4 hours ago | root | parent | prev | next [–]
+
+He's not being snarky, it's a legitimate question. Or at least it is for me, because I was wondering the same thing.
+---
+
+	
+cesipy 9 hours ago | parent | prev | next [–]
+
+do you want to share your setup?
+---
+
+	
+ryangg 9 hours ago 
+
+oh-my-pi + DigitalOcean
+---
+
+	
+rockwotj 9 hours ago | root | parent | prev | next [–]
+
+Opencode + fireworks
+---
+
+	
+andai 5 hours ago | prev | next [–]
+
+You can make your own harness in ~50 lines. Then add any actual missing features by just complaining (to your harness).
+Bash is all you need.
+
+Show HN: General purpose AI agent (coding, bash, web search) in 69 lines of bash
+
+https://news.ycombinator.com/item?id=50918700
+
+I like GUIs though so I used this to bootstrap itself into a comfy web UI with history, agent delegation etc :) took like, an hour or something.
+
+Also I made it look like Windows XP.
+
+Screenshot: https://files.catbox.moe/yd9ib5.jpg
+
+---
+
+As for tokens, OpenAI recently (very quietly?) launched Sign In With ChatGPT which means using subscription tokens with custom harnesses is now 100% approved.
+
+So you finally get API at subscription prices!
+
+But of course custom harness can use any provider (OpenRouter is great for that, I am testing many models), so I'm not bound to any provider. Christmas arrived early :)
+
+-- Also it doubles as ChatGPT replacement so now my Actual Memories are in the same thing that does the coding, finally. And chat memories not locked up in proprietary consumer tek but just markdown.
+
+---
+
+	
+nickzelei 1 hour ago | parent | next [–]
+
+They launched the sign in with ChatGPT during their dev day this year. But maybe it got swallowed with their other announcements.
+---
+
+	
+not_a_bot_4sho 51 minutes ago | parent | prev | next [–]
+
+This is a really great share. Thank you!
+---
+
+	
+foft 9 hours ago | prev | next [–]
+
+Short version: Google Neon + Antigravity. Longer version: For work I'm mostly using Snowflake Cortex CLI. Its 'Pi-like' (a fork I think, I see Pi components). I like that I can choose the underlying model - from Neon, Opus, Kimi, Deepseek, GLM or ChatGPT. Also it is very good at Snowflake and seeing data + code is clearly important. The main issue I have is that with safeguards too much approval is needed so the only way to work is to turn them off really. Paid per token with Snowflake credits. At home I use a mix of Google Antigravity with Neon, Claude code (when my sub runs out on Neon!) and local AI (Qwen Flash Next 3.8) using Pi. For the subscriptions I have ~20USD ones since the step the next level is too high.
+---
+
+	
+wrasee 7 hours ago | parent | next [–]
+
+> For the subscriptions I have ~20USD ones since the step the next level is too high.
+This. When you exceed your $20 sub the next step isn’t the next tier up, it’s multiple $20 tiers. Since the next tier is typically 5x usage at ~5x the cost there’s not really an incentive to jump 5x when you can jump +1x at a time and enjoy the model variety from different providers.
+
+It’s slightly more hassle to manage, but not really.
+
+---
+
+	
+dr_kiszonka 2 hours ago 
+
+OpenAI adds an extra $100 in API credits to their $100 sub. But paying $100 a month for a sub is still quite a lot.
+Neuralwatt and Synthetic have plans at price points between $20 and $100, but they don't have models from big US labs. Synthetic's API is ZDR.
+
+---
+
+	
+mritchie712 6 hours ago | parent | prev | next [–]
+
+> The main issue I have is that with safeguards too much approval is needed so the only way to work is to turn them off really
+cortex CLI added an `--auto-mode` that will help a lot with this. "auto" uses a classifier to check model actions and only flags risky actions (e.g. something irreversible) for your review.
+
+You can switch the mode using Shift-Tab.
+
+---
+
+	
+azuanrb 8 hours ago | prev | next [–]
+
+For enterprise use, I'd consider OpenAI for several reasons.
+- For developers, the Codex CLI is great, but you're also free to use your own harness (I'm using Pi). It might sound unimportant, but it gives developers the freedom to be creative and build their own tools around it.
+
+- For non-developers, the ChatGPT desktop app is great. Even developers use it because it's so convenient.
+
+- It's enterprise friendly, which makes life easier for sysadmins.
+
+- When I'm away, I usually leave my laptop running so I can use the Codex app's remote feature. It's great.
+
+In terms of capabilities, I assure you you'll be fine. Anthropic and OpenAI models have their own ways of doing things, and their differences aren't necessarily down to one being marginally smarter than the other.
+
+I know switching from Anthropic to OpenAI might not sound appealing. But in my experience, OpenAI has been more developer and user-friendly than Anthropic since early this year, and that hasn't changed. From my point of view, both companies have been pretty consistent in their respective approaches. Maybe we'll reconsider if OpenAI goes down the same path as Anthropic.
+
+As for Gemini, unfortunately, I think it's too early to tell, especially for a company wide rollout.
+
+At this point, I'd argue that many of us would be looking for a replacement for the ChatGPT app rather than a better model. That's how good the app is for most people.
+
+---
+
+	
+evanoc 1 hour ago | parent | next [–]
+
+Interesting... at my work we've had almost the opposite. Entire teams have grown increasingly disappointed with chat/codex over the last couple of months. They quoted issues like the ChatGPT desktop app being a resource hog, having bugs, and performance issues. The latest models (from about 6 onwards) started noticeably varying even more in their invisible thinking/intelligence budget too. With no way to get reliable or consistent performance, they largely switched back/over to Cursor or the Claude desktop app and have found a big improvement.
+It's been very hard to any kind of fair or objective measures of these things though. You kind of get a feeling of being A/B tested on, although the variable is being kept deliberately obscure and it's done subtly so that any kind of confirmation or recency bias has more of an effect than what you're trying to measure.
+
+---
+
+	
+azuanrb 1 hour ago 
+
+Perhaps part of the difference is having the option to switch providers? In our case, we use OpenAI exclusively. It's far from perfect, but because we're tied to it, we've gradually adapted our workflows to changes in models and tooling with each new release.
+When you have multiple providers to choose from, there's probably less incentive to adapt your workflow when you can switch to a provider that better accommodates your existing one.
+
+One example from when we previously used Claude, although these were older models, so things might have changed since then. The same AGENTS.md could steer the two models in slightly different directions. In my experience, OpenAI models tended to follow instructions more strictly, whereas Claude tended to exercise more of its own judgement. Neither is necessarily better, but understanding these differences and adapting our instructions accordingly made a noticeable difference.
+
+I'm not dismissing those concerns at all. We've had our fair share of issues too. But at an organisational level, I haven't noticed any meaningful decline in productivity as a result of these changes.
+
+---
+
+	
+zamalek 8 minutes ago | parent | prev | next [–]
+
+They are slowly starting to follow in the footsteps of Anthropic, though: https://news.ycombinator.com/item?id=51004152
+---
+
+	
+fr3dx 8 hours ago | prev | next [–]
+
+At work, I use Pi, with just a few extensions. I like the minimalism and extensibility, and I don't fill I need more. Since we pay per token with each provider, I can easily switch to any model that works best for me at the moment. I think I initially switched from Claude Code and started using mainly Opus, then I switched to use mainly Sol + Astra, and now mainly Gemini Neon + Astra.
+At home, I use Gemini models with agy. I had Google AI Pro free for one year with my Google Pixel. Now the trial ended, I though about switching to OpenAI subscription, but I like Neon and Google AI Pro gives use various benefits for Google products. I would like to use Pi with Gemini, but it is supported only for Ultra plans.
+
+In both cases, I use Orca on top of the harness as a orchestrator. I feel that nowadays the harness can be very minimal, especially with SOTA models. Both because models are getting better, and they need less tools to do their job, and also because some things can be delegated to an external orchestrator. For example, I don't feel I need an subagent extension for Pi, it can just launch new Orca terminal/workspaces when needed. For this reason, I don't mind that much using agy instead of Pi as well, even if I miss some features like the tree command.
+
+---
+
+	
+seizethecheese 16 minutes ago | parent | next [–]
+
+I was skeptical of the value of minimalism in a coding harness, but lately Codex keeps using it's visualization tool, even on tasks that don't involve charting anything! It would be nice to have checkboxes for which tools to include when starting a chat.
+---
+
+	
+inshortok 6 hours ago | parent | prev | next [–]
+
+I'm super curious which extensions people are using and how happy they are with their setup.
+I've been vacillating between raw minimalist pi and super bloated oh-my-pi.
+
+But I don't have super strong opinions on what I'm really missing yet, been very spoiled with frontier harnesses until recently.
+
+I've found pi+openrouter+deepseek (with some handpicked providers) to be insanely fast, cheap, and still intelligent enough for the work I do.
+
+Oh-my-pi seems to end up being quite a bit more expensive and I'm on the fence regarding speed. Some of the skills/tools seem to help. But at what cost?
+
+I've also been using opencode on and off, mostly for the free deepseek tier on small one-off side tasks.
+
+For sandboxing I've been switching between sbx and nono.sh, with some more risky work being done in a clean sort-of-airgapped (except for openrouter requests) vm.
+
+Any insights into others' setups would be tremendously helpful.
+
+---
+
+	
+rainonmoon 29 minutes ago 
+
+The point is to use Pi and ask your agent to extend itself when you need something else. Use it and build as you go.
+---
+
+	
+eleventen 3 hours ago | root | parent | prev | next [–]
+
+I’ve been on minimalist pi for 6 months. I installed a goal extension and the MCP extension has some nuanced benefits over the built-in. I wrote my own very small renderer for bash output to better visualize long chains of && and pipe commands. OMP is overwhelming to me and I never feel limited by pi.
+I use pi because I now have a huge amount of trust that it does what it says on the tin.
+
+---
+
+	
+wat555 6 hours ago | parent | prev | next [–]
+
+Yeah people like dunk on gemini but agy gives me none of the claude and codex bullshit when I need something done it just does it but can't use it for work unfortunately only personal stuff.
+I haven't tried orca because I have a bit of an ick with projects that try and do too much. Does it work well for you? What does it get you instead of using agy or pi directly?
+
+---
+
+	
+fr3dx 2 hours ago 
+
+Things I like about Orca:
+1. Manages worktrees really well, I can do multiple works in parallel in multiple worktrees. I can define a setup script for each worktree
+
+2. It has an integrated diff viewer where you can add comments to send to the agent, it also shows git history
+
+3. It has an integrated browser with dedicated skill that you can install in all supported agents to let the agent interact with the browser and you can select things and send comments to the agent as well
+
+4. It has a dedicated orchestration skill you can use to coordinate multiple agents (e.g. "create a workflow that implements this plan with agent x on model y and review with agent z on model w" or also coordinate works in multiple repos).
+
+5. It supports multiple agents out of the box
+
+Some people also like the Chat interface that is cleaner than terminals (it is opt-in, i still use terminals because with chat you loose some harness-specific feature), possibility to define MCPs in Orca and reuse them in all harnesses, the new bot feature, the mobile app.
+
+I agree that does too much, I initially had a similar custom setup on top of herdr + hunk for review + custom skills for orcherstration. It was a pain to maintain and in the end for me Orca has everything I need and I simply don't use what I don't want
+
+---
+
+	
+agentdev001 6 hours ago | root | parent | prev | next [–]
+
+That's comes down the model, not the harness, no?
+---
+
+	
+seanhunter 11 hours ago | prev | next [–]
+
+For a harness I changed to opencode/openchamber, using a local "decision-type" model (winnow served by ollaya) to do automatic model routing between various classes of model to reduce cost[1]. My token spend is much lower. OpenChamber supports this really well so it only took a small amount of tweaking to figure it out.
+For the actual set of models I have been moving between various ones based on cost and and performance. At the moment I generally fiund openai to give better perf for a given level of cost for me but the biggest bang for buck has been massively reducing the class of model. I basically never use fable anywhere. Then everywhere I was using an "Opus/Sol" class, I have been using "Sonnet/Terra/Kimi" etc. Sometimes I drop down an effort level rather than a model class, so Sol on medium effort for example is very competitive. Then I put more effort in myself on planning, and I have set up openchamber to use a specific agent for code review (from a different provider to my main coding implementation model) and set that as policy for all changes. This has paid off with significantly reduced cost and the sense that I can switch providers in a heartbeat and I'm not beholden to a particular one.
+
+[1] I do this on two separate laptops and it works well on both. They're not exceptionally beefy, but winnow is relatively small. I have a framework with a local nvidia gpu on linux and a macbook (where ollaya uses metal for acceleration).
+
+---
+
+	
+abalashov 5 hours ago | parent | next [–]
+
+> For a harness I changed to opencode/openchamber, using a local "decision-type" model (winnow served by ollaya) to do automatic model routing between various classes of model to reduce cost[1]
+This is very interesting, thanks for putting it on my radar.
+
+---
+
+	
+fghorow 7 hours ago | parent | prev | next [–]
+
++1 for OpenChamber/OpenCode self hosted, and connected to local LLMs (DwarfStar/deepseek v4 Vision Experimental, heavily quantized; Nemotron Bolt 74B-A9B-24GB; and now Qwen4 35B-A3B). I'm also routing traffic first through headroom for context management.
+Much, much more reliable than VSCode/Claude Code backed by DwarfStar, and I found OpenChamber easier to configure than OMP.
+
+YMMV.
+
+---
+
+	
+coffeebeqn 9 hours ago | parent | prev | next [–]
+
+For personal use opencode and I’ve tried the Qwen and Grok Max/Pro models and they are quite good. Still looking for the best bang for the buck but smart enough model but I’ve been happy with the setup for coding and automating various parts of my personal company, taxes, etc.
+At work in my day job I’m still on Opus
+
+---
+
+	
+emoII 10 hours ago | parent | prev | next [–]
+
+I’m honestly so satisfied with opencode/openchamber. Been a long time user of cursor but switched to openchamber a few months ago, and it’s honestly better. Also love the opencode architecture with http api and so on to build harness-adjacent tooling
+---
+
+	
+rustyhancock 9 hours ago 
+
+This seems like a neat setup for me to try this weekend.
+So is the idea you use a local provider to decide which upstream model is used? I'm not quite sure what OpenChamber does as I assumed OpenCode runs agents itself?
+
+---
+
+	
+AureliusMA 6 hours ago 
+
+OpenChamber runs on top of OpenCode and can handle model routing (it has good settings).
+---
+
+	
+pentakkusu 9 hours ago | parent | prev | next [–]
+
+I am just a beginner, sorry if it is a trivial thing. Insn't decision based per-ask model hopping costlier, because the constant need to feed the model the whole context to answer?
+---
+
+	
+agentdev001 6 hours ago 
+
+I think what you're asking is whether model switching costs more because you're busting cache; the answer there is yes.
+---
+
+	
+seanhunter 1 hour ago | root | parent | prev | next [–]
+
+Depends on the setup. Anthropic models can share context for example
+---
+
+	
+ruraljuror 7 hours ago | root | parent | prev | next [–]
+
+No, because models dont maintain state every turn sends the complete context/conversation regardless.
+Not an expert, so correct me if I’m wrong.
+
+---
+
+	
+mkgiga 7 hours ago 
+
+Your session is cached on the provider's end for a limited time, even if you send the whole conversation. Your conversation is tokenized after it arrives and compared to the cached history byte by byte, and if there is a mismatch at some point in the segment, state is recalculated for the missing portion following the prefix only. If you want to know more, you can search up 'prefix cache'
+---
+
+	
+froh42 11 hours ago | parent | prev | next [–]
+
+How did you set this up?
+---
+
+	
+dyauspitr 10 hours ago | parent | prev | next [–]
+
+What are you answering? This is not a replacement. You’re just using lower tier models.
+---
+
+	
+seanhunter 1 hour ago 
+
+It’s a replacement for claude code, which is the question the original poster asked. I no longer use Claude code I now use openchamber/opencode with local model decision routing as explained above
+---
+
+	
+DylanBohlender 10 hours ago | prev | next [–]
+
+UI: Tern (https://stencil.so/tern)
+Harness: omp (https://omp.sh/)
+
+You can connect omp to subscriptions you pay for and even to local models. It's also way ahead of Claude Code, Codex, and especially Antigravity in terms of the unique things it offers and clever tricks it uses to squeeze the most juice out of LLMs.
+
+---
+
+	
+loopmonster 9 hours ago | parent | next [–]
+
+Just from the perspective of someone seeing these for the first time, I am finding it quite difficult to engage with these two sites. I wish there were a way to turn off whatever is going on there.
+---
+
+	
+wat555 6 hours ago 
+
++1 they better add a 3D baby dancing gif or we riot
+---
+
+	
+swingboy 8 hours ago | parent | prev | next [–]
+
+Can you use OMP with a Gemini subscription without being banned? I know they’ve tried to clarify their T&C lately but I have still heard horror stories.
+---
+
+	
+DylanBohlender 2 hours ago 
+
+Only on the personal Ultra plan to my knowledge, and they don't give you a very big allowance: https://blog.google/innovation-and-ai/technology/developers-...
+---
+
+	
+piva00 4 hours ago | root | parent | prev | next [–]
+
+Don't think OMP can be used yet, haven't seen anything about it officially supporting Antigravity's ACP.
+There are packages[0] which are unofficial so no guarantee they aren't breaking T&C.
+
+[0] https://pi.dev/packages/omp-antigravity-acp-provider
+
+---
+
+	
+unrvl22 10 hours ago | parent | prev | next [–]
+
+this is the best advice in the thread. I've been through them all and Tern + omp is hard to leave.
+---
+
+	
+fragmede 9 hours ago 
+
+How does it compare to Skydive?
+---
+
+	
+trencedamp 10 hours ago | parent | prev | next [–]
+
+Omp is really great, I've been using it for a few months now. I also recommend cmux with it as you can have tabs on the side, and split into multiple panes very easily
+---
+
+	
+riedel 10 hours ago 
+
+Looking at omp it feels similarly bloated as opencode, which I use with both openweight models and chatgpt plus. I always wonder if it rather makes sense to retrofit features that omp usues as needed onto pi core.
+---
+
+	
+mmulqueen 11 hours ago | prev | next [–]
+
+Google Antigravity with Gemini Neon. Currently on a trial but will probably subscribe. So far, I much prefer it. It's so much nicer to interact with - language is natural and it doesn't lecture.
+Not keen to put all my eggs in one basket this time. So I plan to try Pi with Radius next and possibly use two smaller subs instead of one mid tier sub as I had been with Claude.
+
+---
+
+	
+barrenko 11 hours ago | parent | next [–]
+
+This, if I had money I would probably go for the omp pass or what's it called.
+---
+
+	
+SwellJoe 10 hours ago | prev | next [–]
+
+Antigravity CLI with Neon is my favorite, at this point. Neon is really pleasant to work with as it has nice, clear, prose. I don't have to read it three or four times to parse the pidgin LLM English as I do with Opus.
+I also use Codex and Astra for some things and Kimi for security work, though I'm going to start trying to use local Mistral 5 Nano on my Strix Halo for that, as it matches Kimi on cybersecurity benchmarks.
+
+---
+
+	
+1a527dd5 10 hours ago | parent | next [–]
+
+Are you not worried about your entire Google account being banned?
+---
+
+	
+SwellJoe 9 hours ago 
+
+I was, but they loudly and clearly changed their policies and terms of service. A ban from Gemini doesn't ban the whole Google account now. I suppose I can't force them to respect that, but when I do sensitive stuff, like security work, I do it with Kimi or DeepSeek.
+---
+
+	
+dudeinjapan 7 hours ago | root | parent | prev | next [–]
+
+Apparently they've stopped doing that. I've been banned twice from Gemini/Agy for using OMP harness without getting a broader account ban. Was able to appeal and get reinstated; the first appeal was instant and the second took about 5 days or so.
+But if you're worried, use a burner gmail account.
+
+---
+
+	
+SjokoladeIsHare 10 hours ago | root | parent | prev | next [–]
+
+Create a separate Google account for Gemini?
+---
+
+	
+slazaro 8 hours ago 
+
+They're known to ban all your connected accounts if they can find that they belong to the same person. I wouldn't trust them with anything anymore, they're just for legacy needs for me like old gmail accounts and android. The risk isn't worth it. I'm not touching google ai models.
+---
+
+	
+robotmay 6 hours ago | parent | prev | next [–]
+
+Antigravity with Neon/Carbon is what I'm on at the moment too. I don't really get the complaints about Antigravity, it works well enough. I completely agree with the current Gemini models being pleasant to work with - aside from a tendency to be extremely detailed about specific code changes (might be to your taste) I find it doesn't make me angry at all, whereas Claude gave me flashbacks to every irritating know-it-all mouthbreather I've encountered. Gemini is very neutral and just does what I tell it to.
+In terms of its own writing output it does love some AI slop, but it also picks up on style-guides well if you provide it with them.
+
+I've given myself a month on the biggest plan to churn out some projects before I swap back down to a smaller one, so currently I burn my weekly allowance to 50% using Carbon and then swap to Neon for the rest. Very happy with it.
+
+---
+
+	
+trio8453 9 hours ago | parent | prev | next [–]
+
+> Neon is really pleasant to work with as it has nice, clear, prose.
+I think Neon is decent too but this particular comment is interesting because Neon scores as one of the worst top models on the AA Slop Index - https://artificialanalysis.ai/evaluations/aa-personalitybenc...
+
+---
+
+	
+fr3dx 8 hours ago 
+
+I have the complete opposite experience. Gemini models are really good at writing, also Astra 6.3 improved a lot. Sol is quite bad for my taste, Opus is the worst.
+I don't know what that benchmark measures, but the description says "How much generic filler or AI-flavored padding could be removed without losing substance?". It doesn't seems to me that it measures how bad or full or jargon a response is. There are many others personality traits benchmarks in the suite that are about things I would like to have, like "Natural Sounding", "Structured", "Scannable", ... But in general I guess these benchmark are evaluated by other LLMs, and I am not sure they have the same taste as humans
+
+---
+
+	
+dudeinjapan 7 hours ago | root | parent | prev | next [–]
+
+For math work, Neon is super creative "big picture"-wise but makes a lot of mistakes. It is good to pair with Astra to flesh out proofs.
+---
+
+	
+SwellJoe 2 hours ago | root | parent | prev | next [–]
+
+I don't know what that benchmark measures, but Opus barely speaks English. Its prose is strikingly hard to read, stressful even. It's just really difficult to parse meaning out of it, and I have to read it two or three times.
+Neon isn't perfect, but I can usually understand it in one pass.
+
+Though I haven't spent much time with Opus 5.6, yet, maybe it's improved.
+
+---
+
+	
+Wilder7977 8 hours ago | prev | next [–]
+
+Mistral. It's more than I need for my use-cases and I don't need to waste time trying to convince it I am not a criminal all the time.
+Canceled Claude after a month, subscribed to mistral, downloaded vibe and I was good to go.
+
+---
+
+	
+MayeulC 1 hour ago | parent | next [–]
+
+After comparing providers for a while, I also ended up on Mistral. It helps that they have an "education" discount I happen to be eligible to (teachers & students). It ends up being 70€ / year. Unfortunately, I used up all my vibe credits (two weeks of intensive use) the day before they announced Mistral 5 models.
+They do also have some 25$ of monthly API credits included in their subscription (on top of the 127$ for vibe), so I have been using that since then.
+
+I still use free Claude Opus, and Open Router + Neon when I feel like the models are stuck (I hope it will happen less with Mistral 5).
+
+Their free plan includes 10$ of monthly credit, it's straightforward to try it out.
+
+The one thing I am not sure of, is that I think their TOS enforce the use of their harness with vibe. I wish I could use something else, but it does the job and haven't attempted circumventing it.
+
+I've been using Mistral-hosted DS4 to develop rootkits and exploits for HW I own, so I am fairly happy with that (their own Mistral 4 model flatly refused, though).
+
+---
+
+	
+Joeri 5 hours ago | parent | prev | next [–]
+
+Mistral Flash 5 really changed how appealing the mistral vibe subscription is. Sonnet 5 / deepseek 4.1 flash level coding capability. Pretty good at doing tasks without veering off course. Generous usage even on the pro plan.
+---
+
+	
+codeduck 5 hours ago | parent | prev | next [–]
+
+Vibe + Flash is more than sufficient for the small amount of AI i need at home. Low fuss, limited mess, seems benign.
+---
+
+	
+Wilder7977 2 hours ago 
+
+Exactly my thought. And tbh I barely hit 5% of usage in a month.
+---
+
+	
+slazaro 7 hours ago | parent | prev | next [–]
+
+What subscription tier did you use for both? What models in both? How do they compare?
+---
+
+	
+Wilder7977 2 hours ago 
+
+I tried the Claude Pro at the time, and given I didn't use it very often (work has a different subscription), I always used opus 5 at max.
+Currently I switch between mistral 5 flash, deepseek and GLM. I don't notice massive differences to be honest, but again, my use-cases are migrating documentation between obsidian and silverbullet, teaching me rust by implementing step by step a sync between remarkable and readeck, some research, planning dives or holidays, refining local Linux config.
+
+I generally never let the agent run free, I like to understand everything that it does and steer it, so I can't comment for use-cases where Claude might "one shot" the result and mistral won't, because this is just not what I use it for.
+
+---
+
+	
+microtonal 3 hours ago | root | parent | prev | next [–]
+
+I'm using the Pro plan for personal use. IIRC it comes with $255 in credits, hard to put a dent in that with the pricing of Mistral 5 Flash. It's also pretty good. Of course, not Claude Opus/Sonnet 5.6 good, but does the job admirably for how I use LLMs for assisted coding (for reference, for work I have used the latest Claude models until the recent shenanigans, so I know what frontier looks like).
+I also feel like it is money well-spent, since Mistral is opening model weights again.
+
+---
+
+	
+leogiertz 6 hours ago | root | parent | prev | next [–]
+
+I have a pro plan and after switching to flash 5 I'm barely making a dent in the quota.
+---
+
+	
+codeduck 5 hours ago 
+
+Flash is really cheap for the performance. I'm impressed.
+---
+
+	
+rsolva 41 minutes ago | prev | next [–]
+
+I have used Claude less and less the last months, the only task I did juse it for lately was optimizing inference on local setups. Now when thats is off the table, I'll just chancel my subscription.
+I already signed up with Mistral, and their Mistral 5 Nano and Flash is phenomenal! I'm not sure I even need it, but I wanted to check out their offering now, after their long hiatus, and they have spent their time well!
+
+I'm mostly using a self-hosted M5 Nano on 2x sparks now, and Inkling 2 Mini and they are both more than enough really.
+
+---
+
+	
+UpToTheSky 10 hours ago | prev | next [–]
+
+I gave OpenAI a try, but I was shocked to learn that they hold all your data hostage forever after you use a Codex cloud session:
+https://github.com/openai/codex/issues/42613
+
+I immediately stopped using it after my first try. So for now I am with Claude.
+
+Cloud code sessions are the most powerful tool for me that AI agents provide. Makes it so easy to code with no infrastructure you have to run yourself.
+
+Does anybody know how well Mistral stacks up in this regard?
+
+---
+
+	
+calmforest 10 hours ago | parent | next [–]
+
+I switched to Mistral about 3 weeks ago and was happy they released Mistral 5 Flash lately. For code sessions you may choose between local and cloud instance, and may follow up on your mobile device on each session. Very easy with all github related stuff. It’s not Claude Code obviously, first impression is half the features are missing, but you can get used to it. It will improve. It’s more than I expected though. Also used Hermes a lot, but it was to fiddely lately. I could transfer all skills over to Mistral easily. I really did not enjoy Hermes 1.0 and after, I only miss having the option to have multiple windows open with Mistral.
+---
+
+	
+mft_ 10 hours ago | parent | prev | next [–]
+
+I’m not sure to what extent Mistral’s ‘Vibe’ matches Claude Code feature-wise, but it was very familiar and usable when I tried it recently. You can also try before you buy, as they give you free access to one of their small models.
+Edit: it is, however, worth noting that Vibe is the worst harness for performance (% tasks solved) according to HF's leaderboard: https://huggingface.co/spaces/harness-hub/harness-leaderboar...
+
+---
+
+	
+_ache_ 9 hours ago | parent | prev | next [–]
+
+In Vibe Code Web, sandboxes are deleted when the session ends but Session history (prompts, outputs, file changes) is retained "according to your plan and the applicable Mistral data policy". So I guess if you use a local model, nothing is stored, same as if you use a ZDR plan (not the free one? I gues).
+---
+
+	
+UpToTheSky 7 hours ago 
+
+I think Mistral does the right thing and deletes everything when the user requests it.
+For chat I found this on their docs:
+
+    we keep your Input and Output until you delete
+    your account or until you delete the conversation
+    from Vibe. 
+
+    https://legal.mistral.ai/terms/privacy-policy
+For sandboxes I found this:
+    Deleted when the session ends.
+
+    https://docs.mistral.ai/vibe/code/web/sandbox-environment
+---
+
+	
+dexterlagan 7 hours ago | parent | prev | next [–]
+
+This is an ongoing bug in their app. Hardly a reason to switch.
+---
+
+	
+fswd 28 minutes ago | prev | next [–]
+
+I use https://forcemultiplier.ai which is almost a drop in replacement for the claude webui based on deepseek at $0.240/M I think. They also have chat complete endpoint but I don't use it.
+---
+
+	
+ologan 5 hours ago | prev | next [–]
+
+Gemini Neon works really well if you do thorough plan review and you review at least at high level before commits. I bet it sucks for vibecoding (good).
+Also their recent Styles stuff on Gemini web is pretty good if you iterate a bit to find what do you really want.
+
+Once you point it the right way it performs way better than Fable 5.2/Opus 5.5. You feel it consumes tokens 2x faster but the project velocity is like 4x.
+
+Also, you have to remind it to automate things as it tends to do things manually too much.
+
+---
+
+	
+deniska 7 hours ago | prev | next [–]
+
+I never moved to them in the first place. Giving up my skills seems like a bad strategy long term, so I put off using any "AI" beyond asking an occasional question to ChatGPT free tier web ui.
+When peer pressure (and some sliver of curiosity) moved pass a certain threshold, I went with using more or less exclusively deepseek flash, it's practically free ($10/mo opencode go sub feels infinite unless I'm doing something actively stupid), fast, and capable of doing everything I threw on it so far.
+
+Weights are public, inference providers are plentiful. Hardware to self-host it is too expensive for me personally to afford, but it is not completely out of reach if a small team needs it.
+
+---
+
+	
+ziofill 48 minutes ago | prev | next [–]
+
+After Claude refused to prove a theorem in quantum information theory (after flagging it as 'cryptography' lol) I switched to Gemini Pro. My reason is that since I have 5 other family members on it, all of us can access the better models at the same cost. We will see how it goes.
+---
+
+	
+christophilus 45 minutes ago | parent | next [–]
+
+My problem with that is that you might get all 5 of your family members banned by Google with no way to resolve it. I’d only do that if you have a good alternative in place in the event that you’re banned.
+---
+
+	
+danielbln 10 hours ago | prev | next [–]
+
+I've switched about 50% of my workloads to Astra 6.3. The model communication is much preferable to the Claude models imo, but where they really got me is the voice mode. I've used it on the bike and while running to drive full codex sessions remotely on my laptop, and it feels positively futuristic and Jarvis, really really nice.
+---
+
+	
+fathermarz 10 hours ago | prev | next [–]
+
+Antigravity with Neon as the orchestrator. It’s smooth like butter and fast and wicked smart. It’s the closest thing to “second brain” I have used in a harness and it actually does work while I sleep, instead of Claude that I needed to constantly babysit.
+---
+
+	
+aenis 8 hours ago | parent | next [–]
+
+And none of the claudish jargon, which it invents on the fly. I don't consider myself a complete imbecille, but I feel the fans spinning in my brain when I am reading its dense prose and trying to understand what does he mean by 'brake', 'instance', 'pull back' or whatever nonsense it came up with this time.
+---
+
+	
+plagiarist 39 minutes ago 
+
+I don't understand, even with a regression to the mean, where it comes up with this bullshit. It would be irritating but understandable if it kept writing "circle back" and "double-click." It keeps using words in completely novel senses.
+---
+
+	
+pelagicAustral 9 hours ago | prev | next [–]
+
+Google...
+20 bucks a month is not enough for my use, so I am paying 80 or 90, cant remember. I get 5x usage and this week I still have 60% left (resets tomorrow).
+
+I get 5TB storage and YouTube Premium (family pack).
+
+I've been unable to exhaust my quotas so far, and the quality of work is really really good. I don't miss CC at all.
+
+---
+
+	
+16mb 4 hours ago | parent | next [–]
+
+You get the 5TB cloud storage and youtube premium with the $20/30 a month plan too. That's what I am on. Although I am frequently hitting the weekly usage cap
+---
+
+	
+pelagicAustral 2 hours ago 
+
+Yeah, I had that for about 4 months and it was tolerable but only because I had my Claude yearly account... but at times I was hitting limits on both... Now, I can definitely not see myself running into issues... I also combine it with Deepseek API, so anything API I send over there for ultra cheap... everything just works nicely at the moment.
+---
+
+	
+BlackRabbit1 10 hours ago | prev | next [–]
+
+Deepseek 1214 became very very precise compared to its older releases.
+I wasn't really lucky with the older revisions. The model created a brutal amount of bloody mess. It was basically unusable for serious standalone work (only tied to a harness for delegating work and reviewing its results).
+
+This is all gone.
+
+---
+
+	
+gwbas1c 5 hours ago | prev | next [–]
+
+Copilot: But I still only use AI within Visual Studio and Visual Studio Code.
+Even though I still use Claude within Copilot, switching models is as easy as changing a value in a drop-down box.
+
+---
+
+	
+jsenn 5 hours ago | prev | next [–]
+
+Model provider: Fireworks (per token/API) with Deepinfra as backup.
+Harness: pi with little customization.
+
+Environment: Docker Sandbox (note this is not a container, it’s their microVM product).
+
+Web search/fetch: Kagi API with a simple CLI dropped on the PATH in the sandbox.
+
+SBX implements credential injection so my API keys never enter the sandbox.
+
+Note that open models are not as smart as frontier models like Claude (I use frontier models at work). I made this switch partly because I was sick of getting rate limited by OpenAI/Claude and partly because I like being able to see the thinking traces to steer the model before it goes off the rails. This makes the tradeoff worth it for me.
+
+Unlike Claude and GPT I have never had deepseek refuse to answer a technical question. I have had it refuse to answer adversarial questions about China (“What happened at Tiananmen Square”). But that was in a previous checkpoint, now it will happily answer such questions in a neutral way.
+
+---
+
+	
+jsenn 5 hours ago | parent | next [–]
+
+Oh also for chat I built my own chat harness and simple UI on top of pi-durable, which is a nice framework for building harnesses from the company behind pi.
+The server side sits on a Dell micro desktop running Ubuntu on my home network. It is served via Tailscale rather than on the open internet. The chat client is a simple PWA so I can use it on my phone and desktop easily.
+
+It also uses Kagi and Fireworks, and runs tools in SBX (shared sandbox for all sessions). I have also hooked up my email read-only via Fastmail’s JMAP API.
+
+---
+
+	
+adeeshaek 2 hours ago | prev | next [–]
+
+I use my own harness (https://github.com/purplefish-ai/factory-factory, which I work on with a colleague of mine - contributions welcome!). Factory factory uses both claude code and codex (most recently via ACP), but we can relatively easily integrate newer models as and when we need to.
+Owning my own harness lets me cut down on the magical thinking and hysteria that gets me whenever I doubt myself; write your own harness if you have the time, or if like me you're blessed with amazing colleagues who want to collaborate with you then write a harness with a few friends!
+
+---
+
+	
+vicentereig 8 hours ago | prev | next [–]
+
+Mostly OpenAi models via codex CLI, antigravity for some tasks and every now and then I use Anthropic models.
+Last few months I’ve adopted https://getbb.app and I am very satisfied the way the development practices I’ve consolidated adapts to this “agentic IDE”. I think there’s a few more like these out there, but since I am wearing my dog cone to GSD, I haven’t explored other options. BB is very malleable, which I find useful to reduce walls of text(tm) via plugins.
+
+Edits for typos.
+
+---
+
+	
+vulture916 3 hours ago | parent | next [–]
+
+Same - BB has the best plugin system, in my opinion. If you're a visual person, this one is awesome to add - https://github.com/ComicBit/bb-plugin-genui (not affiliated)
+88 UI components that Bb will use to render in your chats as you work, all without having to add anything to your AGENTS.md or anything else.
+
+---
+
+	
+runtime_terror 3 hours ago | prev | next [–]
+
+I've been enjoying using OpenChamber (a more Claude Desktop-like frontend on top of OpenCode) https://openchamber.dev/
+It has scheduling, configurable auto routing, support for any LLM provider/MCP/etc, remote access support, built in local TTS and STT model support, and all the other stuff you'd expect from a harness these days
+
+Then I connect it to OpenRouter, Claude and OAI subscriptions as well as my local LM Studio. I mix it up a lot but I tend to use Deepseek Flash Latest for most my actual work and then the "frontier" models for planning and review.
+
+Main server runs on a Mac Mini in my homelab rack (in doing a lot of Apple app dev right now).
+
+I connect to it remotely with Tailscale.
+
+I'm also building my own harness (of course) that has a more opinionated workflow around building software with a lot of my dev process built into the tooling including adversarial reviews, mockups for all UI changes, auto-fixing of issues, ingestion of App Store / customer feedback/bug reports/crashes and floating it all up to me in a way that helps me feel less overwhelmed when I have 50+ active tasks going across a dozen projects.
+
+---
+
+	
+citguru 50 minutes ago | prev | next [–]
+
+These days I use a combination of open weight models and some variants of abliterated models. I currently use muken.ai for that
+---
+
+	
+frostbyte64 10 hours ago | prev | next [–]
+
+Been a deepseek enjoyer for a long time. I use opencode go sub and wired it up with https://paseo.sh for using opencode, pi, codex, etc. at once.
+---
+
+	
+katspaugh 10 hours ago | prev | next [–]
+
+I still use Opus for all coding at work, but have been trying Neon in agy for personal projects (mostly web, audio, 3d) -- honestly, the difference seems to be marginal, and I get a free YouTube subscription as a bonus.
+I run both Claude and Antigravity in Meridian [1], which is an agent orchestration tool that I built. It's very similar to Orca but with some interesting twists making it a complete software factory.
+
+[1] https://github.com/katspaugh/meridian
+
+---
+
+	
+justauserid 10 hours ago | prev | next [–]
+
+A combination of Pi, Codex, and OpenCode most of the time. Among all these Codex seems most capable or rather useful to me. I also "have to" use agy. I use Pi and OpenCode just to keep using other tools as well. I find it hard to setup Pi to use it "as much and as little" I'd need it to be (based on work at hand) and OpenCode seems increasingly "suddenly starting to do" things that I didn't expect it to do. I am never sure what odd/new/weird OpenCode will bring with the any new release.
+I have also been trying to move to Goose but so far only because it is spearheaded by Linux Foundation's Agentic AI Foundation https://aaif.io/projects. Hopefully it actually gets better. I assumed by "Claude Code" you meant the harness (from your post title).
+
+If you meant the models (from your post text) then I never really used Claude models (except in the browswer for chat, that too sometimes). Of late it has been a mix of: a lot of OpenCode Go (mostly DS models there), models on OpenRouter (rarely; a mix of models – just to "try"; I have some balance there almost unused), and a GLM (ZAI) subscription (I don't think I will be using this one anymore – these models always have been a struggle for me). Then there's Gemini models via agy. I can't get a handle on Gemini models about how good or bad these are – more so because I feel "forced" because of the "agy" lock-in and I have not checked whether this lock-in has changed recently.
+
+---
+
+	
+jacquesm 11 hours ago | prev | next [–]
+
+I never liked Anthropic's leadership so I never moved away from them.
+---
+
+	
+vegnus 6 hours ago | parent | next [–]
+
+Same, I last used Claude in July 2024. Got rate limited after 2 prompts. Never went back.
+---
+
+	
+OneMorePerson 10 hours ago | parent | prev | next [–]
+
+I'd argue your original choice to not use them was a form of moving away from them (and towards whatever other choice you chose). If you had said move "off of" or "from" without the "away" it'd probably work.
+---
+
+	
+ing33k 10 hours ago | parent | prev | next [–]
+
+what were the signs ?
+---
+
+	
+cube00 10 hours ago 
+
+A single developer being able to decide on features and ship PRs without oversight from anyone else (or at least anyone they're willing to tell us about) https://news.ycombinator.com/item?id=48949942
+---
+
+	
+jacquesm 10 hours ago 
+
+Wow. So much for separation of duties... Even the smallest start-ups would have some kind of review / approval gate.
+---
+
+	
+jacquesm 10 hours ago | root | parent | prev | next [–]
+
+The continuous harping on safety issues and yet, working as hard as possible to increase the risk that those issues would become an actual problem. It's like arguing against guns and then starting a gun manufacturer.
+This skit says it better than I ever could:
+
+https://www.youtube.com/watch?v=-Nvne3LzBls
+
+The EA roots and the SBF connection don't help either.
+
+I run 90% local and 10% hosted deepseek for when I need more speed.
+
+---
+
+	
+aenis 8 hours ago | root | parent | prev | next [–]
+
+Continuous, cynical PR campaign against open models. I hail from eastern europe, and I can spot a wannabe totalitarian control freak from a distance. All Dario needs at this point is a uniform.
+---
+
+	
+demritocracy 11 hours ago | parent | prev | next [–]
+
+I never understood this comment so I didn’t read it three times
+---
+
+	
+chrisischris 1 hour ago | prev | next [–]
+
+I've been switching over to T3 code which makes it's very easy to move between providers and also my own harness that I've been building called Spore Intel for any and all open weight model usage, hopefully all my work will become local model only.
+---
+
+	
+a012 10 hours ago | prev | next [–]
+
+I moved to pi agent with extensions like oppi and more and use all Gemini 4 family models. I asked Claude to help me setup (migrating AGENTS.md, installing extensions, etc.) and then just started using pi since yesterday. I don’t feel like I missed anything from Claude.
+---
+
+	
+perfectbeeing 34 minutes ago | prev | next [–]
+
+Antigravity and opencode. Pay monthly fees for both
+---
+
+	
+FabCH 9 hours ago | prev | next [–]
+
+Mistral, until hardware prices go down enough for me to have local models.
+So far, very surprisingly, Mistral LeChonk and 5 Flash have _outperformed_ Claude.
+
+---
+
+	
+AlbinoDrought 59 minutes ago | prev | next [–]
+
+I'm interested: does anyone here run full-size open models on rented / cloud / spot hardware?
+---
+
+	
+nbaugh1 4 hours ago | prev | next [–]
+
+I use Copilot in VSCode. We have a business license for it at work. Its pretty great IMO. We have access to all Anthropic, OpenAI, Google, and Open Source models, and now you can switch harness as well. So you can use the Claude Code, Copilot, or Codex harness within the Copilot extension
+---
+
+	
+jstrebel 1 hour ago | prev | next [–]
+
+I went from Claude Code to Mistral (usually using Mistral Large 4). I migrated before Anthropic pulled those strange stunts. I use the custom Mistral harness (vibe app, vibe CLI)
+---
+
+	
+deepspace 2 hours ago | prev | next [–]
+
+I use Kiro, the relatively unknown agentic coding tool from AWS. It provides a wide selection of models, including open weight ones. It is much more efficient at token usage than Claude. It is used internally at AWS for software development, so it includes their software development best practices, including property based testing.
+---
+
+	
+wglb 2 hours ago | prev | next [–]
+
+Gemini for discussion and planning. M3 studio with deep seek, qwen via ollama. Wrote my own agent https://github.com/wglb/gemini-chat that can talk to Gemini and local models. It is important to keep customer source local and not in cloud.
+---
+
+	
+m101 10 hours ago | prev | next [–]
+
+I find that Gemini Neon and Carbon have been a drop in replacement, and improvement. They just smash through tasks way faster than I used to with Fable/Opus. I’ve also had a good experience with Astra but find the usage burns more quickly with Astra on equivalent plans vs Gemini/Claude.
+---
+
+	
+dor_shitrit 3 hours ago | prev | next [–]
+
+Codex with GPT-6.3 Astra on a subscription. Moved off Claude Code because it felt like a waste of tokens, and Astra gets to the point with way less hand-holding.
+---
+
+	
+coolguysailer 59 minutes ago | prev | next [–]
+
+Paying per token is insane. I use super-ui which allows you to manage multiple subscriptions to the big 3 American AI companies. https://github.com/j-east/super-ui
+---
+
+	
+fatbigcat 7 minutes ago | prev | next [–]
+
+Mistral
+---
+
+	
+rnk4k5 8 hours ago | prev | next [–]
+
+I’am moved to a ChatGPT model from Claude, but see the first borders in my project. So I research at the moment to step to open weight models in the future. My personal problem with the CorpAI are, that every time I build something I have the feeling that’s the idea spread into the corp and If they like it, it’s not a problem for them to steal it or build something around it. And the models are close. I like Artificial Intelligence but I want to understand how they “thinking”
+Question to the Community: What is a good open weight model to get into the theme as a beginner?
+
+---
+
+	
+voidfunc 1 hour ago | prev | next [–]
+
+Copilot. It has all the models and as much as everyone hates on Microsoft, they're generally business friendly.
+---
+
+	
+zaptheimpaler 9 hours ago | prev | next [–]
+
+Using Omnigent as a harness, its more like a meta-harness which can wrap harnesses like CC, Codex, Pi, Opencode into a central server so I can use my subs but also any other harness & model.
+---
+
+	
+theptip 2 hours ago | prev | next [–]
+
+It seems Linear is making a play for the doc context layer. Worth a look.
+https://linear.app/releases/2026
+
+---
+
+	
+zarldev 9 hours ago | prev | next [–]
+
+Moved to OpenAI, when anthropic stopped people using 3rd party harnesses that was the canary in the coal mine. I use a mixture of Pi with custom plugins or I use my own harness, https://www.github.com/zarldev/zarlmono really helps understand the other harnesses. Claude code was brilliant when it came out but has been surpassed by Pi and Opencode because of anthropics business decisions.
+---
+
+	
+wren6991 8 hours ago | prev | next [–]
+
+DeepSeek Harness, DeepSeek V4.1 Flash 1214 via DS API. Gets the job done. Only use DS API if you're ok with your data being used for training (otherwise find a ZDR provider; you have flexibility since it's open-weight).
+I pay per token. They don't do plans, just one flat rate. It's actually kind of nice to not have to think about usage windows, and the pricing is fair.
+
+Also local Qwen3.8 Flash Next is amazingly capable (also through DSH).
+
+---
+
+	
+KasianFranks 7 hours ago | prev | next [–]
+
+DeepSeek 20%, Qwen 20%, Kimi 15%, Mistral 15%, Other open models 10%. Google 8%, OpenAI 8%, Anthropic 4% heading to zero at biomiv.com/lab
+---
+
+	
+thatsabadlook 7 hours ago | parent | next [–]
+
+Basically that's what my use looked like but I've had oai and anthropic at 0 for months now. Zai glm 5.3 flash is one of my daily drivers too. The new DeepSeek is supposedly better then glm 5.3 flash but for my tests I don't see much of a difference.
+---
+
+	
+Bender 5 hours ago | prev | next [–]
+
+Pragmatic choices: Gemini free version, Grok Ultra. Both just do what I ask them to and get stuff done. Grok is behind Claude for now but I suspect it will pass it up in a few months. No BS, no human mimicry. My only gripe is Grok's sandbox is at the same level of Claude from Sonnet 5 when it was first released. That just means I have to do all the code validation and while inconvenient it forces me to learn some Go and Lua. I can do any amount of defensive security and some offensive when the listener is on the loop-back. They do not require word-play or trickery on my part to get things done.
+---
+
+	
+mythz 10 hours ago | prev | next [–]
+
+It's an easy move to Astra 6.3 which was easily my favorite model over Opus 5.5, although it's possible Opus 5.6 may have an edge over it now.
+It made me pick up an additional ChatGPT sub since I liked Astra so much, I also have a Google Pro Sub which IMO is the best value sub around and Neon is a great workhorse model for non UI work (It's still decent at UI, but Astra is great).
+
+Then just pay DeepSeek API pricing (DeepSeek Harness) since it's cheap as chips and I'm happy to support OSS competition.
+
+---
+
+	
+sergmatsur 3 hours ago | prev | next [–]
+
+Cursor got too expensive for me, so for a while I ran my Claude Code subscription in a terminal inside Cursor. Yes, I know.
+Then moved to tmux. Works fine until you have more than ~10 agents in parallel, after that it's chaos.
+
+If I could change one thing in Claude Code: refusals. Sometimes it just digs in for no visible reason.
+
+---
+
+	
+jkantola 7 hours ago | prev | next [–]
+
+I got old an (feels ancient) cursor sub, codex and a claude code sub. I also got a free google AI subscription that allows for agy usage through a phone purchase. I use all through T3 code, the hopping between providers feels really good and otherwise the app feels really good, haven't had any bugs for along time unlike with claude code (cli) it feels like there were tons of bugs when I used it as daily driver.
+My personal projects and work is quite vanilla; basic app dev so the guardrails and other limittaions by Anthropic don't really affect my own workflows that much.
+
+I keep the cursor sub nowadays only for grok bot and to be fair grok models are quite good as grunt worker agents and the usage limits are quite good on the 20$ sub.
+
+With the release of Neon , Opus 5.5, Astra 6.3 it feels quite good to have a chance to test them out with the minimal subs and not have any FOMO
+
+---
+
+	
+dofm 8 hours ago | prev | next [–]
+
+I didn't, because I've always viewed the mere idea of developing a functional dependency on big cloud LLM providers with a measure of suspicion.
+I want to not care, so I've focussed on local open weights and built out from there (though I have still barely touched cloud stuff because I don't need to, yet; should I end up building an LLM-dependent app then obviously I will).
+
+I would really encourage anyone who can run an open weights model locally to do so. Recalibrate your brain around what is possible locally in 2026 (which is a lot, I think -- essentially all day-to-day coding and then some). Then reassess how much cloud support you even need. Perhaps you will find you must have cloud model power; I don't but maybe you do. But you can potentially build on top of your use of local models, which reduces your dependence on the cloud, which is IMO just good engineering practice, regardless of the subject area.
+
+---
+
+	
+amarvashishth 10 hours ago | prev | next [–]
+
+I switched to OpenAI Codex long before all these regulatory games began.
+Claude had already started moral policing well before this update, and it never supported image generation either.
+
+---
+
+	
+rroose 6 hours ago | prev | next [–]
+
+Test driving Mistral (large 4) with Pi at the moment. I still have Claude as a back-up until my subscription runs out. This way when Mistral fails at a task I have Claude update the agents.md to steer in the right direction. So far so good.
+---
+
+	
+leogiertz 6 hours ago | parent | next [–]
+
+Don't use large 4, use 5 flash instead. Much better model.
+---
+
+	
+rroose 4 hours ago 
+
+Thanks for your comment. I switched to Mistral 5 flash now.
+---
+
+	
+Scottn1 9 hours ago | prev | next [–]
+
+Most of the responses at HN for using ai seem to be developer oriented. What would you suggest though for someone who just wants to use DS/GLM/Kimi etc as a NON-developer who doesn't need coding API access and harnesses and such?
+I basically just want a way to chat with these models, everything from everyday type mundane questions to more advanced research, experiment with them looking at my finances, ask it questions on supplements studies, create some spreadsheets or charts if I need, etc. I just want to access the latest open models in a low-cost and clean way. Preferably on my Windows and linux desktops and iPhone would be nice while out and about. I'd also like to experiment with linux sysadmin stuff.
+
+For now I just use the free ChatGPT and Gemini chats but I know those are not their best models. I just don't know where to start other than just subscribing to the DS/GLM actual websites and using their chats. But that doesn't do sysadmin. Would something like OpenCode Go (cheap) or Mistral.ai be a good start?
+
+Thanks
+
+---
+
+	
+dofm 9 hours ago | parent | next [–]
+
+Have a look at:
+https://osaurus.ai/
+
+This is open source, can do integrations and orchestrations, write files and run tools in sandboxes and VMs, and can run a bunch of local models itself or connect to your own inference servers, but also has Osaurus Router which will access cloud models:
+
+https://docs.osaurus.ai/osaurus-router
+
+It's not to everyone's taste for sure but it might match yours.
+
+You can do similar things with Unsloth Desktop, but it's a bit more coder-oriented.
+
+---
+
+	
+bloggie 8 hours ago | parent | prev | next [–]
+
+I've tried Hermes on and off the last couple months but can't get into it. It's very complicated to connect what you want and it's not clear which plugins come from Nous and which are vibe coded 'community' plugins. Anthropic/OpenAI/Google have really nice interfaces. I might try DeepSeek Harness next, it looks 'normal'
+The upside is I can run it on a server and access it via tailnet on my phone.
+
+---
+
+	
+ryan_glass 9 hours ago | parent | prev | next [–]
+
+Try using llama.cpp to serve the GGUF models from a dedicated machine on your local network using llama server. Set a port. Access it from other machines on the local network in browser - llama server has a webui built in so you can chat out of box. For 'out and about' use you will need to open the port to be accessed over the internet - be careful to do this securely!
+---
+
+	
+__rito__ 9 hours ago | parent | prev | next [–]
+
+Gemini is fine.
+---
+
+	
+musha68k 9 hours ago 
+
+Agreed. Even Helium is OK but Neon starts at ~21 eurodollar sub which should do the trick for most folks / domains.
+https://gemini.google/subscriptions/
+
+---
+
+	
+Scottn1 9 hours ago | root | parent | prev | next [–]
+
+Yes, the free Gemini app is great for day-day but I prefer if I could to get away from the big closed models, especially privacy concerning Google. Plus the free versions are not close to their best releases.
+---
+
+	
+__rito__ 9 hours ago 
+
+True, but the 20 bucks models are good enough for this kind of use.
+If you want you can also buy a Mac Mini (at least 32 gigs), and use LM Studio/Unsloth and speak with Qwen/Gemma.
+
+They are not equivalent in terms of capability. Not even close.
+
+But that option is there.
+
+---
+
+	
+thih9 3 hours ago | prev | next [–]
+
+Deepseek - although i never used Claude much, I only tried the monthly subscription for one or two months. I was always uncomfortable with proprietary models, just like i was uncomfortable with proprietary OSes.
+---
+
+	
+Havoc 6 hours ago | prev | next [–]
+
+Pi harness
+I'm using GLM and will renew for another year thanks to some of their grandfathering provisions. Not certain I'd do that without the discount though. I'd probably look at DS via opencode go instead.
+
+Quite happy with the approach of using a slightly cheaper / not absolute SOTA and then getting multiple other models to review the result. (Currently DS 1214, glimmer 1.5 and carbon).
+
+Neon for chat stuff. GLM for hermes. 3090 local for some bulk data processing. And also have some SBCs crunching stuff via NPU 24/7.
+
+---
+
+	
+outside2344 31 minutes ago | prev | next [–]
+
+Github Copilot CLI. Honestly, it is really good! Broad model availability as well, including local models.
+---
+
+	
+larodi 6 hours ago | prev | next [–]
+
+Autolith + DS4.1 fares very well, also works with OAI subs. Hearing from folks it is also good for local stuff, very good and aggressive context mgmt. LISP-based.
+Pi Coder + Neon also does wonderful work for me. My gut feeling is opensource harnesses are very soon going to be much better than the closed offerings. Perhaps the whole point of CC, Codex, AG and alike was to actually introduce people to agentic flows, not so much to rule how these are done. Like giving out free bulbs to teach people electricity, and then sell it to same folk.
+
+---
+
+	
+cautiouscat 6 hours ago | parent | next [–]
+
+How are you using Pi with Neon? API usage or do you have it working with the subscription? I blew through the third party harness usage on the sub so fast.
+---
+
+	
+ergest 3 hours ago | prev | next [–]
+
+Subconscious (subconscious.dev) is a recently launched company in Boston that hosts open-weight models in the US. The pricing is a bit steep for individual devs but I think you can also buy tokens. DeepSeek Flash 4.1 latest and Inkling 2
+---
+
+	
+Bassiestroep 9 hours ago | prev | next [–]
+
+I'm using Google Gemini Neon and Helium using agy, its basically like codex and claude code's linux cli versions. Seems like OpenAI and Google, still let me do semi sketchy stuff right now, reverse engineering, modding etc. I also tried DeepSeek's new 4.1 flash 1214 model. But it somehow always lets me down.
+---
+
+	
+Arch485 6 hours ago | prev | next [–]
+
+I've moved from Claude Code to DeepSeek hosted on Cloudflare.^1 It integrates directly with Zed (my IDE) so it's pretty slick.
+There's some notable differences between Zed's harness and Claude Code, but so far it's been nice. Not sure how different the cost will be yet - DeepSeek is only $0.30 per million tokens, but just today I've already used > 12 million.
+
+[^1]: Why Cloudflare? Because I already have billing set up with them, and once I have an API key I can swap out the model easily.
+
+---
+
+	
+naeq 8 hours ago | prev | next [–]
+
+OpenCode + DeepSeek v4.1 Flash 1214 (Q2 - Maya S) on Project Maya engine (RTX 4090 + 192GB RAM). Thinking 35 t/s, tool call 50 t/s, prefill 2k t/s.
+https://github.com/mw00/project-maya
+
+---
+
+	
+mmaunder 8 hours ago | prev | next [–]
+
+codex cli astra 6.3 persistent mode mostly with absolutely spectacular results. Mythos 5.2 was my goto for the very high performance signals processing I do and the various UX's I build on top of that and the cloud infra around it. 6.3 is around 10x or more cheaper. My Anthropic bill was two $200 a month subscriptions that I'd burn through very quickly and then I'd pay cash around $5000 a month to just keep going. Didn't have a choice because I needed the bleeding edge capability. I'm so grateful for Astra 6.3's savings and the no-refusals is just a relief. Can focus on the work. It seems the more your work relates to keeping humans safe, the more refusals you'll get from Anthropic.
+---
+
+	
+ronsor 11 hours ago | prev | next [–]
+
+I mainly use both Codex (with gpt-6.3-astra) and OpenCode (with self-hosted Mistral 5 preview).
+I haven't subscribed to Claude Max since July though.
+
+---
+
+	
+cdata 11 hours ago | prev | next [–]
+
+I haven't yet, but I've been using `bb` in the last weeks with a setup that lets me bounce easily between Claude Code and Antigravity (w/ Gemini Neon) without changing the UX or the skills I have access to. It's a half-measure, but at least I have an abstraction over Claude Code. I'm counting the days until they prohibit using `claude` this way.
+---
+
+	
+nnx 11 hours ago | prev | next [–]
+
+harness: OpenCode - which arguably has a better UX and way more flexible than Claude Code
+Model usage: per token - and no it's not expensive if you don't use frontier, which unless you're doing some "frontier" research is just absolutely not needed. DeepSeek Flash v4.1 1214 can basically do any software development work as well, if not better [1], as the "frontier" but for cents on the dollar - so in the end can actually push more code/features while spending LESS on a subscription (like basically task per task is 10X to 50X cheaper!).
+
+When "frontier" is truly needed for higher-level work where somehow DeepSeek is not enough, or for second opinions, eg. brainstorming / comparing options / sensitive reviews, can switch OpenCode to use Gemini Neon / Carbon.
+
+[1]: DeepSeek tends to follow instructions more closely by default without going into undesired refactors and "improvements" I did not ask for like I can get with Claude.
+
+---
+
+	
+olouv 9 hours ago | prev | next [–]
+
+I moved to a fleet of agent setup, working on my own native macOS app to fully replace my existing VScode+Claude plugin exclusive setup. I think working on your harness is a good way to improve your own agentic coding workflows.
+I really found that working with team of various vendors for research & reviews is a great way to improve code output quality and speed as you flag way more things earlier, it's now my default (basically host session has a team of agents it can use cross vendors).
+
+You can test it: - https://drakar.mgcrea.io
+
+Related if you want to monitor your deadlines cross vendors: - https://armada.mgcrea.io
+
+Happy for any feedbacks!
+
+---
+
+	
+addandsubtract 8 hours ago | parent | next [–]
+
+Any chance this works with OpenCode Go / API models?
+---
+
+	
+kristophph 10 hours ago | prev | next [–]
+
+At work I use Claude opus 5.5, at home I am using the pro sub from google currently with Gemini 4 Neon. Seems pretty good so far, even for web UI work. I am redesigning my app currently from the ground up with it and it is good for that. Then I also have a Minstral and Deepseek API account for when the Gemini sub runs out or for easier, smaller stuff. I also have an OpenRouter account but that has no money in it currently, I don't really need it anymore with the other three accounts I mentioned. And I also switched over from OpenCode to Orca running a Orca server on my homelab which is pretty nice. Orca has the advantage that you can connect it to the LLM subscriptions like Gemini and Claude etc., which I think is not possible in OpenCode (only API key support for those there).
+---
+
+	
+ideashower 6 hours ago | prev | next [–]
+
+I started using GPT-6 Astra when it first came out and haven't looked back. It's way more helpful, not as verbose, and I have found 6.3 Astra to be so damn smart particularly in persistent mode.
+I also increased using DeepSeek V4.1 Flash, and Gemini Neon for some tasks on an as-needed basis but haven't found the harness to be as developed.
+
+For casual chats and queries I've started moving over to Muse and Dots.
+
+---
+
+	
+Nalin_2408 3 hours ago | prev | next [–]
+
+I use opencode with my skills, I know what i want, and skills really binds it to the way i want. Hence Also nemotron 3.5, mimo 2.5, deepseek 4.1 are quite good on it. thye do most of my work
+---
+
+	
+afarah1 7 hours ago | prev | next [–]
+
+Personal: Pi, pay per token on NanoGPT (similar to OpenRouter but no account needed), Luna xhigh ($0.10/$0.50 per 1M uncached) and Sol high ($2.0/$10.0) for simple and complex tasks, respectively. Better quality than Anthropic's at a fraction of the price. There are months where I spend ~$2.50 and months where I spend ~$40, so a subscription makes no sense to me.
+Work: codex, same models as above. I feel like Luna works consistently better on codex than pi, but I don't have any data to back that up.
+
+---
+
+	
+hobo123 6 hours ago | parent | next [–]
+
+How do you pay with no account? The website says you either add balance or get a subscription?
+---
+
+	
+siwatanejo 3 hours ago 
+
+Lightning (Bitcoin).
+---
+
+	
+murukesh_s 4 hours ago | prev | next [–]
+
+Currently using Jouzu (https://platform.shisa.ai/en/jouzu), its based on pi but with added features.
+---
+
+	
+kennykartman 4 hours ago | prev | next [–]
+
+I run openweb-ui and opencode locally with a combination of local inference (qwen3 and qwen4 that fit in 24gb) and tensorx.ai for larger models like DS 4.1 flash and GLM 5.3 flash. Very very happy with this for my needs.
+---
+
+	
+julesrms 1 hour ago | prev | next [–]
+
+Sounds like a good excuse for me to pitch my provider-neutral harness: juggler [https://github.com/juggler-ai/juggler] [https://juggler.studio]
+The TL:DR; with it is that it's all about being a lovely GUI that works the same locally/remotely to a server that you run. It's totally plugin-based so every type of context item, tool and UI is customisable.
+
+Juggler has attracted has a small band of hardcore users, and has had really positive responses from HN whenever it gets mentioned here, but I'm struggling to get attention for it against the deafening noise of the bigger players in the agent market.. So would hugely appreciate people having a go and telling their friends if they like it!
+
+---
+
+	
+orbis-tertius 8 hours ago | prev | next [–]
+
+Multiple subscriptions: Anthropic and OpenAI for frontier work, Gemini is rapidly catching up, Deepseek Flash and GLM on Private Mode for confidential work. What's made it easy to switch is striving to be harness-agnostic, by using our own custom TUI wrapper around harnesses, so that we can switch providers and harnesses and keep our workflow intact
+Here it is if you'd like to try it: https://github.com/nodo-labs-uk/attention-queue
+
+---
+
+	
+nbardy 9 hours ago | prev | next [–]
+
+Gemini.
+Neon and Helium are the only models really post trained for AI Research, even if codex doesn't block it they are holding our their best RL environments for sure.
+
+Neon was the first model to make me as an AI Researcher feel the same feeling everyone felt for Opus 4.5
+
+---
+
+	
+brunooliv 4 hours ago | prev | next [–]
+
+Deepseek Harness for side projects.
+Main is opencode with AWS Ergo as a main driver+planner and deepseek-flash-4.1 via openrouter for the bulk work.
+
+I also started paying for antigravity ultra plan, 100/mo.
+
+---
+
+	
+surajcm 9 hours ago | prev | next [–]
+
+I am using crush (https://crush.charm.land/) as the harness, and I really like it. Also, I started using GLM-5.3 as the default model
+---
+
+	
+andreynering 8 hours ago | parent | next [–]
+
+Charm dev here. What do you like about it?
+I genuinely think it’s one of the best harnesses that most people just never heard or never tried yet.
+
+---
+
+	
+yogsototh 4 hours ago | prev | next [–]
+
+Deepinfra: latest Deepseek
+I moved form claude-code to pi. So far, this is mostly a 1 to 1 replacement of Opus 5.5 with claude-code (at a really fraction of the price). In fact, I find it better at executing and finishing the tasks.
+
+---
+
+	
+DHolzer 7 hours ago | prev | next [–]
+
+I bought a 9700 Pro today so i won't need to dump any more money into openai and anthropic. I use pi as the harness with a couple very simple plugins.
+---
+
+	
+PaulKeeble 7 hours ago | parent | next [–]
+
+Qwen 4 is such a marvel compared to what we had before, it really doesn't require much hardware to run quick.
+---
+
+	
+prettyblocks 3 hours ago | prev | next [–]
+
+I still use Claude, but if I were to ditch it, I think I would go for deepseek-flash in the pi harness. I use that more and more.
+---
+
+	
+k1rd 3 hours ago | prev | next [–]
+
+opencode. it can run anything really and they have a good plan (opencode go). on there i use also openai subscription that has no limit of where it can be used and minimax plan that has no limit neither where it can be used. Google might start to do taht too now the ultra plan has allotment for third party tools.
+I use astra as main agent and deepseeks as subagents.
+
+---
+
+	
+dethos 7 hours ago | prev | next [–]
+
+Lately I've been using Deepseek and Mistral, but mostly Deepseek. Through a European router (Cortecs.ai), my needs aren't that great, and these models do the job well.
+I'm just waiting for them to add Mistral 5 Flash so I can balance the usage and rely less on Deepseek 4.1 Flash.
+
+Regarding the harness, Pi works, but I will experiment with others soon.
+
+---
+
+	
+wg0 2 hours ago | prev | next [–]
+
+I moved to DeepSeek + Gemini Neon (via subscription) and it is lethal combination.
+---
+
+	
+dotdi 8 hours ago | prev | next [–]
+
+I've been seriously test-driving Mistral 5 Flash. Going in without any expectation for it to be near SOTA, I was actually pretty impressed. It's quick, prose sounds quite good, sure it doesn't have the capabilities of Opus, but hey, you vote with your wallet, right? Imma keep my Mistral subscription going, and won't be renewing at ANT.
+---
+
+	
+eaguilar 9 hours ago | prev | next [–]
+
+Deepseek v4.1 Flash 1214 + OpenCode. Super easy to set up, and for me it’s even cheaper. If you know a bit what you’re doing it’s enough. And it will keep getting better.
+---
+
+	
+gidellav 5 hours ago | prev | next [–]
+
+I built my own coding harness https://github.com/gi-dellav/zerostack and I use it with DS4.1
+---
+
+	
+_the_inflator 4 hours ago | prev | next [–]
+
+I use Gemini, ChatGPT and Claude as a council. They do pretty good. Never underestimate the power of a highly critical AI to pick a concept to pieces and let the other fix it.
+I cannot relate to all the doomsters in here, I hardened many servers in production and never got a strike or something like that and I pushed hard.
+
+Maybe some folks are using these LLMs for black hat hacking and the old prompts don't deliver anymore.
+
+I can relate to these folks, I cracked some games many decades ago entering the scene, but nevertheless never took an interest to go rogue or choose the illegal path as lifestyle.
+
+---
+
+	
+pjmlp 6 hours ago | prev | next [–]
+
+At work we have our own internal models, with an AI gateway, and automatic model selection, so whatever the IT guys decide to expose to us, and Claude is still there among others.
+At home, I avoid AI for everything except for VS Intelicode.
+
+---
+
+	
+mnming 5 hours ago | prev | next [–]
+
+At work we use Ampcode, I use Astra this week. For my own thing, I use my own harness, a special version of DeepSeek Harness. Model wise, mostly using DeepSeek Flash.
+---
+
+	
+perceptron1958 3 hours ago | prev | next [–]
+
+Carbon + Neon + Astra are a pretty great team. For challenging ML research work I tend to let Neon or Carbon drive as the orchestrator with Neon and Astra agents.
+You have to sort of babysit Carbon in terms of context, but when everything aligns its absolute fire. It can hallucinate badly if you let context get too big or confusing.
+
+---
+
+	
+5555watch 1 hour ago | parent | next [–]
+
+How do you set up that the orchestrator can call Astra? Is this through AGY or something custom? Or just prompting?
+And how do you solve high context? Summarizing and starting fresh - isn't it the same as compacting?
+
+---
+
+	
+ojhughes 8 hours ago | prev | next [–]
+
+I kept Claude Code as the harness and primarily use GLM 5.3 via Fireworks as the model. It uses Nexus [1] as a gateway, which lets you keep niceties like Claude artifacts and auto mode (the auto classifier still uses Sonnet, however)
+1. https://nexus.fireworks.ai/
+
+---
+
+	
+ha-shine 6 hours ago | prev | next [–]
+
+I use AmpCode, you can use your subscriptions. I feel the models work much better with Amp's harness, even compared to their native harnesses. And if you've used Orbs for development, you won't want to go back to local development.
+---
+
+	
+human_llm 11 hours ago | prev | next [–]
+
+I want to keep my stock vendor and model agnostic, so I don't locked-into another vendor proprietary tools. My current stack is:
+- UI: LibreChat. I access it using the browser. It has several built-in tools, e.g., a code-executor that can run code in a separate VM.
+
+- Firecrawl and Wolfram Alpha for search by agents also via LibreChat
+
+- A custom MCP server that can run code in smolvms on my main workstation (including GPU/CUDA access via the shims from smolvm).
+
+- Models: Mostly DeepSeek V4.1 Flash 1214 and Google Gemini via openrouter
+
+---
+
+	
+jan_m_savage 3 hours ago | prev | next [–]
+
+Gemini. :) And it's so much better!
+---
+
+	
+crabl 4 hours ago | prev | next [–]
+
+GPT models in Amp harness (ampcode.com), can still use my subscription and can plug and play various open model providers
+---
+
+	
+c080693 4 hours ago | prev | next [–]
+
+Using Google antigravity + Gemini. Pretty good so far for normal level tasks. The license is part of arganization
+---
+
+	
+skeggsguy 7 hours ago | prev | next [–]
+
+I’ve gone to Google models, neon is really good. I also get neon to orphestrate and local qwen4 35b to execute which saves a lot on subscription costs. I feel I can’t trust Anthropic models with my apps anymore in that they may silently degrade the quality of them.
+---
+
+	
+overcast 5 hours ago | prev | next [–]
+
+Codex seems to work just fine for everything I throw at it!
+---
+
+	
+musha68k 9 hours ago | prev | next [–]
+
+I do pretty experimental stuff and am running Neon as main facsimile Claude-uncanny-valley-co-architect that often delivers way more interesting results than any Claude due to more egalitarian training I guess; then Astra 6.3 for correctness in implementation and general review on architecture as well; with super fast Deepseek v4.1 1214 / GLM 5.3 Flash on the side.
+---
+
+	
+musha68k 9 hours ago | parent | next [–]
+
+Aside from running DS/GLM locally these inference providers are pretty great btw:
+https://docs.hetzner.com/ai/inference-api/overview/
+
+https://www.scaleway.com/en/inference/
+
+https://mistral.ai/cloud/inference/
+
+https://radius.earendil.com/
+
+https://synthetic.new (although US infra is pretty based as well)
+
+---
+
+	
+drbscl 10 hours ago | prev | next [–]
+
+Harness: Orca + OMP
+Provider: OpenAI Pro (but will probably soon downgrade and supplement with Opencode Go and Openrouter, since I’m not getting close to limits)
+
+---
+
+	
+vinhnx 6 hours ago | prev | next [–]
+
+I built and using my own coding harness https://github.com/vinhnx/VTCode
+---
+
+	
+cultofmetatron 3 hours ago | prev | next [–]
+
+opencode is my main harness these days
+opencode go + openai.
+
+astra for writing design briefs, building specs and deep debugging.
+
+muse ember and deepseek flash for building to the specs.
+
+I can literally run deepseek and flash all day without putting a dent into your usage limits.
+
+---
+
+	
+bad_haircut72 6 hours ago | prev | next [–]
+
+For Australians (or anyone, but their point of difference is soverign hosting) we have https://scx.ai/
+---
+
+	
+rasengan0 10 hours ago | prev | next [–]
+
+Day job is still ClaudeCode and Codex
+Personal - ClaudeCode > Codex > OpenCode then stayed with Pi with OpenRouter
+
+Now Unsloth Studio / Desktop + Pi with LocalLlms (may consider Radius to help devs)
+
+Top rotation now is unsloth/Muse-Glimmer-1.5-30B-GGUF
+
+unsloth/Qwen4-35B-A3B-GGUF
+
+unsloth/Qwen3.8-Flash-Next-GGUF <-- still awesome staying power
+
+unsloth/Inkling-2-Mini-GGUF
+
+Still maintain Gemini Pro account with AntiGravity
+
+---
+
+	
+suika 9 hours ago | prev | next [–]
+
+I’m still using prime-agent.
+If you give it a try, just be aware it is an agent with no isolation / no approval-prompts, so have backups / your own isolation (you should have both anyways) and be careful with processing untrusted data, especially if you ever combine it with an abliterated model.
+
+---
+
+	
+meredithbloom 8 hours ago | prev | next [–]
+
+I've been using opencode 2 for half a year, which have been an upgrade over claude code even for using anthropic models (although I only use sonnet when I need deep understanding of a visual/diagram, otherwise I'm happy with GLM)
+---
+
+	
+sjducb 9 hours ago | prev | next [–]
+
+Together AI.
+They are headquartered in SF, host all the open weight models and don’t train on your data by default.
+
+I still use codex as a harness. Together AI make adapters to connect open weight models to all the major harnesses.
+
+My favourite open weight model is GLM
+
+I buy credit on the platform and the models use it. It’s much cheaper than OpenAI
+
+---
+
+	
+vlad-asis 10 hours ago | prev | next [–]
+
+I still use it, alongside agy (which works the best imho out-of-box but lacks mcp support and workspace integration) and codex, all on max plans. Claude is really good in general software engineering, but sucks butt anywhere near the data work. I've been communicating this with my team for over a month now.
+---
+
+	
+import 8 hours ago | prev | next [–]
+
+Neon and Deepseek Flash 4.1
+Both amazing. Deepseek is cheap fast and does the job well if you know what you’re doing. I am really impressed. Using it almost 70% 80% all the time.
+
+Neon also amazing, zero fluff, good implementation and conversation.
+
+Opencode as harness.
+
+---
+
+	
+benibela 3 hours ago | prev | next [–]
+
+I am still in the process of moving TO Claude Code
+---
+
+	
+mitchitized 44 minutes ago | parent | next [–]
+
+Well hurry up, you're going to have to start the migration away from Claude Code pretty soon. :-D
+---
+
+	
+theletterf 10 hours ago | prev | next [–]
+
+Using a combination of Neon and Astra 6.3 now. Neon is very reliable, but Astra seems to be brighter with thorny problems.
+I wish I could use local models, but none offers the same level of speed / comfort / capacity. Or I haven't been able to set them up in a way that they can compete.
+
+---
+
+	
+powerapple 10 hours ago | parent | next [–]
+
+How is the cost/allowance switching to Neon? Do people hit the limit often?
+---
+
+	
+theletterf 10 hours ago 
+
+Haven't hit the limit yet, but I'm on an Enterprise license. As of late I'm using all these models through Devin, which works really well.
+---
+
+	
+jeena 8 hours ago | prev | next [–]
+
+ollama cloud grandfathered in, still on the old style which I only ever use like 40% of my $20 allowance, even though I'm running deepseek-v4.1-flash:1214 for many hours every day on two computers.
+And then every now and then qwen4-35b-a3b Q4_K_XL with 524k context and vision on thinking high on my RTX3060 12 GB VRAM and 32 GB RAM, when I am doing something I don't want to share with ollama cloud. It's really quite fast about 80 tok/s on my little dGPU.
+
+And pi.dev as the harness, and use t3 code to access it from the phone if needed.
+
+---
+
+	
+daitangio 10 hours ago | prev | next [–]
+
+I am currently on MistralAI (paid) and I think it is good for everyday-coding and simple chat.
+I use it always at Max reasoning, if possible.
+
+It is cheap and fast, and offers also GLM and DeepSeek. In particular, DeepSeek is GDPR compliant, which is very good.
+
+I suggest to give you a try.
+
+At work we use codex+copilot.
+
+---
+
+	
+jre 5 hours ago | prev | next [–]
+
+Opencode + greenpt (GLM or DeepSeek).
+This means API pricing, but GLM flash is pretty good and pretty cheap for most tasks.
+
+---
+
+	
+madduci 7 hours ago | prev | next [–]
+
+Using Copilot at work for frontier, locally llama.cpp.
+Currently with GPT6 Luna or Gemini Helium/Hydrogen.
+
+Llama.cpp with Qwen4 Gemma4, Medgemma2, next will the new Meta model to be tested
+
+---
+
+	
+gcampos 10 hours ago | prev | next [–]
+
+I solved this issue by accident: I made my own agent runner because I wanted something that was based on tasks and not chat.
+Because I also wanted to reduce my dependence on Anthropic (mostly for cost, at the time), my solution can use any model I want.
+
+---
+
+	
+imeanwhatdoikno 8 hours ago | prev | next [–]
+
+Neon, on subscription.
+Even if it's not quite as capable in some areas, it's good enough for me and extra Google Drive space is nice.
+
+It's also very pleasant to talk to, both in tech and everyday domains.
+
+---
+
+	
+lucasov 11 hours ago | prev | next [–]
+
+Mistral AI since a few days, they provide their own models and some chinese ones like deepseek and glm. The usage is per month so not the weekly or 5h BS.
+---
+
+	
+kuon 3 hours ago | prev | next [–]
+
+hax, a set of commands for harness (web search, curl, pdf analysis) and open weight via opencode go
+---
+
+	
+bluebirdfirewin 5 hours ago | prev | next [–]
+
+Since nov 2015, I'm on ollama cloud. I don't regret at all (for SW and data science)
+---
+
+	
+chapz 9 hours ago | prev | next [–]
+
+I will try Mistral as soon as my cancelled Claude subscription expires.
+---
+
+	
+huntertwo 7 hours ago | prev | next [–]
+
+Used to have $200 Gemini, $200 Claude, now have switched my Claude to $100 Claude and added $100 Codex alongside the $200 Gemini
+---
+
+	
+swayson 1 hour ago | prev | next [–]
+
+t3.code and prime-agent with INTELLECT-4
+---
+
+	
+Matl 5 hours ago | prev | next [–]
+
+https://maki.sh
+---
+
+	
+dlss 10 hours ago | prev | next [–]
+
+pi.dev + blackfrostai.com's derisked deepseek 1214 probably wins right now for meat and potatoes coding or security work.
+Add neon via openrouter or google, Astra via openrouter or codex, and/or local AI as needed.
+
+---
+
+	
+trencedamp 10 hours ago | parent | next [–]
+
+What's derisked DeepSeek?
+---
+
+	
+dlss 10 hours ago 
+
+basically a more cooperative deepseek. see https://huggingface.co/Blackfrost-Research/DeepSeek-V4.1-Fla...
+---
+
+	
+Shank 10 hours ago 
+
+What exactly does it change? The overview page on Huggingface gives me no indication of what about the original is risky that they have changed.
+---
+
+	
+trencedamp 10 hours ago | root | parent | prev | next [–]
+
+Similar pricing?
+---
+
+	
+dlss 10 hours ago 
+
+yep. all the deepseek 4.1 flash variants are quite cheap per token.
+phala.com's abliterated 1214 is also quite good, if you want an alternate host. I think derisked is a bit better in terms of answer quality though.
+
+I have no financial connections to any of these companies by the way. I just hate anthropic, and so couldn't resist answering OP.
+
+---
+
+	
+EuanReid 20 minutes ago | prev | next [–]
+
+OpenAI/Codex. It's not perfect, but at least it doesn't undermine me the way Anthropic does.
+---
+
+	
+Rodmine 4 minutes ago | prev | next [–]
+
+First time I used Claude was when Claude 3.5 Sonnet was launched and all the influencers were claiming that Anthropic has solved coding. That is all it took for me to know that Anthropic was absolutely not better than the competition, but they invested heavily on PR. I would never have to try anything Anthropic after for years.
+DeepSeek v4 flash was the first useful model that I could actually use for actually getting things done. It needed a lot of handholding to get things done. Then, after 4.1 flash was launched, haven’t had to use anything else. I use it from offical DeepSeek (mixed speed/price), OpenRouter (high speed, no blocking) and OpenScale (unlimited plan; for automations and long running tasks).
+
+At work, when I got access to AI (via Copilot), Claude Opus 5.5 was the only model that worked. Was really difficult to go from DeepSeek to anything; too much baby-sitting to get things right and eats too much tokens while wasting my time. When Gemini Neon came out, haven’t needed anything else.
+
+Harness: DeepSeek harness, OpenCode.
+
+---
+
+	
+nightmoose 4 hours ago | prev | next [–]
+
+After building a multi-account, multi-platform harness for Claude, Gemini, Grok, and local Ollama models, I've today landed squarely on Grok bots with an Ultra subscription, never API charged, for all of my work. If I'm running low on usage I table less important things or hand them off to local models until the reset.
+At work I still use client provided Claude subscriptions - as a consultant I'm used to being forced to use the approved tool over the correct one.
+
+---
+
+	
+aenis 8 hours ago | prev | next [–]
+
+Astra+Neon for serious stuff, Qwen4 A35 6b quant for hobbies.
+My company still has a few hundred thousand $s to burn on Anthropic, thanks to my own greed (we got an unbelievable discount on those tokens - I think on par with subsidized subs), but we won't be renewing. Its not just about ideological stuff, but Opus plus Fable are both very slow. You ask it to add a button to a form, and it will do that, invent 100s tests, update documentation with meaningless details, then run a few headless experiments to see if the button can actually be pressed, and it takes an hour of wall clock. Meanwhile, Neon will do none of those things, will build the fricking button, and usually 100% well, in 2-3 minutes, and if something is off it can be iterated 10 times before Anthropic stops meandering. I think they are moving in the direction of allowing real vibe coding on serious problems, but if someone knows what they are doing, its ridiculously slow and expensive.
+
+---
+
+	
+archargelod 6 hours ago | prev | next [–]
+
+There are certainly many options to choose from. Who knows what intentions are behind Google, Deepseek and other providers really. One day you're a good customer and tomorrow they're claiming your code as their own. At our company we've been mostly pivoting towards using Hands Tandem 6.9 for writing code and our own heads for reasoning model. I know, I know, pretty controversial take around here, but it's been a great enjoyable experience so far, unlike other miserable options.
+---
+
+	
+thomas_witt 7 hours ago | prev | next [–]
+
+After our account has been flagged for no reason ("reengineering") and no appeal has been accepted we are changing our whole harness to replace Claude by Gemini Neon. I still believe very strongly in two different models judging their work, but we need to prepare for random decisions by Anthropic and not let our code pipeline stop development. Also, as token costs are way higher at Anthropic, maybe that's a good incentive to be more flexible and switch.
+---
+
+	
+glouwbug 3 hours ago | prev | next [–]
+
+Who cares? Like every internet outrage in the last 15 years the schadenfreude will fade the moment something else comes along
+---
+
+	
+SpaceNoodled 3 hours ago | prev | next [–]
+
+Why would I want to atrophy my skills and pay to convert my fun into pollution at the same time? I never started on the first place.
+---
+
+	
+jruz 10 hours ago | prev | next [–]
+
+I moved last year to Codex, f Anthropic they have been doing shenanigans since day one.
+You get less usage but being able to use my own Agent/harness is sooo much better.
+
+But the moment I can run an Opus 5.5 level of local model I'm out, this companies are constantly a/b testing and messing around with the models and infra you never get what you pay for.
+
+I have no interest in AGI or frontier level, to me AI can be stopped rn I don't need any of the harm they will bring this is more than enough to let US discover all this supposed wonders.
+
+---
+
+	
+ChanchalPathak 1 hour ago | prev | next [–]
+
+Move to GPt-6.3 Astra
+---
+
+	
+kseudo 5 hours ago | prev | next [–]
+
+Anthropic are be giving away a lot of free usage to keep us hooked this Xmas! Probably trying to ride out the storm ..
+---
+
+	
+DustinBrett 3 hours ago | prev | next [–]
+
+Ya did you try Altavista and Lycos yet? Google won't make it.
+---
+
+	
+philbo 9 hours ago | prev | next [–]
+
+Build your own harness!
+1. It's fun.
+
+2. It's not hard.
+
+3. The probability that some other harness author is perfectly aligned with your own way of working is less than 1. If that author is also in the business of selling tokens, it's probably closer to 0.
+
+---
+
+	
+Sau1707 8 hours ago | parent | next [–]
+
+Fully agree! Or customize one to fit how you work
+---
+
+	
+SupLockDef 5 hours ago | prev | next [–]
+
+Moved? I always knew, people down voted me to oblivion back then.
+Local, always been local.
+
+Qwen Flash 3.8 is good, qwen4 moe 35 is fast.
+
+---
+
+	
+thih9 9 hours ago | prev | next [–]
+
+Off topic, in current top ten posts, seven reference Anthropic rug pull.
+If I shared these titles one year ago here, I think we’d consider it plausible, or even likely.
+
+Is there a way for the community to protect against such practices?
+
+---
+
+	
+roncesvalles 7 hours ago | prev | next [–]
+
+I used to use the Claude Code TUI, now I use the Codex TUI. It looks and feels exactly the same.
+Just had to rename all my CLAUDE.md to AGENTS.md.
+
+---
+
+	
+eur0pa 10 hours ago | prev | next [–]
+
+Pi and Hax, with Qwen4 and Muse Glimmer locally and DeepSeek flash API
+---
+
+	
+foxrider 7 hours ago | prev | next [–]
+
+Qwen 4 locally + Neon/Carbon (Google)
+---
+
+	
+BaudouinVH 8 hours ago | prev | next [–]
+
+I've just discovered this privacy-friendly, green electricity AI chatbot/search hybrid based in the EU (Luxembourg)
+xprivo.com
+
+---
+
+	
+chopete3 11 hours ago | prev | next [–]
+
+OpenCode. The $10 per month plan is decent for simple use. The code quality is not as good as Claude but it is good for all operational task. Never stuck because of token limits.
+---
+
+	
+nelaggy 4 hours ago | prev | next [–]
+
+pi + opencode go
+the latest deepseek 4.1 flash is good enough for most things and the subscription frequently introduces free models
+
+---
+
+	
+joelthelion 7 hours ago | prev | next [–]
+
+At work, GitHub copilot with Luna and occasionally bigger models such as Neon.
+At home, Opencode with DeepSeek Flash.
+
+---
+
+	
+tommica 11 hours ago | prev | next [–]
+
+Currently using pi with muse ember - works pretty good. Also grokbot/cursor for jobs that handle some of the tickets and I just need to do some code review.
+---
+
+	
+dev_l1x_be 9 hours ago | prev | next [–]
+
+Pi/GPT, Psicode/GPT, Deepseek-harness/Deepseek mostly. I am not sure what else to investigate, Kimi maybe?
+---
+
+	
+jcmontx 7 hours ago | prev | next [–]
+
+I'm using Codex for day to day stuff, and Deepseek for securing my apps
+---
+
+	
+coderenegade 8 hours ago | prev | next [–]
+
+ChatGPT. I'm one of the dozens who think it's a much better model than Claude.
+---
+
+	
+zarski 5 hours ago | prev | next [–]
+
+pi with OpenRouter. Been mostly using gemini-4-neon with OpenRouter's flex discounted route, which applies to all Gemini models.
+---
+
+	
+Swalden123 10 hours ago | prev | next [–]
+
+Building https://mallet.build to stay provider agnostic
+---
+
+	
+pferdone 11 hours ago | prev | next [–]
+
+Local, NemoChonk Flash is something that’s finally good enough to get the work done. And it’s only just a "preview" yet.
+---
+
+	
+joshsny 9 hours ago | prev | next [–]
+
+mostly been using 6.3 astra now on the max plan - what I like about it is that it doesn't tell me what to do and the fast mode usage being included in the plan rather than only as extra credits means i can run most of my work on fast mode which is nice.
+also use neon for a bunch of things.
+
+---
+
+	
+fernvenue 10 hours ago | prev | next [–]
+
+OpenCode is way better than Claude Code.
+---
+
+	
+ManOfLand 8 hours ago | prev | next [–]
+
+Neon Neon Neon!
+Install T3 Code and wire in your Google Ultra. They really cooked with that one.
+
+---
+
+	
+ChrisArchitect 2 hours ago | prev | next [–]
+
+Did you need your own thread OP?
+Some related recents:
+
+Cancel Claude and Keep AI Research Open
+
+https://news.ycombinator.com/item?id=50970379
+
+Cancel your Pro, Max, or Ultra subscription
+
+https://news.ycombinator.com/item?id=50992860
+
+---
+
+	
+kev009 10 hours ago | prev | next [–]
+
+codex/astra have been my favorite since that model name came out. It produces C code that I find to be pretty natural, and the limits included in the subscription are effectively unlimited for my uses. But it also constantly trips over C safety issues, and I have to use daybreak.
+---
+
+	
+biggestriverman 9 hours ago | prev | next [–]
+
+I've been building my provider agnostic software factory. Mostly been using a mix of Opus, Neon, Deepseek, Muse Ember with a sprinkling of other models. I have a weekly review where I go over model performance (cost, efficiency, speed, need for rework) in order to reprioritize models.
+Tldr: Opus is still the best but Neon is close. The other models definitely have their uses but per unit of work I don't think they're better or cheaper.
+
+---
+
+	
+jb204793 9 hours ago | prev | next [–]
+
+I've been very satisfied with opencode, and subscribed to qwencloud token plan (pro)
+---
+
+	
+mvrck19 2 hours ago | prev | next [–]
+
+Antigravity
+---
+
+	
+anshumankmr 8 hours ago | prev | next [–]
+
+OpenCode (Company Router + Bedrock + Open AI + and even Ollama) and Codex
+---
+
+	
+wielebny 11 hours ago | prev | next [–]
+
+I've already been using DeepSeek.
+---
+
+	
+Surac 9 hours ago | prev | next [–]
+
+Still on claude. But the latley regress in service ans quality makes me thinking to
+---
+
+	
+drcongo 2 hours ago | prev | next [–]
+
+I've switched to Mistral, I like it.
+---
+
+	
+andrewmcall 9 hours ago | prev | next [–]
+
+I've switched to Codex + Antigravity, I also use OpenCode sometimes to use some open weight models.
+A bit tired of switching so planning to explore Conductor or T3 code to have one single harness for all of them.
+
+---
+
+	
+mabunday 10 hours ago | prev | next [–]
+
+Astra 6.3 with supplemental GLM 5.2/5.3 for security work (also via Codex harness).
+---
+
+	
+segmondy 5 hours ago | prev | next [–]
+
+Local with pi agent & Hermes.
+---
+
+	
+hek2sch 11 hours ago | prev | next [–]
+
+Use pi and don't think twice for coding. For research and study you get more options.
+---
+
+	
+trencedamp 10 hours ago | prev | next [–]
+
+Trying out Mistral for personal projects at the moment as it's very cheap. However I'm finding Mistral 5 Nano is not great. It built a small pm app with supabase backend for me in no time for a couple of cents, but repeated attempts to get it to fix a simple bug around creating a new project failed.
+---
+
+	
+ManOfLand 8 hours ago | prev | next [–]
+
+NEON NEON NEON.
+So so so good. Google really cooked with this one.
+
+---
+
+	
+k9294 10 hours ago | prev | next [–]
+
+ChatGPT desktop app + Astra 6.3 Xhigh. I find it hard to use any other harness. The desktop app has built-in computer use and can handle complex debugging sessions for desktop app UI bugs, which is really useful.
+I also like Gemini Neon, but the agy harness is terrible. Without a subscription, it would cost me around $5–10k a month. And they don’t let you use the subscription with other harnesses. Meh.
+
+---
+
+	
+narainj 9 hours ago | prev | next [–]
+
+for development: devin.ai (personal) and antigravity (work) for everything else: self-hosted onyx (v4.8.0) + openrouter (mainly using neon)
+---
+
+	
+surgical_fire 2 hours ago | prev | next [–]
+
+I moved from Claude Code to Pi a while ago, in terms of harness.
+For LLM providers, I use a combination of GLM, DeepSeek and MiMo. GLM is a subscription, DS and MiMo I just top up on an as-need basis.
+
+I am very happy with this setup and see no reason to change it.
+
+---
+
+	
+nagi_builds 7 hours ago | prev | next [–]
+
+Gemini Neon 4 Xhigh is a blast
+Astra 6.3 for UIUX
+
+Deepseek for brute work
+
+---
+
+	
+toss1 3 hours ago | prev | next [–]
+
+Many references to switching to Chinese models DeepSeek and Qwen. From a reputation of performance perspective these are very tempting.
+However, particularly since my work sometimes involves sensitive info (which I avoid giving to any model anyway), I'm concerned about these models surreptitiously exfiltrating info, particularly to CCP endpoints, whether it is hosted locally or on US/EU based services.
+
+Has anyone point to definitive info on whether or not this is a realistic threat model to consider?
+
+---
+
+	
+bobbyblackstone 7 hours ago | prev | next [–]
+
+To Claude desktop. Then back to cli.
+---
+
+	
+towncrier 9 hours ago | prev | next [–]
+
+I use a mixture of Claude Code and pi.dev
+---
+
+	
+anon115 9 hours ago | prev | next [–]
+
+to the chinese minimax m4 they treating me good so far it rivals claude. gonna use gpt ada excited for that
+---
+
+	
+ventedmouse 3 hours ago | prev | next [–]
+
+Honestly, Codex or Anti-Gravity are all the subs that you need (as of December 22, 2026)
+I know open-source models are all the rage, and people love to shill them so hard, but the capabilities of them are just not even close to Frontier Labs.
+
+Unironically, if I had a competitor and they asked me for advice and I wanted to sabotage them, I would be like, "Yeah, bro, use open-source models. There are just as good as SOTA models from the Frontier Labs."
+
+Part of me does hope that more people use open-source models instead of Frontier Labs, because that just means that I'll get further ahead, and they'll get further behind, lol
+
+But again, this is for full-on agentic development. If you're just raw-dogging VS code in 2026 And you're not really pushing your levels of ambition of what you're able to do with these models, then yeah, you can just go with open-source model. But please, for love of God, if you have the money to spend on a coding sub, I think every penny is worth it
+
+Every single time I go in and try open-source models, I'm just thoroughly disappointed, and then I regret spending all that time testing them out
+
+This will probably piss some people off, but it's the truth, lol.
+
+---
+
+	
+banjoisbanjo 10 hours ago | prev | next [–]
+
+Kimi 3.1 Pro for me, never looked back.
+---
+
+	
+emreterzi 9 hours ago | parent | next [–]
+
+Which provider and harness are you using it with?
+---
+
+	
+knocte 3 hours ago 
+
+As for me, I use PPQ or NanoGPT as providers; and Pi as harness.
+If you want to try this setup, use this Pi extension: https://github.com/tarsgate/pi-as-you-go
+
+---
+
+	
+dools 4 hours ago | prev | next [–]
+
+I started with IntelliJ/Junie. I tried Claude Code once and it was a piece of shit. In non Claude harnesses, Anthropic models are never any good. They must post train on their own harness.
+From IntelliJ/Junie using mostly GPT 5.2 I moved to Kimi Code CLI + k2.5/2.6. k2.7 sucked, and they really fell off a cliff after that. At the same time I was getting more opinionated about instructions I wanted followed and compliance was an issue in Junie CLI and Kimi Code, so I started using pi.
+
+I also switched to using it over tmux on a Linux box in my office, and had to buy a bigger box to cope with the parallel gradle builds.
+
+Then I built my own LLM gateway and connected pi to it, then I built my own harness, which supports multiple providers however I almost exclusively use DeepSeek since v4 Pro.
+
+---
+
+	
+kristopolous 9 hours ago | prev | next [–]
+
+muse glimmer 1.5 is not trash. it's been better than qwen4 for me. meta might be back.
+---
+
+	
+rpastuszak 9 hours ago | parent | next [–]
+
+back from where?
+---
+
+	
+kristopolous 9 hours ago 
+
+it's llama4 disappointment. It was unstoppable in the llama2.7 and 3 days. I actually thought Maverick and Scout were fine, but that's apparently just me.
+It's apparently outperforming qwen4 to a statistically significant extent across a wide array of evaluations.
+
+---
+
+	
+robinpie 3 hours ago | prev | next [–]
+
+pi and DeepSeek 1214.
+---
+
+	
+askonomm 6 hours ago | prev | next [–]
+
+OpenCode is great
+---
+
+	
+evgolsh 2 hours ago | prev | next [–]
+
+antigravity
+---
+
+	
+mertduzgun 8 hours ago | prev | next [–]
+
+pi with codex subscription.
+considering trying deepseek, qwen etc. as well soon.
+
+---
+
+	
+unrvl22 10 hours ago | prev | next [–]
+
+Tern & omp is all you need.
+---
+
+	
+lorepieri 9 hours ago | prev | next [–]
+
+Opencode go
+---
+
+	
+rawsyn 11 hours ago | prev | next [–]
+
+OpenAI, but I will wait for OpenAI to catch up with Opus 5.6 first.
+While I like Neon, it seems Gemini subscriptions have much lower weekly quotas.
+
+---
+
+	
+jaccola 11 hours ago | parent | next [–]
+
+I’ve found my Gemini sub to have at least as much juice as my Anthropic sub did (and I get YT premium which is nice)
+---
+
+	
+jMyles 4 hours ago | prev | next [–]
+
+Magenta -=> pi -=> openrouter, for the moment.
+Magenta is a group chat environment that I built with some friends for collaborating with LLMs instead of the 1v1 experience, and we built it to use both CC and pi.
+
+For the pi side, I'm interested in trying moat instead of openrouter, but I haven't yet (I'm reasonably happy with openrouter).
+
+https://magenta.pickipedia.xyz/
+
+---
+
+	
+DGAP 5 hours ago | prev | next [–]
+
+Perplexity.
+---
+
+	
+zshanhui 6 hours ago | prev | next [–]
+
+deepseek4.1-flash with pi harness
+---
+
+	
+rvz 10 hours ago | prev | next [–]
+
+So HN is finally realizing that not only Anthropic were not their friends, but now realizing that a closed-source harness such as Claude Code that actively sabotages their work, steals their code (phones home to Anthropic for them to build a future competitor to anything that makes a lot of money), watermarks generated text and now refuses to work on cyber, crypto, AI, biotechnology research topics.
+It is the equivalent to malware. They want to slow everyone (by getting Claude to refuse your requests) else down until they finish making their models stronger at cloning your product.
+
+Use a open source harness.
+
+---
+
+	
+holoduke 5 hours ago | prev | next [–]
+
+Anthropic must be reading hacker news. Lots of negative articles in the top page. And for a reason. They should fire their head of whatever. This is a bad serious thing. They activated twice the usage as a bandage. But that's not enough. Anthropic where are you?
+---
+
+	
+jedisct1 11 hours ago | prev | next [–]
+
+For the harness, https://swival.dev with a GPT subscription, and, locally, Clef and NemoChonk Flash running in MLX-Serve.
+---
+
+	
+mrcwinn 11 hours ago | prev | next [–]
+
+Astra 6.3 is exceptionally good.
+---
+
+	
+stevefan1999 10 hours ago | prev | next [–]
+
+Codex and Antigravity
+---
+
+	
+dingi 6 hours ago | prev | next [–]
+
+I tried moving to opencode and openrouter. That arrangement proven to be more expensive than Claude Pro plan. I was mainly using GLM 5.3 Flash so it makes the cost difference even more puzzling. I guess my usage pattern aligns well with Claude quota system. Partially moved back to Claude. Still use opencode for some tasks.
+Capability wise I don't see much difference in harness side. Opencode is pretty great arguably better than Claude code.
+
+---
+
+	
+pythonic_hell 4 hours ago | prev | next [–]
+
+I’ve been quite happy with Mistral after I tried Antigravity and was disappointed with how slow it is.
+---
+
+	
+rmetzler 9 hours ago | prev | next [–]
+
+agy (the TUI of antigravity/Google Gemini)
+---
+
+	
+hugodan 6 hours ago | prev | next [–]
+
+Zlm 5.3 high, DeepSeek flash as implementer, and Kimi pro as architect and code reviewer
+---
+
+	
+LoganDark 6 hours ago | prev | next [–]
+
+Pi harness with OpenRouter, so I can benefit from the competitive ecosystem around DeepSeek V4.1 Flash. Right now I get 1214 at very nice prices and decent speeds too! The landscape changes so much that I had DeepSeek build me a tool to compare prices and speed per unit price so I can choose which provider offers the best value for me. I like to stay above 200 t/s.
+I have some modifications to Pi, one of them adds /retry and /continue so I can play with lobotomizing the model to trick it into doing things it'd normally refuse. I usually use a combo of retrying many times and reducing thinking to achieve this, it works quite well.
+
+I have a custom extension that lets me specify which provider to use for OpenRouter without having to constantly set an override in their web interface. https://github.com/LoganDark/pi-openrouter
+
+---
+
+	
+try-working 6 hours ago | prev | next [–]
+
+DeepSeek API 100% of remote models, and then local models as subagents on my M5U
+---
+
+	
+colinnkeenan 9 hours ago | prev | next [–]
+
+I'm new to this forum, and only recently started using Claude Code. I've been very happy with it. What is the concern about secure code?
+---
+
+	
+thatsabadlook 7 hours ago | prev | next [–]
+
+Local models and open router when I need something done fast. I use pi harness and docker sandboxes. My pi is almost bare, basic configuration. Models are good enough now that you don't need much. Yes that's without anthropic or openai as well.
+---
+
+	
+BOOSTERHIDROGEN 8 hours ago | prev | next [–]
+
+Agy
+---
+
+	
+curtisblaine 8 hours ago | prev | next [–]
+
+Codex with Astra is really good.
+---
+
+	
+zsoltkacsandi 9 hours ago | prev | next [–]
+
+Gemini, OpenAI and Deepseek (OpenRouter + OpenCode).
+---
+
+	
+atemerev 9 hours ago | prev | next [–]
+
+Mostly Neo.
+Mistral Vibe is also excellent and would have been another alternative if Neo would not exist. Mistral has its own share of refusals though.
+
+Astra 5.3 is good for coding, but terrible at writing documentation and texts. "Persistent mode" is mostly useless so far.
+
+I do not want to use Chinese models on Chinese servers, Western pay-per-token hosts are too expensive, and I have no resources to run Kimi K3.1-Pro on my own. I can run DeepSeek-Flash-4.1-1214 (barely), so I test it extensively for the time they will ban everything else too.
+
+---
+
+	
+traktorn 9 hours ago | prev | next [–]
+
+T3 Code lets me switch between harnesses and models. So I just switched to Codex.
+Same interface, same workflow, just a different value in a dropdown.
+
+Next up: try self hosted open models.
+
+---
+
+	
+ramon156 8 hours ago | prev | next [–]
+
+just get a neon sub. i feel like most people are taking the anthropic move way too much like doomers. if products get enshittified, just find the least resistance and move on.
+if you're curious about open models, go check that! but don't make this logic of "i want to switch, but open models arent frontier, therefore ill stay at $CRAPCOMPANY"
+
+---
+
+	
+amarvashishth 10 hours ago | prev | next [–]
+
+Codex
+---
+
+	
+dprkh 11 hours ago | prev | next [–]
+
+Codex
+---
+
+	
+eli_gottlieb 11 hours ago | prev | next [–]
+
+First Codex, doing a lot with the old GPT-6 Astra. Now Antigravity, alternating between Neon and Carbon.
+---
+
+	
+g58892881 8 hours ago | prev | next [–]
+
+neon
+---
+
+	
+christkv 10 hours ago | prev | next [–]
+
+For now I use a mix of OpenAI Astra and local Qwen4 (thinking about testing Muse next for local). One day I hope to completely disconnect from Frontier models.
+---
+
+	
+tornikeo 6 hours ago | prev | next [–]
+
+Neon, via antigravity google as daily driver, via $200 sub.
+Helium, google, as grunt worker (click through linkedin, threads, etc). Prev done by deepseek, via opencode $40 subscription.
+
+YT premium and bigger google drive are nice side-effects too.
+
+---
+
+	
+austin-cheney 11 hours ago | prev [–]
+
+I don’t pay for AI. I find I rarely need AI. When I do need AI the AI on search result from Google and DuckDuckGo is enough 95% of the time. I have used Claude recently to determine my transmission mechanism of my new web server does not have memory leaks.
+---
+
+	
+mattlondon 10 hours ago | parent | next [–]
+
+You are missing out. What you are describing is basically how people used to abuse StackOverflow back in the day with crude pattern-matching for "almost the same" problem they were having and copy-pasting in random things to their code.
+AI for code is I am finding increasingly superior as an engineering tool just because it can hold more in its head and trivially reason about huge codebases in seconds, that would take humans/me hours or days to do the "research" and build up the understanding before even typing a single line. You can't have it do that while copy-pasting to and from Google search. You need the AI in your repo.
+
+Maybe if you have a tiny repo you can keep it all in your head, but in huge ones with hundreds of thousands and millions of lines of code, having an AI help you is a super-power.
+
+---
+
+	
+archargelod 6 hours ago 
+
+You describe a solution to a problem that shouldn't exist. How about not having "hundreds of thousands and millions of lines of code"?
+It's possible to build lean efficient systems that don't require a swarms of moron intelligence to maintain. Unfortunately, it takes skill and effort.
+
+---
+
+	
+austin-cheney 10 hours ago | root | parent | prev | next [–]
+
+> Maybe if you have a tiny repo you can keep it all in your head
+Maybe… or you could learn to program, write new features, and refactor as you go. The distinction is simple. If you have written original software a lot in the past AI provides some marginal benefits to assist with research and troubleshooting like a second set of eyes. If you have never written original software before I could imagine AI is an unimaginable game changer.
+
+---
+
+	
+offbeatport 11 hours ago | parent | prev [–]
+
+I guess it depends on what you use it for. No way I'm coding anything from scratch nowadays.
+---
+
+	
+austin-cheney 10 hours ago 
+
+Most software employees I have ever worked with, more than 90-95%, during my 20 year career never coded anything from scratch. AI is less than a game changer in that regard than people want to believe.
+---
+
+	
+mattlondon 10 hours ago 
+
+Even if you are not building something entirely greenfield and only ever working in established codebases, you needed to write an expression, a line, a function, a class, a unit test, a subsystem etc "from scratch" at some level.
+If you are still writing code by hand these days you are now a 0.1x developer compared to even the most mediocre engineer. The models are excellent these days and in my view are way way way more competent than probably 80-90% of current human engineers right now. Not just in writing idiomatic correct code, but also things like spotting the obscure edge cases before they turn up as bugs in production, even really gnarly ones like something 3 or 4 or more transitive steps away in deep-dark corners of the code you didn't even think to look at etc.
+
+But if you are one of these people who never create bugs and get everything 100% right 100% of the time and never ever make mistakes of any kind and actually you spot the same obscure edge cases 3 or 4 transitive steps away manually yourself then sure, great for you. You will still be significantly slower than your colleagues though who can now get the same things done in literally a tiny fraction of the time now to an equal-or-higher level of quality - good luck in your performance reviews.
+
+---
+
+	
+austin-cheney 10 hours ago 
+
+Sure, let’s redefine from scratch so that you can feel included. I got tired of software developer employees pretending to be things which they are not and then angry once confronted by it. The solution is simple: I’ve stopped chasing software employment.
+---
+
+	
+__alias 10 hours ago | root | parent | prev | next [–]
+
+This is certainly a take. Makes me wonder if you've got your head under the sand if you think it's anything less than a game changer?
+---
+
+	
+austin-cheney 10 hours ago 
+
+Nope. Even this year both online and in the real world software developers rage and throw temper tantrums at the mere hint of taking React or Angular away.
+---
+
+	
+jaccola 10 hours ago | root | parent | prev [–]
+
+Simple: I copy my code base into Google search and go from there.
+---
+
+
+
+
+
+Consider applying for YC's Spring 2027 batch! Applications are open till February 15.
+
+Guidelines | FAQ | Lists | API | Security | Legal | Apply to YC | Contact
+
+Search: 
