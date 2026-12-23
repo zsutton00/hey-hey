@@ -9,10 +9,6 @@ import {
   ProjectId,
   UserId,
 } from '../../types';
-import {
-  TIMELINE_MESSAGE_WHERE,
-  timelineCreatedAt,
-} from 'src/utils/message-timeline.util';
 
 /**
  * One open SYSTEM trigger eligible for reconnect recovery, read directly from
@@ -25,6 +21,11 @@ export interface OpenTriggerForUser {
   messageId: MessageId;
   organizationId: OrganizationId;
   projectId: ProjectId;
+}
+
+interface OpenTriggerRow {
+  id: string;
+  createdAt: Date;
 }
 
 // Authenticate-time re-fan is transient-reconnect recovery, NOT session
@@ -48,6 +49,9 @@ export const REFAN_TRIGGER_FRESHNESS_WINDOW_MS = 5 * 60 * 1000;
  * Pending = (SYSTEM messages with `data.triggersAgent` for the current node)
  *           − (messages whose `data.completesExternalAgentNode.completesTriggerMessageId`
  *              references one of those triggers).
+ *
+ * The database does this matching, so only the open triggers are loaded, never
+ * the conversation's message data.
  *
  * Mirrors the projection the CLI runs locally so consumers of
  * `getConversationPromptType` can fetch trigger context fresh from the
@@ -76,49 +80,30 @@ export class PendingTriggerService {
     conversationId: ConversationId,
     currentNodeId: string,
   ): Promise<{ triggerMessageId: MessageId | null }> {
-    const messages = await this.prisma.db.message.findMany({
-      where: { conversationId, type: 'SYSTEM', ...TIMELINE_MESSAGE_WHERE },
-      select: { id: true, data: true, createdAt: true },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
+    // `created_at IS NOT NULL` is TIMELINE_MESSAGE_WHERE in SQL. `#> ... IS NULL`
+    // holds only when `operationId` is absent; a stored JSON null is present.
+    // Completed IDs are gathered once: as a correlated NOT EXISTS, PostgreSQL
+    // can rescan the conversation for every past trigger of the step.
+    const openTriggers = await this.prisma.db.$queryRaw<OpenTriggerRow[]>`
+      WITH completed AS MATERIALIZED (
+        SELECT c.data #>> '{completesExternalAgentNode,completesTriggerMessageId}' AS trigger_id
+        FROM messages c
+        WHERE c.conversation_id = ${conversationId}
+          AND c.type = 'SYSTEM'
+          AND c.created_at IS NOT NULL
+          AND c.data #>> '{completesExternalAgentNode,completesTriggerMessageId}' IS NOT NULL
+      )
+      SELECT t.id, t.created_at AS "createdAt"
+      FROM messages t
+      WHERE t.conversation_id = ${conversationId}
+        AND t.type = 'SYSTEM'
+        AND t.created_at IS NOT NULL
+        AND t.data #> '{triggersAgent,nodeId}' = to_jsonb(${currentNodeId}::text)
+        AND t.data #> '{triggersAgent,operationId}' IS NULL
+        AND t.id NOT IN (SELECT trigger_id FROM completed)
+    `;
 
-    const triggersForNode: Array<{ id: string; createdAt: Date }> = [];
-    const completedTriggerIds = new Set<string>();
-
-    for (const message of messages) {
-      // These are all SYSTEM rows; the SYSTEM-AGENT data shape declares both
-      // `triggersAgent` and `completesExternalAgentNode`, so reading them off
-      // the typed value preserves the structural projection without bag casts.
-      const data = message.data as AgentSystemMessageData | undefined;
-
-      const triggersAgent = data?.triggersAgent;
-      if (
-        triggersAgent &&
-        !('operationId' in triggersAgent) &&
-        typeof triggersAgent.nodeId === 'string' &&
-        triggersAgent.nodeId === currentNodeId
-      ) {
-        triggersForNode.push({
-          id: message.id,
-          createdAt: timelineCreatedAt(message),
-        });
-      }
-
-      const completion = data?.completesExternalAgentNode;
-      if (
-        completion &&
-        typeof completion.completesTriggerMessageId === 'string' &&
-        completion.completesTriggerMessageId.length > 0
-      ) {
-        completedTriggerIds.add(completion.completesTriggerMessageId);
-      }
-    }
-
-    const survivors = triggersForNode.filter(
-      (trigger) => !completedTriggerIds.has(trigger.id),
-    );
-
-    const [first, ...rest] = survivors;
+    const [first, ...rest] = openTriggers;
     if (!first) {
       return { triggerMessageId: null };
     }
