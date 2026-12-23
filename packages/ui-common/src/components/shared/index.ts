@@ -25,6 +25,7 @@ export * from "./StructuredMockupSectionRenderer";
 export * from "./HtmlCssSectionThumbnail";
 export * from "./StructuredMockupSectionThumbnail";
 export * from "./DiagramThumbnail";
+export * from "./MockupTestsNotWanted";
 export * from "./VisualArtifactCard";
 export * from "./visualArtifacts";
 export * from "./EvalCaseInputsSection";

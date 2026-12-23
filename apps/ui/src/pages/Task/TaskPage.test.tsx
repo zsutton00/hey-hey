@@ -205,6 +205,7 @@ vi.mock("@hey-hey/ui-common/components", () => ({
     mockWorkItemMetadata(props);
     return <div data-testid="work-item-metadata" />;
   },
+  MockupTestsNotWanted: () => null,
   MockupUxFlows: ({ mockupId }: { mockupId: string }) => (
     <div data-testid="mockup-ux-flows" data-mockup-id={mockupId} />
   ),

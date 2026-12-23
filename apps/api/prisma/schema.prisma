@@ -1254,6 +1254,7 @@ model Task {
   reasoning              String?
   generationMetadata     Json?                   @map("generation_metadata")
   config                 Json?
+  testsNotWanted         Json?                   @map("tests_not_wanted")
   source                 TaskSource              @default(system)
   sourceConversationId   String?                 @map("source_conversation_id")
   artifactRelations      ArtifactTask[]

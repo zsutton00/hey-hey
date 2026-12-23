@@ -418,8 +418,8 @@ FeatureRequirementStoredFulfillmentCitation:
 FeatureRequirementTestsNotWantedInput:
   type: object
   description: >-
-    Marks a requirement as not wanting Tests. It takes effect only once a
-    person approves it. The server records that person and the time; neither
+    Marks a requirement or a Mockup as not wanting Tests. It takes effect only
+    once a person approves it. The server records that person and the time; neither
     is accepted from the author.
   additionalProperties: false
   properties:
@@ -432,7 +432,8 @@ FeatureRequirementTestsNotWantedInput:
 FeatureRequirementTestsNotWanted:
   type: object
   description: >-
-    A person's choice that Tests are not wanted for this requirement.
+    A person's choice that Tests are not wanted for this requirement or
+    Mockup.
     recordedAt and recordedBy are written by the server when a person approves
     the choice, and are absent only while it is still proposed.
   additionalProperties: false
@@ -759,6 +760,11 @@ TaskResponseDto:
       description: |
         Feature classification. Set on FEATURE tasks; absent on STANDARD,
         BUG, and GOAL tasks.
+    testsNotWanted:
+      $ref: "#/FeatureRequirementTestsNotWanted"
+      description: |
+        Mockups only. A person's choice that this Mockup wants no Tests; absent
+        when no choice is recorded.
     assigneeId:
       type: string
       format: uuid
@@ -1337,6 +1343,14 @@ UpdateTaskDto:
         Updated feature classification. Only meaningful on FEATURE tasks;
         omitting the field means no change. Sending `tag` on a non-FEATURE
         task is ignored by the service.
+    testsNotWanted:
+      allOf:
+        - $ref: "#/FeatureRequirementTestsNotWantedInput"
+      nullable: true
+      description: |
+        Mockups only. Omit to keep the recorded choice, provide an object to
+        mark the Mockup as not wanting Tests, or provide null to remove the
+        choice. Any other work-item type is rejected with HTTP 400.
     requirementOps:
       type: array
       items:

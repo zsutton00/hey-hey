@@ -1,8 +1,8 @@
 import { Button, Stack } from "@mui/material";
-import type { TestRunFreshness } from "@hey-hey/ui-common/api";
+import type { TestRunFreshness } from "../../api";
 import { useTranslation } from "react-i18next";
 import type { LeafTestRunState } from "./useLeafTestRun";
-import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
+import { useProjectAccess } from "../ProjectAccess";
 
 interface TestReviewButtonsProps {
   run: LeafTestRunState;

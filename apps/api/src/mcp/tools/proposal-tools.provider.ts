@@ -61,6 +61,7 @@ import {
 import {
   featureRequirementInputSchema,
   featureRequirementOperationSchema,
+  testsNotWantedInputSchema,
   type LintWarning,
 } from '../../services/tasks/feature-requirement-authoring.schemas';
 import type {
@@ -637,6 +638,16 @@ const updateWorkItemFields = {
       'Updated coarse-grained classification. Only valid when the target ' +
         'is a FEATURE (allowed values: product, frontend, backend, infra, ' +
         'design, AI). Omit to leave the existing tag unchanged.',
+    ),
+  testsNotWanted: testsNotWantedInputSchema
+    .nullable()
+    .optional()
+    .describe(
+      'Mockups only. `{ reason? }` says a person does not want Tests for this ' +
+        'Mockup; null removes that choice; omit to keep it. Only a person ' +
+        'makes this choice: suggest it when they asked for it or agreed to ' +
+        'it. It takes effect once a person approves the proposal, and the ' +
+        'server records that person and the time.',
     ),
 };
 
@@ -3230,6 +3241,14 @@ export class ProposalToolsProvider {
 
       const type = original.type as WorkItemTypeKey;
       resolvedWorkItemType = type;
+      if (
+        params.testsNotWanted !== undefined &&
+        type !== WORK_ITEM_TYPE_KEYS.Mockup
+      ) {
+        return mcpError(
+          `Work item ${params.targetEntityId} is a ${type}. testsNotWanted is only accepted for Mockups.`,
+        );
+      }
       const graphEditRequested =
         params.operations !== undefined || params.layoutBoundary !== undefined;
 
@@ -3520,6 +3539,7 @@ export class ProposalToolsProvider {
           'dueDate',
           'assigneeId',
           'tag',
+          'testsNotWanted',
         ] as const) {
           if (updates[field] !== undefined) {
             Object.assign(scalarUpdate, { [field]: updates[field] });

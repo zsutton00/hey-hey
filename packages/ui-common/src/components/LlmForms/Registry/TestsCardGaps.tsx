@@ -2,6 +2,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   FormControl,
   RadioGroup,
   Stack,
@@ -20,90 +21,131 @@ import type {
   TestsCardSubmitted,
 } from "./useTestsCardChoices";
 import { useProjectAccess } from "../../ProjectAccess";
+import { MockupInlinePreview } from "../../shared/VisualArtifactCard";
 
 const MAX_GUIDANCE_LENGTH = 4000;
 
 const SUBMITTED_LABEL: Record<TestsCardSubmitted, string> = {
-  asked: "Drafting a Test. It will join the card for review.",
+  asked: "Its Test will arrive in the conversation for review.",
   "waiting-approval": "Not wanted is waiting for approval.",
   "not-wanted": "Tests not wanted.",
 };
 
-/** A requirement's own wording and its Feature. */
-export function RequirementText({
-  featureId,
-  featureName,
-  statement,
-  loading,
+/** What an untested item is, as far as it could be read. */
+export type GapItem =
+  | {
+      kind: "requirement";
+      statement: string | undefined;
+      loading: boolean;
+    }
+  | {
+      kind: "mockup";
+      mockup: { id: string; name: string; typeKey: string } | undefined;
+      loading: boolean;
+    };
+
+const KIND_LABEL: Record<GapItem["kind"], string> = {
+  requirement: "Requirement",
+  mockup: "Mockup",
+};
+
+function GapItemContent({
+  item,
+  organizationId,
+  projectId,
   mentionConfig,
 }: {
-  featureId: string;
-  featureName: string | undefined;
-  statement: string | undefined;
-  loading: boolean;
+  item: GapItem;
+  organizationId: string;
+  projectId: string;
   mentionConfig: MarkdownRendererMentionConfig;
 }) {
+  const text =
+    item.kind === "requirement"
+      ? item.statement
+      : item.mockup && `@[task:${item.mockup.id}|${item.mockup.name}]`;
+
   return (
-    <>
-      {statement ? (
-        <Box sx={{ fontSize: "0.875rem" }}>
-          <MarkdownRenderer mentionConfig={mentionConfig}>
-            {statement}
-          </MarkdownRenderer>
-        </Box>
-      ) : (
-        <Typography variant="body2" color="text.secondary">
-          {loading
-            ? "Loading requirement…"
-            : "This requirement could not be read."}
-        </Typography>
-      )}
+    <Stack spacing={1} alignItems="flex-start">
+      <Stack direction="row" spacing={1} alignItems="baseline">
+        <Chip size="small" label={KIND_LABEL[item.kind]} />
+        {text ? (
+          <Box sx={{ fontSize: "0.875rem", minWidth: 0 }}>
+            <MarkdownRenderer mentionConfig={mentionConfig}>
+              {text}
+            </MarkdownRenderer>
+          </Box>
+        ) : (
+          <Typography variant="body2" color="text.secondary">
+            {item.loading
+              ? `Loading ${KIND_LABEL[item.kind]}…`
+              : `This ${KIND_LABEL[item.kind]} could not be read.`}
+          </Typography>
+        )}
+      </Stack>
+      {item.kind === "mockup" && item.mockup ? (
+        <MockupInlinePreview
+          organizationId={organizationId}
+          projectId={projectId}
+          mockupId={item.mockup.id}
+          typeKey={item.mockup.typeKey}
+          name={item.mockup.name}
+        />
+      ) : null}
+    </Stack>
+  );
+}
+
+/** One untested item: its Feature, what it is, and the choice of what to do about it. */
+export function GapRow({
+  gapKey,
+  featureId,
+  featureName,
+  item,
+  reason,
+  plan,
+  choices,
+  organizationId,
+  projectId,
+  mentionConfig,
+}: {
+  gapKey: string;
+  featureId: string;
+  featureName: string | undefined;
+  item: GapItem;
+  reason: string | undefined;
+  plan: string | undefined;
+  choices: TestsCardChoices;
+  organizationId: string;
+  projectId: string;
+  mentionConfig: MarkdownRendererMentionConfig;
+}) {
+  const { changeContent } = useProjectAccess();
+  const submitted = choices.submittedOf(gapKey);
+  const error = choices.errorOf(gapKey);
+  const name = item.kind === "requirement" ? item.statement : item.mockup?.name;
+
+  return (
+    <Box
+      data-testid="tests-card-gap"
+      data-requirement={gapKey}
+      data-kind={item.kind}
+      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+    >
       {featureName ? (
-        <Box sx={{ fontSize: "0.8125rem" }}>
+        <Box
+          sx={{ fontSize: "0.8125rem" }}
+          data-testid="tests-card-gap-feature"
+        >
           <MarkdownRenderer mentionConfig={mentionConfig}>
             {`@[feature:${featureId}|${featureName}]`}
           </MarkdownRenderer>
         </Box>
       ) : null}
-    </>
-  );
-}
-
-/** An untested requirement, why it has no Test when that is known, and what to do about it. */
-export function GapRow({
-  requirementKey,
-  featureId,
-  featureName,
-  statement,
-  loading,
-  reason,
-  choices,
-  mentionConfig,
-}: {
-  requirementKey: string;
-  featureId: string;
-  featureName: string | undefined;
-  statement: string | undefined;
-  loading: boolean;
-  reason: string | undefined;
-  choices: TestsCardChoices;
-  mentionConfig: MarkdownRendererMentionConfig;
-}) {
-  const { changeContent } = useProjectAccess();
-  const submitted = choices.submittedOf(requirementKey);
-  const error = choices.errorOf(requirementKey);
-
-  return (
-    <Box
-      data-testid="tests-card-gap"
-      data-requirement={requirementKey}
-      sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
-    >
-      <RequirementText
-        featureId={featureId}
-        featureName={featureName}
-        statement={statement}
-        loading={loading}
+      <GapItemContent
+        item={item}
+        organizationId={organizationId}
+        projectId={projectId}
         mentionConfig={mentionConfig}
       />
       {reason ? (
@@ -132,11 +174,11 @@ export function GapRow({
                 sx={{ width: "100%" }}
               >
                 <RadioGroup
-                  aria-label={statement ?? "Untested requirement"}
-                  value={choices.choiceOf(requirementKey) ?? ""}
+                  aria-label={name ?? "Untested item"}
+                  value={choices.choiceOf(gapKey) ?? ""}
                   onChange={(event) =>
                     choices.choose(
-                      requirementKey,
+                      gapKey,
                       event.target.value as TestsCardChoice,
                     )
                   }
@@ -159,14 +201,27 @@ export function GapRow({
                   <ConversationCardChoiceOption
                     alignTop={false}
                     data-testid="tests-card-add-test"
-                    disabled={choices.submitting || !statement}
-                    label={<Typography variant="body2">Add a Test</Typography>}
+                    disabled={choices.submitting || !name}
+                    label={
+                      <Typography variant="body2">
+                        {plan ? (
+                          <>
+                            <Box component="span" sx={{ fontWeight: 600 }}>
+                              Add a Test:
+                            </Box>{" "}
+                            {plan}
+                          </>
+                        ) : (
+                          "Add a Test"
+                        )}
+                      </Typography>
+                    }
                     value={"add-test" satisfies TestsCardChoice}
                   />
                   <ConversationCardChoiceOption
                     alignTop={false}
                     data-testid="tests-card-not-wanted"
-                    disabled={choices.submitting || !statement}
+                    disabled={choices.submitting || !name}
                     label={<Typography variant="body2">Not wanted</Typography>}
                     value={"not-wanted" satisfies TestsCardChoice}
                   />
@@ -210,14 +265,8 @@ export function GuidanceField({ choices }: { choices: TestsCardChoices }) {
   );
 }
 
-/** Sends every choice at once. `primary` when it is the card's main action. */
-export function SubmitChoices({
-  choices,
-  primary,
-}: {
-  choices: TestsCardChoices;
-  primary: boolean;
-}) {
+/** Sends every choice at once. */
+export function SubmitChoices({ choices }: { choices: TestsCardChoices }) {
   const summary = [
     ...(choices.toTest > 0 ? [`${choices.toTest} to test`] : []),
     ...(choices.notWanted > 0 ? [`${choices.notWanted} not wanted`] : []),
@@ -227,28 +276,19 @@ export function SubmitChoices({
     <Stack direction="row" spacing={1} alignItems="center">
       <Button
         size="small"
-        variant={primary ? "contained" : "outlined"}
+        variant="contained"
         disableElevation
         data-testid="tests-card-submit"
         disabled={choices.submitting || !summary}
         onClick={() => void choices.submit()}
-        sx={
-          primary
-            ? {
-                backgroundColor: "var(--card-main)",
-                color: "var(--card-contrast)",
-                "&:hover": {
-                  backgroundColor: "var(--card-main)",
-                  filter: "brightness(0.92)",
-                },
-              }
-            : {
-                "&:not(.Mui-disabled)": {
-                  borderColor: "var(--card-main)",
-                  color: "var(--card-main)",
-                },
-              }
-        }
+        sx={{
+          backgroundColor: "var(--card-main)",
+          color: "var(--card-contrast)",
+          "&:hover": {
+            backgroundColor: "var(--card-main)",
+            filter: "brightness(0.92)",
+          },
+        }}
       >
         Submit
       </Button>

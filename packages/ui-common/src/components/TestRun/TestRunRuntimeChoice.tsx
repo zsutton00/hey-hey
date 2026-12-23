@@ -2,7 +2,7 @@ import { Alert, Button, Stack, Typography } from "@mui/material";
 import {
   CatalogLoadingAlert,
   RuntimeModelSelector,
-} from "@hey-hey/ui-common/components";
+} from "../AgentSession/RuntimeModelSelector";
 import { useTranslation } from "react-i18next";
 import type { LeafTestRunState } from "./useLeafTestRun";
 

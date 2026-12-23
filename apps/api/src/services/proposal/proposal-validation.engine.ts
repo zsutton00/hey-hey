@@ -134,6 +134,7 @@ import {
 import {
   featureRequirementInputSchema,
   featureRequirementOperationSchema,
+  testsNotWantedInputSchema,
 } from '../tasks/feature-requirement-authoring.schemas';
 import {
   entityPromptTemplateProposalUpdatesSchema,
@@ -349,6 +350,7 @@ const updateTaskUpdatesSchema = z
     parentTaskId: z.string().uuid().nullable().optional(),
     type: workItemTypeFieldSchema.optional(),
     tag: featureTagSchema.optional(),
+    testsNotWanted: testsNotWantedInputSchema.nullable().optional(),
     requirementOps: z.array(featureRequirementOperationSchema).optional(),
     expectedMonitorExecutionPlan: z
       .custom<
@@ -1713,6 +1715,26 @@ export class ProposalValidationEngine {
           ),
         },
       };
+    }
+
+    if (
+      dto.action === 'UPDATE' &&
+      Object.prototype.hasOwnProperty.call(updates, 'testsNotWanted')
+    ) {
+      const target = await db.task.findFirst({
+        where: {
+          id: dto.targetEntityId,
+          organizationId,
+          projectId,
+          archivedAt: null,
+        },
+        select: { type: true },
+      });
+      if (target && target.type !== WORK_ITEM_TYPE_KEYS.Mockup) {
+        throw new BadRequestException(
+          `testsNotWanted is only accepted for Mockups (target is ${target.type}).`,
+        );
+      }
     }
 
     if (

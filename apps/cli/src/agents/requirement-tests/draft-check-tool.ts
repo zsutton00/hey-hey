@@ -10,15 +10,16 @@ import type {
   PassThroughSubmissionToolDeclaration,
   SubmissionToolExecuteContext,
 } from '../submission-tools/types';
-import type { RequirementToDraft } from './requirement-test-drafter.handler';
+import type { MockupToDraft, RequirementToDraft } from './requirement-test-drafter.handler';
 
 const draftCheckInput = z.strictObject({
-  featureId: z.uuid().describe('The Feature these requirements belong to.'),
+  featureId: z.uuid().describe('The Feature these requirements and Mockups belong to.'),
   drafts: z.array(testDraftSchema).default([]).describe('New Tests only. May be empty.'),
   notDrafted: z
     .array(
       z.strictObject({
-        requirementId: z.uuid(),
+        requirementId: z.uuid().optional().describe('Name this or mockupId.'),
+        mockupId: z.uuid().optional(),
         reason: z.string().trim().min(1).describe('One plain sentence the person will read.'),
         serviceId: z
           .uuid()
@@ -46,26 +47,38 @@ export class DraftCheckTool implements PassThroughSubmissionToolDeclaration {
   public readonly description =
     'Check new Tests for one Feature against its requirements and the Tests that already exist, and record the requirements you leave without a Test. Returns the problems to fix, or the exact proposals to submit in order.';
   public readonly inputSchema = z.toJSONSchema(draftCheckInput, { io: 'input' });
-  /** By requirement id, the drafter's reason for leaving it without a Test. */
+  /** By requirement or Mockup id, the drafter's reason for leaving it without a Test. */
   public readonly notDrafted = new Map<string, string>();
 
   public constructor(
     private readonly requirements: readonly RequirementToDraft[],
+    private readonly mockups: readonly MockupToDraft[],
     private readonly sources: DraftCheckSources,
   ) {}
 
   public readonly execute = async ({ args }: SubmissionToolExecuteContext) => {
     const { featureId, drafts, notDrafted } = draftCheckInput.parse(args);
     const requirements = this.requirements.filter((entry) => entry.featureId === featureId);
-    const [first] = requirements;
-    if (!first) {
+    const mockups = this.mockups.filter((entry) => entry.featureId === featureId);
+    const featureName = requirements[0]?.featureName ?? mockups[0]?.featureName;
+    if (featureName === undefined) {
       throw new Error('Pass the featureId of one of the Features listed in your instructions.');
     }
 
     const known = new Set(requirements.map(({ id }) => id));
-    for (const { requirementId, reason, serviceId } of notDrafted) {
-      if (!known.has(requirementId)) {
-        throw new Error(`Requirement ${requirementId} is not one you were given for this Feature.`);
+    const knownMockups = new Set(mockups.map(({ mockupId }) => mockupId));
+    for (const { requirementId, mockupId, reason, serviceId } of notDrafted) {
+      if (mockupId !== undefined && requirementId === undefined) {
+        if (!knownMockups.has(mockupId)) {
+          throw new Error(`Mockup ${mockupId} is not one you were given for this Feature.`);
+        }
+        this.notDrafted.set(mockupId, reason);
+        continue;
+      }
+      if (requirementId === undefined || !known.has(requirementId)) {
+        throw new Error(
+          `Requirement ${requirementId ?? '(none named)'} is not one you were given for this Feature.`,
+        );
       }
       if (
         serviceId !== undefined &&
@@ -83,10 +96,11 @@ export class DraftCheckTool implements PassThroughSubmissionToolDeclaration {
       this.sources.readLiveItemTypes(draftedItemIds(drafts)),
     ]);
     const result = checkTestDrafts(
-      { id: featureId, name: first.featureName, requirements },
+      { id: featureId, name: featureName, requirements },
       tests,
       { drafts, duplicatesRequestedFor: [] },
       liveItemTypes,
+      knownMockups,
     );
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   };

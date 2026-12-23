@@ -49,6 +49,7 @@ export * from "./Services";
 export * from "./TaskList";
 export * from "./TaskMonitor";
 export * from "./TestResults";
+export * from "./TestRun";
 export * from "./VerifyWalkthrough";
 export * from "./Tasks";
 export * from "./Topology";

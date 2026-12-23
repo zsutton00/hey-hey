@@ -22,6 +22,7 @@ import {
   LIST_REQUIREMENT_TESTS_TOOL_NAME,
   requirementTestTools,
 } from './coding-session-tools';
+import { validateToolArgs } from '../submission-tools/argument-validation';
 import {
   REQUIREMENT_TEST_DRAFTER_ID,
   buildRequirementTestDrafterPrompt,
@@ -110,6 +111,21 @@ const liveTest = (id: string, name: string, content: object) => ({
   sections: [{ key: 'requirements', materializedMarkdown: JSON.stringify(content) }],
 });
 
+const mockup = (
+  id: string,
+  name: string,
+  testsNotWanted?: { reason?: string; recordedAt?: string; recordedBy?: string },
+) => ({
+  id,
+  name,
+  type: 'mockup',
+  status: 'Ready',
+  archivedAt: null,
+  projectId: 'test-project-id',
+  sections: [],
+  ...(testsNotWanted ? { testsNotWanted } : {}),
+});
+
 const testProposal = (
   id: string,
   overrides: Partial<Omit<ProposalResponseDto, 'conversationId'>> & { conversationId?: string },
@@ -148,6 +164,10 @@ interface Platform {
   results?: { id: string; payload: object }[];
   /** Features that fail to load. */
   brokenFeatures?: string[];
+  /** Mockups, served by id. */
+  mockups?: ReturnType<typeof mockup>[];
+  /** Mockups that fail to load. */
+  brokenMockups?: string[];
 }
 
 const features = [lockout, search];
@@ -182,6 +202,13 @@ const serve = (platform: Platform) =>
     );
     if (result) {
       return Response.json({ data: { id: result.id, payload: result.payload } });
+    }
+    if (platform.brokenMockups?.some((id) => url.pathname.endsWith(`/work-items/${id}`))) {
+      return new Response('unavailable', { status: 503 });
+    }
+    const shown = platform.mockups?.find(({ id }) => url.pathname.endsWith(`/work-items/${id}`));
+    if (shown) {
+      return Response.json({ data: shown });
     }
     const feature = features.find(({ id }) => url.pathname.endsWith(`/work-items/${id}`));
     if (feature) {
@@ -228,7 +255,8 @@ const serve = (platform: Platform) =>
     }
     if (url.searchParams.has('taskIds')) {
       const ids = url.searchParams.getAll('taskIds');
-      return Response.json({ data: (platform.work ?? []).filter(({ id }) => ids.includes(id)) });
+      const items = [...(platform.work ?? []), ...(platform.mockups ?? [])];
+      return Response.json({ data: items.filter(({ id }) => ids.includes(id)) });
     }
     return new Response('not found', { status: 404 });
   });
@@ -397,6 +425,29 @@ const apiAndWebPlatform = (apiScope?: string) => {
 };
 
 describe('The list saved when coding work finishes', () => {
+  it('keeps the valid items when some plans are invalid, and says which to correct', async () => {
+    const session = startSession(emptyPlatform());
+    const tool = toolNamed(LIST_REQUIREMENT_TESTS_TOOL_NAME);
+    const [locks, unlocks] = (emptyPlatform().fulfilled ?? []).map(named);
+    const args = {
+      requirements: [
+        { ...locks, plan: 'Fail to sign in five times and see the lock.' },
+        { ...unlocks, plan: '   ' },
+      ],
+    };
+
+    expect(validateToolArgs({ inputSchema: tool.boundarySchema! }, args)).toBeNull();
+    const result = await tool.execute({ run: session.run, runId: session.run.runId, args });
+
+    expect(textOf(result.content.slice(1))).toContain(unlocks!.requirementId);
+    expect(textOf(result.content.slice(1))).not.toContain(locks!.requirementId);
+    const [card] = session.saved;
+    expect(card?.requirementsWithoutTests).toEqual([
+      expect.objectContaining({ ...locks, plan: 'Fail to sign in five times and see the lock.' }),
+      expect.not.objectContaining({ plan: expect.anything() }),
+    ]);
+  });
+
   it('names what is tested and untested, and drafts nothing', async () => {
     const existing = liveTest(uuid(50), 'Locks', citing([lockout, requirements.locks]));
     const platform = emptyPlatform({
@@ -1154,167 +1205,154 @@ describe('The Tests card shown when coding work finishes', () => {
   });
 });
 
-describe('Sending failed Tests back from the Tests card', () => {
-  const lockoutTestId = uuid(61);
-  const searchTestId = uuid(62);
-  /** A failed result a person recorded in the walkthrough, as the platform saves it. */
-  const failedResult = (id: string, testId: string, note: string) => ({
-    id,
-    payload: {
-      reportType: 'TEST_REPORT',
-      testId,
-      testVersion: '2026-12-20T10:00:00.000Z',
-      requirements: [],
-      guidance: '',
-      target: null,
-      steps: [
-        { name: 'Sign in five times with a wrong password.', outcome: 'PASSED', detail: 'Done.' },
-        { name: 'Reload the page.', outcome: 'FAILED', detail: note },
-      ],
-      outcome: 'FAILED',
-      checkedBy: { kind: 'PERSON', userId: 'user-1' },
-      failedStep: { index: 1, note },
-      requirementsInDoubt: [{ featureId: lockout.id, requirementId: requirements.locks.id }],
-    },
-  });
-  const lockoutFailure = failedResult(uuid(800), lockoutTestId, 'The lock message disappears.');
-  const searchFailure = failedResult(uuid(801), searchTestId, 'Nothing is found.');
+describe('Mockups and plans on the list', () => {
+  const lockScreen = { featureId: lockout.id, mockupId: uuid(90) };
+  const resultsScreen = { featureId: search.id, mockupId: uuid(91) };
+  const screens = () => [
+    mockup(lockScreen.mockupId, 'Locked account screen'),
+    mockup(resultsScreen.mockupId, 'Search results'),
+  ];
+  const plan = 'Sign in wrongly five times and check the lock screen.';
 
-  const sessionWithCard = async (overrides: Partial<Platform> = {}) => {
-    const session = startSession(
-      emptyPlatform({ results: [lockoutFailure, searchFailure], ...overrides }),
-    );
-    await session.draft();
-    await session.run.requirementTests.card.showAfterTurn(codingTurn);
-    return session;
-  };
+  it('saves each plan and Mockup gap, and keeps them through a restart', async () => {
+    const platform = emptyPlatform({ mockups: screens() });
+    const first = startSession(platform);
 
-  const sendBack = (run: Run, testReportIds: string[], click = 'click-1') =>
-    run.requirementTests.card.accept({
-      requestId: run.requirementTests.card.requestId,
-      idempotencyToken: click,
-      userId: 'user-1',
-      answers: { action: 'send_back', testReportIds: testReportIds.join(',') },
+    await first.list({
+      requirements: [{ ...locks, plan }],
+      mockups: [{ ...lockScreen, plan }],
     });
 
-  const admittedMessages = (followUps: { admit: { mock: { calls: unknown[][] } } }) =>
-    followUps.admit.mock.calls.map(
-      ([admission]) =>
-        (admission as { payload: { agentInput: { userMessage: string } } }).payload.agentInput
-          .userMessage,
-    );
+    const saved = first.saved.at(-1);
+    expect(saved?.requirementsWithoutTests).toEqual([expect.objectContaining({ ...locks, plan })]);
+    expect(saved?.mockupsWithoutTests).toEqual([expect.objectContaining({ ...lockScreen, plan })]);
 
-  it('hands several failures to the session in one turn, with the step, note and requirements in doubt', async () => {
-    const { run, followUps, cards } = await sessionWithCard();
+    platform.savedLists = [{ id: uuid(750), payload: saved! }];
+    const restarted = startSession(platform);
+    await restarted.draft({ requirements: [locks] });
 
-    const accepted = await sendBack(run, [lockoutFailure.id, searchFailure.id]);
-
-    expect(accepted).toEqual({ outcome: 'delivered' });
-    const [message] = admittedMessages(followUps);
-    expect(followUps.admit).toHaveBeenCalledTimes(1);
-    for (const expected of [
-      lockoutTestId,
-      searchTestId,
-      'step 2: “Reload the page.”',
-      'The lock message disappears.',
-      'Nothing is found.',
-      requirements.locks.id,
-      'Do not change a Test to make it pass',
-    ]) {
-      expect(message).toContain(expected);
-    }
-    expect(cards().at(-1)?.failuresSentBack).toEqual([
-      { testId: lockoutTestId, testReportId: lockoutFailure.id, state: 'BEING_FIXED' },
-      { testId: searchTestId, testReportId: searchFailure.id, state: 'BEING_FIXED' },
+    expect(restarted.saved.at(-1)?.requirementsWithoutTests).toEqual([
+      expect.objectContaining({ ...locks, plan }),
+    ]);
+    expect(restarted.saved.at(-1)?.mockupsWithoutTests).toEqual([
+      expect.objectContaining({ ...lockScreen, plan }),
     ]);
   });
 
-  it('starts no second fix when the same failure is sent again', async () => {
-    const { run, followUps } = await sessionWithCard();
-
-    await sendBack(run, [lockoutFailure.id]);
-    const again = await sendBack(run, [lockoutFailure.id], 'click-2');
-
-    expect(again).toEqual({ outcome: 'duplicate' });
-    expect(followUps.admit).toHaveBeenCalledTimes(1);
-  });
-
-  it('marks the failures ready to check again only when the turn that worked on them finishes', async () => {
-    const { run, followUps, cards } = await sessionWithCard();
-    await sendBack(run, [lockoutFailure.id]);
-    const [message] = admittedMessages(followUps);
-    const fixTurn = { promptType: 'coding_freeform', userMessage: message ?? null } as const;
-
-    // An unrelated turn changes nothing.
-    await run.requirementTests.card.showAfterTurn(codingTurn);
-    expect(cards().at(-1)?.failuresSentBack?.[0]?.state).toBe('BEING_FIXED');
-
-    await run.requirementTests.card.showAfterTurn({ ...fixTurn, terminalOutcome: 'COMPLETED' });
-    expect(cards().at(-1)?.failuresSentBack).toEqual([
-      { testId: lockoutTestId, testReportId: lockoutFailure.id, state: 'READY_TO_CHECK_AGAIN' },
-    ]);
-  });
-
-  it('lets a failure be sent again when the turn working on it did not finish', async () => {
-    const { run, followUps, cards } = await sessionWithCard();
-    await sendBack(run, [lockoutFailure.id]);
-    const [message] = admittedMessages(followUps);
-
-    await run.requirementTests.card.showAfterTurn({
-      promptType: 'coding_freeform',
-      terminalOutcome: 'FAILED',
-      userMessage: message ?? null,
-    });
-
-    expect(cards().at(-1)?.failuresSentBack).toBeUndefined();
-    expect(await sendBack(run, [lockoutFailure.id], 'click-2')).toEqual({ outcome: 'delivered' });
-  });
-
-  it('remembers failures sent back before the CLI restarted', async () => {
-    const { run, followUps } = await sessionWithCard({
-      messages: [
-        {
-          id: uuid(760),
-          type: 'SYSTEM',
-          data: {
-            type: 'AGENT',
-            uiElements: [
-              {
-                id: 'tests',
-                type: 'tests_card',
-                payload: {
-                  reportId: uuid(701),
-                  failuresSentBack: [
-                    {
-                      testId: lockoutTestId,
-                      testReportId: lockoutFailure.id,
-                      state: 'BEING_FIXED',
-                    },
-                  ],
-                },
-              },
+  it('keeps the plan of a covered item through a restart, for when its Test is rejected', async () => {
+    const platform = emptyPlatform({
+      mockups: screens(),
+      proposals: [
+        testProposal(
+          uuid(60),
+          {},
+          {
+            citations: [
+              { featureId: locks.featureId, requirementId: locks.requirementId },
+              { itemId: lockScreen.mockupId, part: 'CONTENT' },
             ],
           },
-        },
+        ),
       ],
     });
+    const first = startSession(platform);
 
-    expect(await sendBack(run, [lockoutFailure.id])).toEqual({ outcome: 'duplicate' });
-    expect(followUps.admit).not.toHaveBeenCalled();
+    await first.list({
+      requirements: [{ ...locks, plan }],
+      mockups: [{ ...lockScreen, plan }],
+    });
+    platform.savedLists = [{ id: uuid(750), payload: first.saved.at(-1)! }];
+    const restarted = startSession(platform);
+    await restarted.draft({ requirements: [locks] });
+
+    expect(restarted.saved.at(-1)?.requirementsWithTests).toEqual([
+      expect.objectContaining({ ...locks, plan }),
+    ]);
+    expect(restarted.saved.at(-1)?.mockupsWithTests).toEqual([
+      expect.objectContaining({ ...lockScreen, plan }),
+    ]);
   });
 
-  it('refuses a result that is not a failed Test result', async () => {
-    const passed = {
-      ...lockoutFailure,
-      id: uuid(802),
-      payload: { ...lockoutFailure.payload, outcome: 'PASSED' },
-    };
-    const { run, followUps } = await sessionWithCard({ results: [passed] });
-
-    expect(await sendBack(run, [passed.id])).toEqual({
-      outcome: 'failed',
-      reason: 'no_failed_test_results',
+  it('counts a Mockup a waiting Test checks, and leaves out one a person chose not to test', async () => {
+    const notWanted = { recordedAt: '2026-12-01T10:00:00.000Z', recordedBy: 'Ana' };
+    const platform = emptyPlatform({
+      mockups: [
+        mockup(lockScreen.mockupId, 'Locked account screen'),
+        mockup(resultsScreen.mockupId, 'Search results', notWanted),
+      ],
+      proposals: [
+        testProposal(
+          uuid(60),
+          {},
+          { citations: [{ itemId: lockScreen.mockupId, part: 'CONTENT' }] },
+        ),
+      ],
     });
-    expect(followUps.admit).not.toHaveBeenCalled();
+    const { list, saved } = startSession(platform);
+
+    const answer = await list({ requirements: [], mockups: [lockScreen, resultsScreen] });
+
+    expect(saved.at(-1)?.mockupsWithTests).toEqual([
+      expect.objectContaining({ ...lockScreen, tests: [{ proposalId: uuid(60) }] }),
+    ]);
+    expect(saved.at(-1)?.mockupsWithoutTests ?? []).toEqual([]);
+    expect(answer).toContain('Ana');
+  });
+
+  it('keeps the other Mockups when one cannot be read', async () => {
+    const platform = emptyPlatform({
+      mockups: screens(),
+      brokenMockups: [resultsScreen.mockupId],
+    });
+    const { list, saved, logger } = startSession(platform);
+
+    await list({ requirements: [], mockups: [lockScreen, resultsScreen] });
+
+    expect(saved.at(-1)?.mockupsWithoutTests?.map(({ mockupId }) => mockupId)).toEqual([
+      lockScreen.mockupId,
+      resultsScreen.mockupId,
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'requirement_tests.mockup_unreadable',
+      expect.objectContaining({ mockupId: resultsScreen.mockupId }),
+    );
+  });
+
+  it('drafts a Test that checks only the chosen Mockup', async () => {
+    const platform = emptyPlatform({ mockups: screens() });
+    let status: string | undefined;
+    const { draft, launches } = startSession(platform, async (check) => {
+      const result = await check({
+        featureId: lockout.id,
+        drafts: [{ ...leaf('lock-screen', []), mockupIds: [lockScreen.mockupId] }],
+      });
+      status = result.status;
+    });
+
+    await draft({ mockups: [lockScreen] });
+
+    const payload = launches[0]?.request.payload as RequirementTestDrafterPayload;
+    expect(payload.mockups.map(({ mockupId }) => mockupId)).toEqual([lockScreen.mockupId]);
+    expect(status).toBe('ready');
+  });
+
+  it('passes the Mockups a person chose on the card to one turn', async () => {
+    const { run, followUps } = startSession(emptyPlatform({ mockups: screens() }));
+
+    const accepted = await run.requirementTests.card.accept({
+      requestId: run.requirementTests.card.requestId,
+      idempotencyToken: 'click-1',
+      userId: 'user-1',
+      answers: {
+        action: 'add_tests',
+        mockups: `${lockScreen.featureId}:${lockScreen.mockupId}`,
+      },
+    });
+
+    expect(accepted).toEqual({ outcome: 'delivered' });
+    const [[admission]] = followUps.admit.mock.calls as unknown as [
+      [{ payload: { agentInput: { userMessage: string } } }],
+    ];
+    expect(admission.payload.agentInput.userMessage).toContain(lockScreen.mockupId);
   });
 });

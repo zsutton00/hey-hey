@@ -52,6 +52,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { withApiSpan } from 'src/telemetry/api-tracing';
 import type {
   CreateTaskDto,
+  FeatureRequirementTestsNotWanted,
   ProjectedWorkItemChangeSetResponse,
   ProposalApprovalFailureDiagnostic,
   ProposalEdgeDeclaration,
@@ -136,7 +137,9 @@ import {
 } from '../tasks/feature-requirement-citation-edges';
 import {
   carriesTestsNotWanted,
+  readStoredTestsNotWanted,
   readTestsNotWantedPerson,
+  stampMockupTestsNotWanted,
   stampTestsNotWanted,
 } from '../tasks/requirement-tests-not-wanted';
 import { WorkItemTypeRegistryService } from '../tasks/work-item-type-registry.service';
@@ -261,6 +264,8 @@ type StoredProjection = {
   testCheckedItems?: StoredTestCheckedItems;
   /** Requirements content by Feature, with each choice's person and time. */
   stampedRequirements?: Record<string, string>;
+  /** By Mockup, its Tests-not-wanted choice with the person and time. */
+  stampedTestsNotWanted?: Record<string, FeatureRequirementTestsNotWanted>;
 };
 
 // Prior state of a section-written work item: mention diffing at publish and
@@ -1495,6 +1500,12 @@ export class WorkItemChangeSetMaterializerService {
       mappings,
       priorWorkItems,
     );
+    const stampedTestsNotWanted = await this.stampMockupChoicesForIntent(
+      db,
+      proposal,
+      operationSet,
+      mappings,
+    );
     const hasTestChecksEdges =
       testCheckedItems !== undefined &&
       (testCheckedItems.edges.creates.length > 0 ||
@@ -1526,6 +1537,7 @@ export class WorkItemChangeSetMaterializerService {
           requirementCitationEdges,
           testCheckedItems,
           stampedRequirements,
+          stampedTestsNotWanted,
         ),
         targetProjection: {
           ...(this.storedProjection(
@@ -1844,6 +1856,66 @@ export class WorkItemChangeSetMaterializerService {
     return Object.keys(stampedRequirements).length > 0
       ? stampedRequirements
       : undefined;
+  }
+
+  /**
+   * The person and time for every Mockup this change set marks as wanting no
+   * Tests, taken once so a retried approval writes the same ones.
+   */
+  private async stampMockupChoicesForIntent(
+    db: AnyTransactionClient,
+    proposal: Proposal,
+    operationSet: WorkItemChangeSetValidationRequest,
+    mappings: IdentityMappings,
+  ): Promise<Record<string, FeatureRequirementTestsNotWanted> | undefined> {
+    const stamped: Record<string, FeatureRequirementTestsNotWanted> = {};
+    for (const operation of operationSet.operations) {
+      if (operation.op !== 'workItem.update' || !operation.testsNotWanted) {
+        continue;
+      }
+
+      const workItemId = this.resolveWorkItemId(
+        operation.ref,
+        mappings.workItems,
+      );
+      const stored = await db.task.findUnique({
+        where: { id: workItemId },
+        select: { testsNotWanted: true },
+      });
+      stamped[workItemId] = await stampMockupTestsNotWanted({
+        prior: readStoredTestsNotWanted(stored?.testsNotWanted, (detail) =>
+          this.logger.warn('Replacing an unreadable testsNotWanted choice', {
+            proposalId: proposal.id,
+            taskId: workItemId,
+            detail,
+          }),
+        ),
+        next: operation.testsNotWanted,
+        recordedAt: new Date(),
+        readPerson: () =>
+          readTestsNotWantedPerson(db, {
+            id: proposal.id,
+            requestorId: proposal.requestorId,
+            source: deriveProposalSourceContext(proposal).source,
+          }),
+      });
+    }
+    return Object.keys(stamped).length > 0 ? stamped : undefined;
+  }
+
+  private async plannedTestsNotWanted(
+    db: AnyTransactionClient,
+    proposalId: string,
+    workItemId: string,
+  ): Promise<FeatureRequirementTestsNotWanted | undefined> {
+    const intent = await db.workItemChangeSetMaterialization.findUnique({
+      where: { proposalId },
+      select: { priorProjection: true },
+    });
+    const planned = intent?.priorProjection as unknown as
+      | StoredProjection
+      | undefined;
+    return planned?.stampedTestsNotWanted?.[workItemId];
   }
 
   private async reprojectInvalidPreparedIntent(
@@ -3326,6 +3398,14 @@ export class WorkItemChangeSetMaterializerService {
                 materializationId,
                 undefined,
                 requirementsReplacedIds?.has(taskId) ?? false,
+                false,
+                operation.testsNotWanted
+                  ? await this.plannedTestsNotWanted(
+                      tx,
+                      params.proposalId,
+                      taskId,
+                    )
+                  : undefined,
               );
               postCommit = result?.postCommit;
               if (serviceIds !== undefined) {
@@ -3906,6 +3986,26 @@ export class WorkItemChangeSetMaterializerService {
         }
         if (operation.assigneeId !== undefined)
           check('assigneeId', operation.assigneeId, task.assigneeId);
+        if (
+          operation.op === 'workItem.update' &&
+          operation.testsNotWanted !== undefined
+        ) {
+          // The person and time are the server's; only the choice and reason
+          // are compared.
+          const stored = readStoredTestsNotWanted(
+            task.testsNotWanted,
+            () => undefined,
+          );
+          check(
+            'testsNotWanted',
+            operation.testsNotWanted,
+            stored ?? null,
+            operation.testsNotWanted === null
+              ? stored === undefined
+              : stored !== undefined &&
+                  stored.reason === operation.testsNotWanted.reason,
+          );
+        }
         if (operation.serviceIds !== undefined) {
           check(
             'serviceIds',
@@ -5003,6 +5103,7 @@ export class WorkItemChangeSetMaterializerService {
     requirementCitationEdges?: RequirementCitationEdgeDiff,
     testCheckedItems?: StoredTestCheckedItems,
     stampedRequirements?: Record<string, string>,
+    stampedTestsNotWanted?: Record<string, FeatureRequirementTestsNotWanted>,
   ): Prisma.InputJsonValue {
     return {
       schemaVersion: 'work-item-change-set-projection.v1',
@@ -5011,6 +5112,7 @@ export class WorkItemChangeSetMaterializerService {
       ...(requirementCitationEdges ? { requirementCitationEdges } : {}),
       ...(testCheckedItems ? { testCheckedItems } : {}),
       ...(stampedRequirements ? { stampedRequirements } : {}),
+      ...(stampedTestsNotWanted ? { stampedTestsNotWanted } : {}),
     } as unknown as Prisma.InputJsonValue;
   }
 
@@ -5451,6 +5553,9 @@ export class WorkItemChangeSetMaterializerService {
         ? { assigneeId: operation.assigneeId }
         : {}),
       tag: operation.tag,
+      ...(operation.testsNotWanted !== undefined
+        ? { testsNotWanted: operation.testsNotWanted }
+        : {}),
     };
   }
 

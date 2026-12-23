@@ -5740,7 +5740,6 @@ export class Run {
       await this.requirementTests.card.showAfterTurn({
         promptType: turn.handler.promptType,
         terminalOutcome: turn.terminalOutcome,
-        userMessage: this.activeTurnInput ? resolvePromptText(this.activeTurnInput) : null,
       });
       if (this.activeTurnInput)
         readUserMessageBoundary(this.activeTurnInput)?.onTurnSettled?.({

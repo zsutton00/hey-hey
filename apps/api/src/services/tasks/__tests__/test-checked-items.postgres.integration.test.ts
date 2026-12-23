@@ -612,7 +612,11 @@ describe('Test checked items on real stored data', () => {
 
     await prisma.task.update({
       where: { id: mockupId },
-      data: { name: 'Checkout totals screen', status: 'ACTIVE' },
+      data: {
+        name: 'Checkout totals screen',
+        status: 'ACTIVE',
+        testsNotWanted: { recordedBy: 'Ana' },
+      },
     });
     expect(await fingerprintOf(screen)).toBe(before);
 

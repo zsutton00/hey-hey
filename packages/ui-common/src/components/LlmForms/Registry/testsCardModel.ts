@@ -3,7 +3,6 @@ import {
   type ProposalResponseDto,
   type RequirementTestsCoveringTest,
   type TaskResponseDto,
-  type TestReportPayload,
   type TestsCardPayload,
 } from "../../../api";
 import type { ProposalTargetRead } from "../../../data/hooks/proposalTargetRead";
@@ -24,15 +23,25 @@ export interface TestsCardEntry {
   testId: string | null;
 }
 
-export const requirementKey = ({
-  featureId,
-  requirementId,
-}: {
+/** An item with no Test: a requirement or a Mockup of a Feature. */
+export interface TestsCardGap {
+  kind: "requirement" | "mockup";
   featureId: string;
-  requirementId: string;
-}): string => `${featureId}:${requirementId}`;
+  /** The requirement or Mockup id. */
+  itemId: string;
+  /** Why a request for a Test gave none. */
+  reason?: string | undefined;
+  /** What a Test of the item would check. */
+  plan?: string | undefined;
+}
 
-/** Whether an entry is the Test a covered requirement names. */
+export const gapKey = ({
+  featureId,
+  itemId,
+}: Pick<TestsCardGap, "featureId" | "itemId">): string =>
+  `${featureId}:${itemId}`;
+
+/** Whether an entry is the Test a covered item names. */
 export const isCoveringTest = (
   { proposalId, testId }: RequirementTestsCoveringTest,
   entry: TestsCardEntry,
@@ -45,6 +54,7 @@ export const testsCardEntries = ({
   testsAdded,
   testsUpdated,
   requirementsWithTests = [],
+  mockupsWithTests = [],
 }: TestsCardPayload): TestsCardEntry[] => {
   const own: TestsCardEntry[] = [
     ...testsAdded.map(({ proposalId }) => ({
@@ -59,9 +69,10 @@ export const testsCardEntries = ({
     })),
   ];
   const entries = [...own];
-  for (const { proposalId, testId } of requirementsWithTests.flatMap(
+  const covering = [...requirementsWithTests, ...mockupsWithTests].flatMap(
     ({ tests }) => tests,
-  )) {
+  );
+  for (const { proposalId, testId } of covering) {
     const known = entries.some((entry) =>
       proposalId ? entry.proposalId === proposalId : entry.testId === testId,
     );
@@ -254,8 +265,9 @@ export const requirementKeysOf = (checkedItems: unknown): string[] => {
     return [];
   }
 
-  return read.citations.filter(isRequirementCitation).map(requirementKey);
+  return read.citations
+    .filter(isRequirementCitation)
+    .map(({ featureId, requirementId }) =>
+      gapKey({ featureId, itemId: requirementId }),
+    );
 };
-
-/** A Test's latest result; Not run when it has none. */
-export type TestsCardResult = TestReportPayload["outcome"] | "NOT_RUN";

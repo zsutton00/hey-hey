@@ -12,7 +12,7 @@ import { WebPathService } from "@hey-hey/ui-common/services";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { useLeafTestRunContext } from "./LeafTestRunContext";
-import { TestReviewButtons } from "./TestReviewButtons";
+import { TestReviewButtons } from "@hey-hey/ui-common/components";
 import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 /**

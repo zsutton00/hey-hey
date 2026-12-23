@@ -21,8 +21,8 @@ import {
 import type { ReportRenderer } from "./rendererContract";
 
 /**
- * The Tests a coding session proposed for the requirements it delivered, and
- * the requirements left without one. The report stores only ids, so names and
+ * The Tests a coding session proposed for the requirements and Mockups it delivered,
+ * and those left without one, each with the plan for its Test. The report stores only ids, so names and
  * wording are always the current ones.
  */
 export const RequirementTestsReport: ReportRenderer<
@@ -32,30 +32,43 @@ export const RequirementTestsReport: ReportRenderer<
     testsAdded,
     testsUpdated,
     requirementsWithoutTests,
+    mockupsWithoutTests = [],
     unreadableFeatureIds,
   } = payload;
   const testId = `${reportTestId}-requirement-tests`;
 
-  const proposalIds = useMemo(
-    () =>
-      [...testsAdded, ...testsUpdated].map(({ proposalId }) => ({
+  const namedEntities = useMemo(
+    () => [
+      ...[...testsAdded, ...testsUpdated].map(({ proposalId }) => ({
         entityId: proposalId,
         entityType: EntityType.Proposal,
       })),
-    [testsAdded, testsUpdated],
+      ...(payload.mockupsWithoutTests ?? []).map(({ mockupId }) => ({
+        entityId: mockupId,
+        entityType: EntityType.Task,
+      })),
+    ],
+    [testsAdded, testsUpdated, payload.mockupsWithoutTests],
   );
   const { names } = useEntityNames({
     organizationId: report.organizationId,
-    entities: proposalIds,
+    entities: namedEntities,
   });
   const featureIds = useMemo(
     () => [
       ...new Set([
         ...requirementsWithoutTests.map(({ featureId }) => featureId),
+        ...(payload.mockupsWithoutTests ?? []).map(
+          ({ featureId }) => featureId,
+        ),
         ...unreadableFeatureIds,
       ]),
     ],
-    [requirementsWithoutTests, unreadableFeatureIds],
+    [
+      requirementsWithoutTests,
+      payload.mockupsWithoutTests,
+      unreadableFeatureIds,
+    ],
   );
   const { entries: features } = useFeatureDocumentContent(
     report.organizationId,
@@ -100,6 +113,15 @@ export const RequirementTestsReport: ReportRenderer<
       : "This requirement could not be read.";
   };
 
+  const planAndReason = (plan?: string, reason?: string) => (
+    <>
+      {plan ? <ReportLabeledText label="Plan" value={plan} /> : null}
+      {reason ? (
+        <ReportLabeledText label="Why" renderMentions value={reason} />
+      ) : null}
+    </>
+  );
+
   return (
     <Stack data-testid={testId} spacing={1.5}>
       {payload.outcome === RequirementTestsOutcome.Failed ? (
@@ -136,7 +158,7 @@ export const RequirementTestsReport: ReportRenderer<
       >
         <Stack spacing={1}>
           {requirementsWithoutTests.map(
-            ({ featureId, requirementId, reason }) => (
+            ({ featureId, requirementId, reason, plan }) => (
               <ReportItemCard
                 key={`${featureId}:${requirementId}`}
                 testId={`${testId}-gap`}
@@ -145,18 +167,39 @@ export const RequirementTestsReport: ReportRenderer<
                 <Typography variant="body2">
                   {statementOf(featureId, requirementId)}
                 </Typography>
-                {reason ? (
-                  <ReportLabeledText
-                    label="Why"
-                    renderMentions
-                    value={reason}
-                  />
-                ) : null}
+                {planAndReason(plan, reason)}
               </ReportItemCard>
             ),
           )}
         </Stack>
       </ReportPanel>
+      {mockupsWithoutTests.length > 0 ? (
+        <ReportPanel
+          testId={`${testId}-mockup-gaps`}
+          title="Mockups without a Test"
+        >
+          <Stack spacing={1}>
+            {mockupsWithoutTests.map(
+              ({ featureId, mockupId, reason, plan }) => (
+                <ReportItemCard
+                  key={mockupId}
+                  testId={`${testId}-mockup-gap`}
+                  title={feature(featureId)}
+                >
+                  <ReportEntityMention
+                    entityType={EntityType.Task}
+                    entityId={mockupId}
+                    entityName={
+                      names.get(`${EntityType.Task}:${mockupId}`) ?? "Mockup"
+                    }
+                  />
+                  {planAndReason(plan, reason)}
+                </ReportItemCard>
+              ),
+            )}
+          </Stack>
+        </ReportPanel>
+      ) : null}
       {unreadableFeatureIds.length > 0 ? (
         <ReportPanel
           testId={`${testId}-unreadable`}

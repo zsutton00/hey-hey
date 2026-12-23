@@ -18,6 +18,7 @@ const TASK_IDS_LIMIT = 200;
 
 // What a Test checks: requirements, or whole items such as a Mockup. Hey Hey
 // writes a snapshot into each entry, which authoring never reads.
+// Whole items are kept apart from requirements: they are not requirement coverage.
 const snapshotSchema = z.strictObject({ fingerprint: z.string(), takenAt: z.string() });
 const checkedItemsSchema = z.object({
   citations: z.array(
@@ -37,13 +38,13 @@ const checkedItemsSchema = z.object({
 });
 
 export type RequirementCitationsRead =
-  | { status: 'read'; citations: ExistingTest['citations'] }
+  | { status: 'read'; citations: ExistingTest['citations']; itemIds: string[] }
   | { status: 'unreadable'; reason: string };
 
-/** The requirements a Test cites, from its `requirements` section as stored or as proposed. */
+/** What a Test checks, from its `requirements` section as stored or as proposed. */
 export const readRequirementCitations = (content: unknown): RequirementCitationsRead => {
   if (typeof content === 'string' && !content.trim()) {
-    return { status: 'read', citations: [] };
+    return { status: 'read', citations: [], itemIds: [] };
   }
 
   let document = content;
@@ -70,7 +71,10 @@ export const readRequirementCitations = (content: unknown): RequirementCitations
       ? [{ featureId: entry.featureId, requirementId: entry.requirementId }]
       : [],
   );
-  return { status: 'read', citations };
+  const itemIds = parsed.data.citations.flatMap((entry) =>
+    'itemId' in entry ? [entry.itemId] : [],
+  );
+  return { status: 'read', citations, itemIds };
 };
 
 export type TestAuthoringDeps = Pick<
@@ -314,12 +318,12 @@ export class TestAuthoringContextReader {
       const tasks = response.data.data ?? [];
 
       for (const task of tasks.filter(isLive)) {
-        const citations = this.readCitations(task);
-        if (citations === null) {
+        const checked = this.readCheckedItems(task);
+        if (checked === null) {
           unreadableTests.push({ id: task.id, name: task.name });
           continue;
         }
-        existingTests.push({ id: task.id, name: task.name, citations });
+        existingTests.push({ id: task.id, name: task.name, ...checked });
       }
 
       if (tasks.length < PAGE_LIMIT) {
@@ -329,7 +333,9 @@ export class TestAuthoringContextReader {
   }
 
   /** One unreadable Test is reported, never allowed to block authoring. */
-  private readCitations(task: TaskResponseDto): ExistingTest['citations'] | null {
+  private readCheckedItems(
+    task: TaskResponseDto,
+  ): Pick<ExistingTest, 'citations' | 'itemIds'> | null {
     const read = readRequirementCitations(sectionText(task, 'requirements'));
     if (read.status === 'unreadable') {
       this.deps.logger.warn('test_authoring.existing_test.unreadable', {
@@ -339,6 +345,6 @@ export class TestAuthoringContextReader {
       });
       return null;
     }
-    return read.citations;
+    return { citations: read.citations, itemIds: read.itemIds };
   }
 }

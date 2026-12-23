@@ -20,9 +20,11 @@ import { TestAuthoringContextReader } from '../test-authoring/test-authoring-con
 import type { ExistingTest } from '../test-authoring/test-drafts';
 import { OFFER_TEST_SETUP_TOOL_NAME } from '../test-setup/test-setup';
 import { DraftCheckTool } from './draft-check-tool';
+import { readNamedMockups, uniqueMockups, type MockupRef, type NamedMockup } from './named-mockups';
 import {
   RequirementCoverageReader,
   isChecked,
+  isMockupChecked,
   messageOf,
   type ServiceExclusions,
 } from './requirement-coverage';
@@ -36,6 +38,7 @@ import {
 } from './named-requirements';
 import {
   REQUIREMENT_TEST_DRAFTER_ID,
+  type MockupToDraft,
   type RequirementTestDrafterPayload,
   type RequirementToDraft,
 } from './requirement-test-drafter.handler';
@@ -50,16 +53,24 @@ export type DraftRequest = Pick<
 > & {
   /** The requirements a person asked for Tests of. The list still covers all. */
   requirements: RequirementRef[];
+  mockups: MockupRef[];
 };
+
+/** A delivered item, with the agent's sentence on what a Test of it would check. */
+type Planned<Ref> = Ref & { plan?: string | undefined };
+
+/** An item listed without the plan given for it, and why. */
+export type InvalidPlan = (RequirementRef | MockupRef) & { reason: string };
 
 /** Listing records what is tested. Drafting also proposes Tests, only when a person asked. */
 type Pass =
-  | { kind: 'list'; requirements: RequirementRef[] }
+  | { kind: 'list'; requirements: Planned<RequirementRef>[]; mockups: Planned<MockupRef>[] }
   | { kind: 'draft'; request: DraftRequest; signal: AbortSignal };
 
-/** The requirements the session's list covers. */
+/** The items the session's list covers. */
 interface SessionList {
   refs: RequirementRef[];
+  mockups: MockupRef[];
   /** Features an earlier list could not read, so their requirements are unknown here. */
   unreadableFeatureIds: string[];
   /** Why the list saved before a restart could not be read back. */
@@ -73,18 +84,15 @@ interface Coverage {
   fromSession: TestProposal[];
 }
 
-/** A requirement that gets no Test because a person said so, and where they said it. */
-interface NotWantedRequirement {
-  statement: string;
-  choice: string;
-}
+/** An item that gets no Test because a person said so, and where they said it. */
+type NotWanted = ({ requirement: string } | { mockup: string }) & { choice: string };
 
 type PassEnd = { status: 'finished' } | { status: 'failed'; reason: string };
 
 /** What a pass found or proposed. */
 interface PassResult {
   coverage: Coverage | null;
-  /** By `refKey`, why a requirement has no Test. */
+  /** By `refKey` or Mockup id, why an item has no Test. */
   reasons: ReadonlyMap<string, string>;
   end: PassEnd;
 }
@@ -125,6 +133,9 @@ const describeLink = ({
   requirement: requirement.statement,
 });
 
+const mockupMention = ({ mockupId, name }: NamedMockup): string =>
+  name === null ? `Mockup \`${mockupId}\`` : `@[task:${mockupId}|${name}]`;
+
 const mentionOf = ({ id, name, proposed }: ExistingTest): string =>
   `@[${proposed ? 'proposal' : 'task'}:${id}|${name}]`;
 
@@ -133,6 +144,12 @@ const coveringTest = ({ id, proposed }: ExistingTest): RequirementTestsCoveringT
 
 const plural = (count: number, one: string): string =>
   `${String(count)} ${one}${count === 1 ? '' : 's'}`;
+
+/** "2 requirements and 1 Mockup"; Mockups are named only when there are some. */
+const countOf = (requirements: number, mockups: number): string =>
+  mockups === 0
+    ? plural(requirements, 'requirement')
+    : `${plural(requirements, 'requirement')} and ${plural(mockups, 'Mockup')}`;
 
 /**
  * Lists the requirements a coding session delivered with the Tests that check them, and proposes
@@ -144,7 +161,10 @@ export class RequirementTests {
   private inFlight: { key: string; result: Promise<string> } | null = null;
   /** Null until this process has listed: after a restart the list is rebuilt from the platform. */
   private judged: RequirementRef[] | null = null;
-  /** By `refKey`, why the last request for a Test gave none. Later lists keep saying so. */
+  private judgedMockups: MockupRef[] = [];
+  /** By `refKey` or Mockup id, what a Test of the item would check. */
+  private readonly plans = new Map<string, string>();
+  /** By `refKey` or Mockup id, why the last request for a Test gave none. Later lists keep saying so. */
   private readonly undrafted = new Map<string, string>();
   /** Shows the person the newest list once the session's work finishes. */
   public readonly card: TestsCard;
@@ -158,13 +178,31 @@ export class RequirementTests {
   }
 
   /**
-   * Saves which delivered requirements are tested and drafts nothing. Returns what the coding agent
-   * should tell the person, or the recorded links when it names no requirements.
+   * Saves which delivered requirements and Mockups are tested and drafts nothing. Returns what the
+   * coding agent should tell the person, or the recorded links when it names neither.
    */
-  public list(requirements: RequirementRef[] | undefined): Promise<string> {
-    return requirements
-      ? this.share({ kind: 'list', requirements }, JSON.stringify(['list', requirements]))
-      : this.describeRecordedLinks();
+  public list(
+    requirements: Planned<RequirementRef>[] | undefined,
+    mockups?: Planned<MockupRef>[],
+  ): Promise<string> {
+    if (!requirements && !mockups) {
+      return this.describeRecordedLinks();
+    }
+    const pass: Pass = {
+      kind: 'list',
+      requirements: requirements ?? [],
+      mockups: mockups ?? [],
+    };
+    return this.share(pass, JSON.stringify(['list', pass.requirements, pass.mockups]));
+  }
+
+  /** Records the plans that were not accepted. Returns how the coding agent should correct them. */
+  public rejectPlans(invalid: readonly InvalidPlan[]): string {
+    this.deps.logger.warn('requirement_tests.plans_rejected', {
+      runId: this.run.runId,
+      invalid,
+    });
+    return `These items are listed without a plan because theirs is invalid. Correct each plan and call ${LIST_REQUIREMENT_TESTS_TOOL_NAME} again with the full lists: ${JSON.stringify(invalid)}`;
   }
 
   /** Proposes the Tests a person asked for. Returns what the coding agent should tell them. */
@@ -255,12 +293,22 @@ export class RequirementTests {
       ...named.requirements.map(refOf),
       ...named.unreadable.flatMap(({ refs }) => refs),
     ];
+    const namedMockups = await readNamedMockups(list.mockups, this.scope(), this.deps);
+    this.judgedMockups = namedMockups.mockups.map(({ featureId, mockupId }) => ({
+      featureId,
+      mockupId,
+    }));
 
-    if (named.requirements.length === 0 && named.unreadable.length === 0) {
+    if (
+      named.requirements.length === 0 &&
+      named.unreadable.length === 0 &&
+      namedMockups.mockups.length === 0
+    ) {
+      const notFound = [...named.notFound, ...namedMockups.notFound];
       return [
-        list.refs.length === 0
-          ? 'The work delivers no requirement, so there is nothing to test.'
-          : `None of the requirements were found, so nothing was saved. Correct these and call again: ${JSON.stringify(named.notFound)}`,
+        list.refs.length === 0 && list.mockups.length === 0
+          ? 'The work delivers no requirement or Mockup, so there is nothing to test.'
+          : `None of the requirements or Mockups were found, so nothing was saved. Correct these and call again: ${JSON.stringify(notFound)}`,
         ...this.setupStep(services),
       ].join(' ');
     }
@@ -274,17 +322,31 @@ export class RequirementTests {
       services: services ?? [],
     });
     const wanted = unmarked.filter(({ requirement }) => !excluded.has(requirement.id));
-    const notWanted = named.requirements.flatMap(({ requirement }) => {
-      const choice = requirement.testsNotWanted
-        ? formatTestsNotWanted(requirement.testsNotWanted)
-        : excluded.get(requirement.id);
-      return choice ? [{ statement: requirement.statement, choice }] : [];
-    });
+    const wantedMockups = namedMockups.mockups.filter(({ testsNotWanted }) => !testsNotWanted);
+    const notWanted: NotWanted[] = [
+      ...named.requirements.flatMap(({ requirement }) => {
+        const choice = requirement.testsNotWanted
+          ? formatTestsNotWanted(requirement.testsNotWanted)
+          : excluded.get(requirement.id);
+        return choice ? [{ requirement: requirement.statement, choice }] : [];
+      }),
+      ...namedMockups.mockups.flatMap((mockup) =>
+        mockup.testsNotWanted
+          ? [
+              {
+                mockup: mockupMention(mockup),
+                choice: formatTestsNotWanted(mockup.testsNotWanted),
+              },
+            ]
+          : [],
+      ),
+    ];
     const result =
       pass.kind === 'list'
-        ? await this.readTested(wanted, scoped)
+        ? await this.readTested(wanted, wantedMockups, scoped)
         : await this.runDrafter(
             wanted,
+            wantedMockups,
             notWantedServiceIds,
             { taskId, serviceIds: sessionServiceIds },
             pass,
@@ -293,6 +355,7 @@ export class RequirementTests {
       kind: pass.kind,
       taskId,
       wanted,
+      wantedMockups,
       notWanted,
       unreadableFeatureIds: [
         ...new Set([
@@ -303,14 +366,15 @@ export class RequirementTests {
         ]),
       ],
       services,
-      feedback: await this.feedback(named, list),
+      feedback: await this.feedback(named, namedMockups.notFound, list),
       ...result,
     });
   }
 
-  /** Which Tests check the requirements now. Proposes nothing. */
+  /** Which Tests check the items now. Proposes nothing. */
   private async readTested(
     wanted: readonly NamedRequirement[],
+    wantedMockups: readonly NamedMockup[],
     scoped: ServiceExclusions['scoped'],
   ): Promise<PassResult> {
     try {
@@ -330,7 +394,10 @@ export class RequirementTests {
       });
       return {
         coverage: null,
-        reasons: new Map(wanted.map((entry) => [refKey(refOf(entry)), reason])),
+        reasons: new Map([
+          ...wanted.map((entry): [string, string] => [refKey(refOf(entry)), reason]),
+          ...wantedMockups.map(({ mockupId }): [string, string] => [mockupId, reason]),
+        ]),
         end: { status: 'failed', reason },
       };
     }
@@ -342,12 +409,31 @@ export class RequirementTests {
    */
   private async sessionList(pass: Pass): Promise<SessionList> {
     if (pass.kind === 'list') {
-      return { refs: uniqueRefs(pass.requirements), unreadableFeatureIds: [] };
+      for (const { plan, ...ref } of pass.requirements) {
+        this.rememberPlan(refKey(ref), plan);
+      }
+      for (const { plan, mockupId } of pass.mockups) {
+        this.rememberPlan(mockupId, plan);
+      }
+      return {
+        refs: uniqueRefs(
+          pass.requirements.map(({ featureId, requirementId }) => ({ featureId, requirementId })),
+        ),
+        mockups: uniqueMockups(
+          pass.mockups.map(({ featureId, mockupId }) => ({ featureId, mockupId })),
+        ),
+        unreadableFeatureIds: [],
+      };
     }
 
     const asked = pass.request.requirements;
+    const askedMockups = pass.request.mockups;
     if (this.judged) {
-      return { refs: uniqueRefs([...this.judged, ...asked]), unreadableFeatureIds: [] };
+      return {
+        refs: uniqueRefs([...this.judged, ...asked]),
+        mockups: uniqueMockups([...this.judgedMockups, ...askedMockups]),
+        unreadableFeatureIds: [],
+      };
     }
 
     try {
@@ -360,11 +446,29 @@ export class RequirementTests {
         this.deps,
       ).newestList();
       const { fromSession } = await this.readCoverage();
-      const { requirementsWithTests = [], requirementsWithoutTests = [] } = saved?.payload ?? {};
-      for (const { reason, ...ref } of requirementsWithoutTests) {
+      const {
+        requirementsWithTests = [],
+        requirementsWithoutTests = [],
+        mockupsWithTests = [],
+        mockupsWithoutTests = [],
+      } = saved?.payload ?? {};
+      for (const { plan, ...ref } of requirementsWithTests) {
+        this.rememberPlan(refKey(ref), plan);
+      }
+      for (const { plan, mockupId } of mockupsWithTests) {
+        this.rememberPlan(mockupId, plan);
+      }
+      for (const { reason, plan, ...ref } of requirementsWithoutTests) {
         if (reason) {
           this.undrafted.set(refKey(ref), reason);
         }
+        this.rememberPlan(refKey(ref), plan);
+      }
+      for (const { reason, plan, mockupId } of mockupsWithoutTests) {
+        if (reason) {
+          this.undrafted.set(mockupId, reason);
+        }
+        this.rememberPlan(mockupId, plan);
       }
       const listed = [...requirementsWithTests, ...requirementsWithoutTests].map(
         ({ featureId, requirementId }) => ({ featureId, requirementId }),
@@ -374,6 +478,13 @@ export class RequirementTests {
         .flatMap(({ citations }) => citations ?? []);
       return {
         refs: uniqueRefs([...listed, ...cited, ...asked]),
+        mockups: uniqueMockups([
+          ...[...mockupsWithTests, ...mockupsWithoutTests].map(({ featureId, mockupId }) => ({
+            featureId,
+            mockupId,
+          })),
+          ...askedMockups,
+        ]),
         unreadableFeatureIds: saved?.payload.unreadableFeatureIds ?? [],
       };
     } catch (error) {
@@ -382,13 +493,25 @@ export class RequirementTests {
         runId: this.run.runId,
         reason,
       });
-      return { refs: asked, unreadableFeatureIds: [], earlierListUnreadable: reason };
+      return {
+        refs: asked,
+        mockups: askedMockups,
+        unreadableFeatureIds: [],
+        earlierListUnreadable: reason,
+      };
+    }
+  }
+
+  private rememberPlan(key: string, plan: string | undefined): void {
+    if (plan) {
+      this.plans.set(key, plan);
     }
   }
 
   /** What the agent should know about the names it gave. */
   private async feedback(
     named: NamedRequirements,
+    mockupsNotFound: readonly (MockupRef & { reason: string })[],
     { earlierListUnreadable }: SessionList,
   ): Promise<Record<string, unknown>> {
     const linked = await new ReviewFulfilledRequirementsResolver(this.deps).resolve(
@@ -401,6 +524,7 @@ export class RequirementTests {
         : [];
     return {
       ...(named.notFound.length > 0 ? { notFound: named.notFound } : {}),
+      ...(mockupsNotFound.length > 0 ? { mockupsNotFound } : {}),
       ...(leftOut.length > 0 ? { recordedLinksNotNamed: leftOut.map(describeLink) } : {}),
       ...(earlierListUnreadable
         ? {
@@ -412,27 +536,36 @@ export class RequirementTests {
 
   private async runDrafter(
     listed: readonly NamedRequirement[],
+    listedMockups: readonly NamedMockup[],
     notWantedServiceIds: ServiceExclusions['notWantedServiceIds'],
     sessionWork: RequirementTestDrafterPayload['sessionWork'],
     { request, signal }: Extract<Pass, { kind: 'draft' }>,
   ): Promise<PassResult> {
     const askedKeys = new Set(request.requirements.map(refKey));
     const asked = listed.filter((entry) => askedKeys.has(refKey(refOf(entry))));
+    const askedMockupIds = new Set(request.mockups.map(({ mockupId }) => mockupId));
+    const askedMockups = listedMockups.filter(({ mockupId }) => askedMockupIds.has(mockupId));
+    const askedKeyList = [
+      ...asked.map((entry) => ({ key: refKey(refOf(entry)), id: entry.requirement.id })),
+      ...askedMockups.map(({ mockupId }) => ({ key: mockupId, id: mockupId })),
+    ];
     let coverage: Coverage | null = null;
     let check: DraftCheckTool | null = null;
     let end: PassEnd = { status: 'finished' };
     let drafterSaid: string | null = null;
     try {
       coverage = await this.readCoverage();
-      if (asked.length > 0) {
-        const requirements = this.toDraft(asked, coverage);
-        check = new DraftCheckTool(requirements, {
+      const requirements = this.toDraft(asked, coverage);
+      const mockups = this.mockupsToDraft(askedMockups, coverage);
+      if (requirements.length > 0 || mockups.length > 0) {
+        check = new DraftCheckTool(requirements, mockups, {
           readTests: async () => (await this.readCoverage()).tests,
           readLiveItemTypes: (ids) => this.contextReader().readLiveItemTypes(ids),
           notWantedServiceIds,
         });
         drafterSaid = await this.launch(
           requirements,
+          mockups,
           coverage,
           check,
           sessionWork,
@@ -445,6 +578,7 @@ export class RequirementTests {
       this.deps.logger.error('requirement_tests.drafting_failed', {
         runId: this.run.runId,
         requirementIds: asked.map(({ requirement }) => requirement.id),
+        mockupIds: askedMockups.map(({ mockupId }) => mockupId),
         reason: end.reason,
       });
     }
@@ -467,12 +601,10 @@ export class RequirementTests {
 
     const notDrafted = check?.notDrafted ?? new Map<string, string>();
     if (end.status === 'finished' && coverage) {
-      end = this.explainUnexplainedGaps(asked, coverage, notDrafted, drafterSaid);
+      end = this.explainUnexplainedGaps(asked, askedMockups, coverage, notDrafted, drafterSaid);
     }
-    for (const entry of asked) {
-      const key = refKey(refOf(entry));
-      const reason =
-        notDrafted.get(entry.requirement.id) ?? (end.status === 'failed' ? end.reason : undefined);
+    for (const { key, id } of askedKeyList) {
+      const reason = notDrafted.get(id) ?? (end.status === 'failed' ? end.reason : undefined);
       if (reason) {
         this.undrafted.set(key, reason);
       } else {
@@ -483,12 +615,13 @@ export class RequirementTests {
   }
 
   /**
-   * A drafter that finished but left a requirement it was given with no Test and no recorded reason
+   * A drafter that finished but left an item it was given with no Test and no recorded reason
    * did not do what was asked. Its last message is the only account of why, so drafting counts as
    * failed with that message as the reason, which the card shows as a warning.
    */
   private explainUnexplainedGaps(
     asked: readonly NamedRequirement[],
+    askedMockups: readonly NamedMockup[],
     coverage: Coverage,
     notDrafted: ReadonlyMap<string, string>,
     drafterSaid: string | null,
@@ -496,7 +629,10 @@ export class RequirementTests {
     const unexplained = asked.filter(
       (entry) => !isChecked(entry, coverage.tests) && !notDrafted.has(entry.requirement.id),
     );
-    if (unexplained.length === 0) {
+    const unexplainedMockups = askedMockups.filter(
+      ({ mockupId }) => !isMockupChecked(mockupId, coverage.tests) && !notDrafted.has(mockupId),
+    );
+    if (unexplained.length === 0 && unexplainedMockups.length === 0) {
       return { status: 'finished' };
     }
 
@@ -507,6 +643,7 @@ export class RequirementTests {
     this.deps.logger.warn('requirement_tests.drafted_without_reason', {
       runId: this.run.runId,
       requirementIds: unexplained.map(({ requirement }) => requirement.id),
+      mockupIds: unexplainedMockups.map(({ mockupId }) => mockupId),
       drafterExplained: Boolean(said),
     });
     return { status: 'failed', reason };
@@ -514,6 +651,7 @@ export class RequirementTests {
 
   private async launch(
     requirements: RequirementToDraft[],
+    mockups: MockupToDraft[],
     coverage: Coverage,
     check: DraftCheckTool,
     sessionWork: RequirementTestDrafterPayload['sessionWork'],
@@ -526,6 +664,7 @@ export class RequirementTests {
       ...(plannedTests ? { plannedTests } : {}),
       ...(guidance ? { guidance } : {}),
       requirements,
+      mockups,
       sessionWork,
       rejectedTests: coverage.fromSession
         .filter(({ status }) => status === ProposalStatus.Rejected)
@@ -535,6 +674,7 @@ export class RequirementTests {
     this.deps.logger.info('requirement_tests.drafting_started', {
       runId: this.run.runId,
       requirementIds: requirements.map(({ id }) => id),
+      mockupIds: mockups.map(({ mockupId }) => mockupId),
       hasGuidance: Boolean(guidance),
     });
     const result = await this.run.childAgentLauncher.launchRegistered(REQUIREMENT_TEST_DRAFTER_ID, {
@@ -563,6 +703,23 @@ export class RequirementTests {
       featureName: entry.featureName,
       checkedBy: tests.filter((test) => isChecked(entry, [test])).map(mentionOf),
     }));
+  }
+
+  /** A Mockup that could not be read is not drafted: the drafter has nothing to work from. */
+  private mockupsToDraft(wanted: readonly NamedMockup[], { tests }: Coverage): MockupToDraft[] {
+    return wanted.flatMap(({ featureId, featureName, mockupId, name }) =>
+      name === null || featureName === null
+        ? []
+        : [
+            {
+              featureId,
+              featureName,
+              mockupId,
+              name,
+              checkedBy: tests.filter(({ itemIds }) => itemIds?.includes(mockupId)).map(mentionOf),
+            },
+          ],
+    );
   }
 
   private async readCoverage(): Promise<Coverage> {
@@ -606,13 +763,14 @@ export class RequirementTests {
       kind: Pass['kind'];
       taskId: string;
       wanted: readonly NamedRequirement[];
-      notWanted: readonly NotWantedRequirement[];
+      wantedMockups: readonly NamedMockup[];
+      notWanted: readonly NotWanted[];
       unreadableFeatureIds: string[];
       services: ServiceDto[] | null;
       feedback: Record<string, unknown>;
     } & PassResult,
   ): Promise<string> {
-    const { kind, wanted, coverage, reasons, end } = input;
+    const { kind, wanted, wantedMockups, coverage, reasons, end } = input;
     const proposed = (coverage?.fromSession ?? []).filter(
       ({ status }) => status !== ProposalStatus.Rejected,
     );
@@ -625,7 +783,25 @@ export class RequirementTests {
     const tested = checked.filter(({ tests }) => tests.length > 0);
     const gaps = checked
       .filter(({ tests }) => tests.length === 0)
-      .map((entry) => ({ ...entry, reason: reasons.get(refKey(refOf(entry))) }));
+      .map((entry) => ({
+        ...entry,
+        reason: reasons.get(refKey(refOf(entry))),
+        plan: this.plans.get(refKey(refOf(entry))),
+      }));
+    const checkedMockups = wantedMockups.map((mockup) => ({
+      ...mockup,
+      tests: (coverage?.tests ?? []).filter(({ itemIds }) => itemIds?.includes(mockup.mockupId)),
+    }));
+    const testedMockups = checkedMockups.filter(({ tests }) => tests.length > 0);
+    const mockupGaps = checkedMockups
+      .filter(({ tests }) => tests.length === 0)
+      .map((mockup) => ({
+        ...mockup,
+        reason: mockup.unreadable
+          ? `This Mockup could not be read: ${mockup.unreadable}`
+          : reasons.get(mockup.mockupId),
+        plan: this.plans.get(mockup.mockupId),
+      }));
     const finishedOutcome =
       kind === 'list' ? RequirementTestsOutcome.Listed : RequirementTestsOutcome.Drafted;
 
@@ -633,22 +809,49 @@ export class RequirementTests {
       reportType: 'REQUIREMENT_TESTS',
       summary:
         kind === 'list'
-          ? `${plural(tested.length, 'requirement')} tested, ${plural(gaps.length, 'requirement')} without a Test.`
-          : `${plural(added.length, 'Test')} added, ${plural(updated.length, 'Test')} updated, ${plural(gaps.length, 'requirement')} without a Test.`,
+          ? `${countOf(tested.length, testedMockups.length)} tested, ${countOf(gaps.length, mockupGaps.length)} without a Test.`
+          : `${plural(added.length, 'Test')} added, ${plural(updated.length, 'Test')} updated, ${countOf(gaps.length, mockupGaps.length)} without a Test.`,
       outcome: end.status === 'finished' ? finishedOutcome : RequirementTestsOutcome.Failed,
       ...(end.status === 'failed' ? { failureReason: end.reason } : {}),
       testsAdded: added.map(({ proposalId }) => ({ proposalId })),
       testsUpdated: updated.map(({ testId, proposalId }) => ({ testId, proposalId })),
-      requirementsWithTests: tested.map(({ featureId, requirement, tests }) => ({
-        featureId,
-        requirementId: requirement.id,
-        tests: tests.map(coveringTest),
-      })),
-      requirementsWithoutTests: gaps.map(({ featureId, requirement, reason }) => ({
+      requirementsWithTests: tested.map((entry) => {
+        const plan = this.plans.get(refKey(refOf(entry)));
+        return {
+          ...refOf(entry),
+          tests: entry.tests.map(coveringTest),
+          ...(plan ? { plan } : {}),
+        };
+      }),
+      requirementsWithoutTests: gaps.map(({ featureId, requirement, reason, plan }) => ({
         featureId,
         requirementId: requirement.id,
         ...(reason ? { reason } : {}),
+        ...(plan ? { plan } : {}),
       })),
+      ...(testedMockups.length > 0
+        ? {
+            mockupsWithTests: testedMockups.map(({ featureId, mockupId, tests }) => {
+              const plan = this.plans.get(mockupId);
+              return {
+                featureId,
+                mockupId,
+                tests: tests.map(coveringTest),
+                ...(plan ? { plan } : {}),
+              };
+            }),
+          }
+        : {}),
+      ...(mockupGaps.length > 0
+        ? {
+            mockupsWithoutTests: mockupGaps.map(({ featureId, mockupId, reason, plan }) => ({
+              featureId,
+              mockupId,
+              ...(reason ? { reason } : {}),
+              ...(plan ? { plan } : {}),
+            })),
+          }
+        : {}),
       unreadableFeatureIds: input.unreadableFeatureIds,
     });
 
@@ -667,18 +870,31 @@ export class RequirementTests {
           requirement: requirement.statement,
           ...(reason ? { reason } : {}),
         })),
-        testsNotWanted: input.notWanted.map(({ statement, choice }) => ({
-          requirement: statement,
-          choice,
-        })),
+        ...(testedMockups.length > 0
+          ? {
+              mockupsWithTests: testedMockups.map((mockup) => ({
+                mockup: mockupMention(mockup),
+                tests: mockup.tests.map(mentionOf),
+              })),
+            }
+          : {}),
+        ...(mockupGaps.length > 0
+          ? {
+              mockupsWithoutTests: mockupGaps.map((mockup) => ({
+                mockup: mockupMention(mockup),
+                ...(mockup.reason ? { reason: mockup.reason } : {}),
+              })),
+            }
+          : {}),
+        testsNotWanted: input.notWanted,
         unreadableFeatureIds: input.unreadableFeatureIds,
         listSaved: reportSaved,
         ...input.feedback,
         next: [
           kind === 'list'
-            ? 'Nothing was drafted. In your reply, say which requirements are tested, mentioning their Tests, and which are untested, and that the person can add Tests from the Tests card. Do not draft any or offer to.'
-            : 'In your reply, mention each proposed Test, and name each requirement the person asked for that still has none and why.',
-          'Mention a testsNotWanted choice only when it looks out of date against the requirement; never change it yourself.',
+            ? 'Nothing was drafted. In your reply, say which requirements and Mockups are tested, mentioning their Tests, and which are untested, and that the person can add Tests from the Tests card. Do not draft any or offer to.'
+            : 'In your reply, mention each proposed Test, and name each requirement or Mockup the person asked for that still has none and why.',
+          'Mention a testsNotWanted choice only when it looks out of date against the requirement or Mockup; never change it yourself.',
           ...this.setupStep(input.services),
         ].join(' '),
       },
@@ -735,6 +951,8 @@ export class RequirementTests {
         testsUpdated: payload.testsUpdated.length,
         requirementsWithTests: payload.requirementsWithTests?.length ?? 0,
         requirementsWithoutTests: payload.requirementsWithoutTests.length,
+        mockupsWithTests: payload.mockupsWithTests?.length ?? 0,
+        mockupsWithoutTests: payload.mockupsWithoutTests?.length ?? 0,
       });
       return true;
     } catch (error) {

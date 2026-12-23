@@ -5,32 +5,92 @@ import {
   proveTestSetupTool,
   recordTestSetupTool,
 } from '../test-setup/test-setup';
-import { requirementRefSchema } from './named-requirements';
+import { mockupRefSchema, type MockupRef } from './named-mockups';
+import { requirementRefSchema, type RequirementRef } from './named-requirements';
+import type { InvalidPlan } from './requirement-tests';
 
 export const LIST_REQUIREMENT_TESTS_TOOL_NAME = 'list_requirement_tests';
 
+const planSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .optional()
+  .describe(
+    'One sentence on what a Test would check, such as "rename a saved filter, reload the page, and check the new name stays". A plan the person reads, not a drafted Test.',
+  );
+
 const listInput = z.strictObject({
   requirements: z
-    .array(requirementRefSchema)
+    .array(requirementRefSchema.extend({ plan: planSchema }))
     .max(100)
     .optional()
     .describe(
-      "Every Feature requirement you judge this session has delivered so far. Replaces the session's list; empty when the work delivers none. Omit to get the recorded links without saving a list.",
+      "Every Feature requirement you judge this session has delivered so far. Replaces the session's list; empty when the work delivers none. Omit both lists to get the recorded links without saving a list.",
+    ),
+  mockups: z
+    .array(mockupRefSchema.extend({ plan: planSchema }))
+    .max(100)
+    .optional()
+    .describe(
+      "Every Mockup you judge this session has delivered so far, each with the Feature it shows. Replaces the session's Mockups.",
     ),
 });
+
+/** Accepts any plan, so that a bad one is caught per item instead of rejecting both lists. */
+const listBoundary = listInput.extend({
+  requirements: z
+    .array(requirementRefSchema.extend({ plan: z.unknown() }))
+    .max(100)
+    .optional(),
+  mockups: z
+    .array(mockupRefSchema.extend({ plan: z.unknown() }))
+    .max(100)
+    .optional(),
+});
+
+/** The plan to list an item with: none when the one given is invalid, which is recorded. */
+const checkedPlan = (
+  ref: RequirementRef | MockupRef,
+  plan: unknown,
+  invalid: InvalidPlan[],
+): string | undefined => {
+  const parsed = planSchema.safeParse(plan);
+  if (!parsed.success) {
+    const reason = parsed.error.issues.map(({ message }) => message).join('; ');
+    invalid.push({ ...ref, reason });
+  }
+  return parsed.data;
+};
 
 const listRequirementTestsTool: PassThroughSubmissionToolDeclaration = {
   kind: 'pass_through',
   name: LIST_REQUIREMENT_TESTS_TOOL_NAME,
   description:
-    'Once the code is done, record the Feature requirements you judge the work delivers and which Tests already check them. The person sees the list on the Tests card and chooses there what to test. Drafts nothing. Returns what to tell the person and whether to offer test setup. Called without requirements, it only returns the requirements recorded as naming this task, as a starting point.',
+    'Once the code is done, record the Feature requirements and Mockups you judge the work delivers and which Tests already check them. The person sees the list on the Tests card and chooses there what to test. Drafts nothing. Returns what to tell the person and whether to offer test setup. Called without either list, it only returns the requirements recorded as naming this task, as a starting point.',
   inputSchema: z.toJSONSchema(listInput),
+  boundarySchema: z.toJSONSchema(listBoundary),
   async execute({ run, args }) {
     if (!run) {
       throw new Error('Listing Tests requires an active coding turn.');
     }
-    const text = await run.requirementTests.list(listInput.parse(args).requirements);
-    return { content: [{ type: 'text', text }] };
+    const input = listBoundary.parse(args);
+    const invalid: InvalidPlan[] = [];
+    const requirements = input.requirements?.map(({ plan, ...ref }) => ({
+      ...ref,
+      plan: checkedPlan(ref, plan, invalid),
+    }));
+    const mockups = input.mockups?.map(({ plan, ...ref }) => ({
+      ...ref,
+      plan: checkedPlan(ref, plan, invalid),
+    }));
+    const text = await run.requirementTests.list(requirements, mockups);
+    const content = [{ type: 'text' as const, text }];
+    if (invalid.length > 0) {
+      content.push({ type: 'text', text: run.requirementTests.rejectPlans(invalid) });
+    }
+    return { content };
   },
 };
 
@@ -39,12 +99,17 @@ export const DRAFT_REQUIREMENT_TESTS_TOOL_NAME = 'draft_requirement_tests';
 /** The longest guidance a person can give with their choices. */
 export const MAX_GUIDANCE_LENGTH = 4000;
 
-const draftInput = z.strictObject({
+const draftFields = z.strictObject({
   requirements: z
     .array(requirementRefSchema)
-    .min(1)
     .max(100)
+    .default([])
     .describe('The requirements the person asked for Tests of, and no others.'),
+  mockups: z
+    .array(mockupRefSchema)
+    .max(100)
+    .default([])
+    .describe('The Mockups the person asked for Tests of, and no others.'),
   guidance: z
     .string()
     .trim()
@@ -67,12 +132,17 @@ const draftInput = z.strictObject({
     .describe('The Tests the approved plan named for these requirements, copied as written.'),
 });
 
+const draftInput = draftFields.refine(
+  ({ requirements, mockups }) => requirements.length + mockups.length > 0,
+  { message: 'Name at least one requirement or Mockup.' },
+);
+
 const draftRequirementTestsTool: PassThroughSubmissionToolDeclaration = {
   kind: 'pass_through',
   name: DRAFT_REQUIREMENT_TESTS_TOOL_NAME,
   description:
-    'Propose Tests for the requirements a person asked to have tested, from the Tests card or in chat. Only when the person asks: finishing work or an approved plan that names Tests is not a request. A separate agent writes them from the requirements, which takes several minutes. The other requirements stay on the list. Returns what to tell the person.',
-  inputSchema: z.toJSONSchema(draftInput),
+    'Propose Tests for the requirements and Mockups a person asked to have tested, from the Tests card or in chat. Only when the person asks: finishing work or an approved plan that names Tests is not a request. A separate agent writes them from the requirements, which takes several minutes. The others stay on the list. Returns what to tell the person.',
+  inputSchema: z.toJSONSchema(draftFields, { io: 'input' }),
   maxDurationMs: 60 * 60 * 1000,
   async execute({ run, args }) {
     const signal = run?.abortSignal;
@@ -123,6 +193,7 @@ export const turnCheckIntoTestTool: PassThroughSubmissionToolDeclaration = {
       {
         plannedTests: `Turn this one-off check from the validation walkthrough into one reusable Test. Take its expected outcome from the requirement's wording, not from this text.\n\n${check}`,
         requirements,
+        mockups: [],
       },
       signal,
     );

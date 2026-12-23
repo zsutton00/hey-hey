@@ -91,7 +91,22 @@ function futureChangesChoice(mutation: FutureRevisionMutation): boolean {
   );
 }
 
-/** Whether a proposal sets, rewords or removes a requirement's Tests-not-wanted choice. */
+/** Whether the write sets or removes a Mockup's own Tests-not-wanted choice. */
+function changesMockupChoice(updates: unknown): boolean {
+  if (isWorkItemChangeSetValidationRequest(updates)) {
+    return updates.operations.some(
+      (operation) =>
+        operation.op === 'workItem.update' &&
+        operation.testsNotWanted !== undefined,
+    );
+  }
+  return (
+    (updates as { testsNotWanted?: unknown } | null | undefined)
+      ?.testsNotWanted !== undefined
+  );
+}
+
+/** Whether a proposal sets, rewords or removes a Tests-not-wanted choice. */
 export async function proposalChangesTestsNotWanted(
   tx: AnyTransactionClient,
   input: EntityContextInput,
@@ -102,7 +117,10 @@ export async function proposalChangesTestsNotWanted(
   if (input.action === 'VERSIONED_UPDATE') {
     return futureChangesChoice(input.updates as FutureRevisionMutation);
   }
-  if (unpreparedRequirementsChangeChoice(input.updates)) {
+  if (
+    changesMockupChoice(input.updates) ||
+    unpreparedRequirementsChangeChoice(input.updates)
+  ) {
     return true;
   }
 

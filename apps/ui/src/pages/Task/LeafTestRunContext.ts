@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { LeafTestRunState } from "./useLeafTestRun";
+import type { LeafTestRunState } from "@hey-hey/ui-common/components";
 
 /**
  * A leaf Test page's run state, shared by its header, capsule, dialog, Test

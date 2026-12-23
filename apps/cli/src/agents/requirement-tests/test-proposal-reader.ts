@@ -31,6 +31,8 @@ export interface TestProposal {
   createdAt: string;
   /** What the Test would check; null when the proposal leaves that alone or it cannot be read. */
   citations: ExistingTest['citations'] | null;
+  /** Whole items it would check, such as Mockups; read with `citations`. */
+  itemIds: string[];
 }
 
 export interface TestProposalScope {
@@ -119,17 +121,19 @@ export class TestProposalReader {
       return null;
     }
 
+    const checked = this.readCheckedItems(proposal.id, item.data);
     return {
       proposalId: proposal.id,
       testId: creates ? null : proposal.targetEntityId,
       name: proposal.title ?? 'Test',
       status: proposal.status,
       createdAt: proposal.createdAt,
-      citations: this.readCitations(proposal.id, item.data),
+      citations: checked?.citations ?? null,
+      itemIds: checked?.itemIds ?? [],
     };
   }
 
-  private readCitations(proposalId: string, item: z.infer<typeof proposedItem>) {
+  private readCheckedItems(proposalId: string, item: z.infer<typeof proposedItem>) {
     const section = item.sections?.find(({ key }) => key === 'requirements');
     if (!section) {
       return null;
@@ -139,7 +143,7 @@ export class TestProposalReader {
       this.warnUnreadable(proposalId, read.reason);
       return null;
     }
-    return read.citations;
+    return read;
   }
 
   private warnUnreadable(proposalId: string, reason: string): void {

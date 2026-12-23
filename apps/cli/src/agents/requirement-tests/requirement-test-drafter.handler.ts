@@ -18,8 +18,19 @@ export interface RequirementToDraft extends AuthoringRequirement {
   checkedBy: string[];
 }
 
+/** A delivered Mockup the person chose to have tested. */
+export interface MockupToDraft {
+  featureId: string;
+  featureName: string;
+  mockupId: string;
+  name: string;
+  /** Mentions of the Tests that already check it, or wait for review. */
+  checkedBy: string[];
+}
+
 export interface RequirementTestDrafterPayload {
   requirements: RequirementToDraft[];
+  mockups: MockupToDraft[];
   /** This session's task and the Services it worked in, which no link may record. */
   sessionWork: { taskId: string; serviceIds: string[] };
   howToReach?: string | undefined;
@@ -58,20 +69,31 @@ const describeRequirements = (requirements: readonly RequirementToDraft[]): stri
     .join('\n\n');
 };
 
+const describeMockups = (mockups: readonly MockupToDraft[]): string =>
+  mockups
+    .map(({ featureId, featureName, mockupId, name, checkedBy }) => {
+      const checked = checkedBy.length
+        ? `already checked by ${checkedBy.join(', ')}`
+        : 'no Test yet';
+      return `- ${mockupId}: @[task:${mockupId}|${name}] under @[feature:${featureId}|${featureName}] (featureId \`${featureId}\`) — ${checked}`;
+    })
+    .join('\n');
+
 const optionalSection = (heading: string, body: string | undefined): string =>
   body?.trim() ? `\n\n## ${heading}\n\n${body.trim()}` : '';
 
 export const buildRequirementTestDrafterPrompt = ({
   requirements,
+  mockups,
   sessionWork,
   howToReach,
   plannedTests,
   guidance,
   rejectedTests,
   unreadableTests,
-}: RequirementTestDrafterPayload): string => `# Draft Tests for delivered requirements
+}: RequirementTestDrafterPayload): string => `# Draft Tests for delivered work
 
-A coding session has finished work that delivers the requirements below, and a person asked for Tests of them. Propose the Tests that check them, for the person to review. You cannot ask anyone a question, and you cannot see the code. Change nothing except by proposing Tests.
+A coding session has finished work that delivers the items below, and a person asked for Tests of them. Propose the Tests that check them, for the person to review. You cannot ask anyone a question, and you cannot see the code. Change nothing except by proposing Tests.
 
 ${testWritingRules({
   unobservable: 'list it in `notDrafted` with that reason',
@@ -97,12 +119,30 @@ Read \`testingByService\` with \`get_edges\` for the Services behind this work: 
 ${testSubmissionSteps}
 3. Finish with one line. The session reads your proposals itself.
 
+## One Test for several items
+
+One Test may check several of the items below. Prefer fewer, more comprehensive Tests.${
+  requirements.length
+    ? `
+
 ## Requirements
 
-${describeRequirements(requirements)}${optionalSection(
+${describeRequirements(requirements)}`
+    : ''
+}${
+  mockups.length
+    ? `
+
+## Mockups
+
+Cite each in a Test's \`mockupIds\`. A Test of a Mockup needs no requirement: take its expected outcome from the Mockup's reviewed content, read with \`get_full_entity\`. Name a Mockup you leave without a Test in \`notDrafted\` by its \`mockupId\`.
+
+${describeMockups(mockups)}`
+    : ''
+}${optionalSection(
   'What the person asked for',
   guidance &&
-    `Follow this, also where it differs from how many Tests you would otherwise draft. Expected outcomes still come from the requirements' wording.\n\n${guidance}`,
+    `Follow this, also where it differs from how many Tests you would otherwise draft. Expected outcomes still come from the requirements' wording and the Mockups' content.\n\n${guidance}`,
 )}${optionalSection('Tests the approved plan named', plannedTests)}${optionalSection(
   'How to reach the feature',
   howToReach &&

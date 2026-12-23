@@ -3256,6 +3256,68 @@ RequirementTestsUncoveredRequirement:
       description: >
         Why the requirement has no Test, when known: what the drafting step said,
         or the Service choice that may mean none is wanted.
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >
+        One sentence on what a Test of this requirement would check, written by
+        the session's agent. It is a plan, not a drafted Test. Absent on reports
+        saved before plans were recorded.
+
+RequirementTestsCoveredMockup:
+  type: object
+  additionalProperties: false
+  description: A delivered Mockup that a live or proposed Test checks.
+  required:
+    - featureId
+    - mockupId
+    - tests
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature the Mockup shows, as judged by the session's agent.
+    mockupId:
+      type: string
+      format: uuid
+    tests:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/RequirementTestsCoveringTest"
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >
+        One sentence on what a Test of this Mockup would check. Shown if
+        every Test covering it is later rejected.
+
+RequirementTestsUncoveredMockup:
+  type: object
+  additionalProperties: false
+  description: A delivered Mockup that no live or proposed Test checks.
+  required:
+    - featureId
+    - mockupId
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature the Mockup shows, as judged by the session's agent.
+    mockupId:
+      type: string
+      format: uuid
+    reason:
+      type: string
+      minLength: 1
+      description: Why the Mockup has no Test, when known.
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: One sentence on what a Test of this Mockup would check.
 
 RequirementTestsCoveringTest:
   type: object
@@ -3290,6 +3352,13 @@ RequirementTestsCoveredRequirement:
       minItems: 1
       items:
         $ref: "#/RequirementTestsCoveringTest"
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >
+        One sentence on what a Test of this requirement would check. Shown if
+        every Test covering it is later rejected.
 
 RequirementTestsReportPayload:
   description: >
@@ -3344,6 +3413,20 @@ RequirementTestsReportPayload:
             through a Service.
           items:
             $ref: "#/RequirementTestsUncoveredRequirement"
+        mockupsWithTests:
+          type: array
+          description: >
+            Delivered Mockups that a live or proposed Test checks. Absent on
+            reports saved before Mockups were listed.
+          items:
+            $ref: "#/RequirementTestsCoveredMockup"
+        mockupsWithoutTests:
+          type: array
+          description: >
+            Delivered Mockups that no live or proposed Test checks. Leaves out
+            Mockups a person marked as not wanting Tests.
+          items:
+            $ref: "#/RequirementTestsUncoveredMockup"
         unreadableFeatureIds:
           type: array
           description: >

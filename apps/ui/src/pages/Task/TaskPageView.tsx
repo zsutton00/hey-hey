@@ -38,6 +38,7 @@ import {
   EntityGrid,
   EntityListItem,
   InteractionComponent,
+  MockupTestsNotWanted,
   MockupUxFlows,
   WorkItemEditor,
   WorkItemMetadata,
@@ -796,6 +797,14 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                           <>
                             {isLeafTest && (
                               <LeafTestBanners projectId={projectId} />
+                            )}
+                            {task.type === "mockup" && (
+                              <MockupTestsNotWanted
+                                key={task.id}
+                                organizationId={organizationId}
+                                projectId={projectId}
+                                mockup={task}
+                              />
                             )}
                             <WorkItemReadView
                               htmlCssRenderingContext="page"

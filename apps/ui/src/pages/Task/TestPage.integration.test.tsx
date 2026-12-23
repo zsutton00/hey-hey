@@ -46,6 +46,19 @@ const mocks = vi.hoisted(() => ({
   monitorType: vi.fn(),
 }));
 
+const machine = vi.hoisted(() => ({
+  selectedMachine: {
+    machineId: "local-cli",
+    bindings: [
+      { serviceId: "docs" },
+      { serviceId: "web" },
+      { serviceId: "e2e" },
+    ],
+  },
+  executionReadyMachines: [{ machineId: "local-cli" }],
+  isReady: true,
+}));
+
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-router-dom")>()),
   useNavigate: () => mocks.navigate,
@@ -140,18 +153,7 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
     </>
   ),
   useLaunchAgentSession: mocks.launcher,
-  useMachineResolution: () => ({
-    selectedMachine: {
-      machineId: "local-cli",
-      bindings: [
-        { serviceId: "docs" },
-        { serviceId: "web" },
-        { serviceId: "e2e" },
-      ],
-    },
-    executionReadyMachines: [{ machineId: "local-cli" }],
-    isReady: true,
-  }),
+  useMachineResolution: () => machine,
   useItemMonitorKinds: () => [{ key: "TEST" }],
   useMonitorStart: mocks.monitorStart,
   useSuiteTestResult: mocks.suiteResult,
@@ -179,6 +181,79 @@ vi.mock("@hey-hey/ui-common/data", () => ({
   useWorkItems: mocks.workItems,
   useWorkItemTypeByKey: mocks.monitorType,
 }));
+
+// The Run dialog lives in the shared package and reads these from their own modules.
+vi.mock(
+  "../../../../../packages/ui-common/src/components/AgentSession/operations/useLaunchAgentSession",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useLaunchAgentSession: mocks.launcher,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/components/AgentSession/runtime/coding/useMachineResolution",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useMachineResolution: () => machine,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useReportHistory",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useReportHistory: mocks.history,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useReports",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useReports: mocks.latestReports,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useAgentSessionCurrentState",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useAgentSessionCurrentState: () => ({
+      currentState: AgentSessionCurrentState.Idle,
+      revision: 0,
+    }),
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useTestRunFreshness",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useConfirmTestFreshness: () => vi.fn(),
+    useLeafTestFreshness: mocks.leafFreshness,
+    useTestRunFreshness: () => mocks.freshness,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useTestRunServiceNeeds",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useTestRunServiceNeedsReader: () => mocks.readServiceNeeds,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useServices",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useServices: () => ({
+      services: [{ id: "docs" }, { id: "web" }, { id: "e2e" }],
+      isLoading: false,
+    }),
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useWorkItemTypes",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useWorkItemTypeByKey: mocks.monitorType,
+  }),
+);
 
 vi.mock("@hey-hey/ui-common/context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@hey-hey/ui-common/context")>()),
@@ -619,6 +694,46 @@ describe("Test and suite pages", () => {
         expect.stringContaining("/resolve-agent-session-by-id/"),
       ),
     );
+  });
+
+  it("leaves the choice between two bound testers to the agent", async () => {
+    // Both testers are bound on this machine; the Test fits only one of them.
+    mocks.readServiceNeeds.mockResolvedValue({
+      underTest: ["web"],
+      testerIds: ["e2e", "docs"],
+    });
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    await screen.findByTestId(`${RUNTIME}-catalog-ready`);
+    fireEvent.click(screen.getByTestId("test-run-start"));
+
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    const launched = mocks.launch.mock
+      .calls[0]?.[1] as AgentSessionLaunchBinding;
+    expect(launched.session).toMatchObject({
+      serviceIds: ["web"],
+      launchServiceId: "web",
+    });
+  });
+
+  it("runs the leaf with no Service when none is known for it", async () => {
+    mocks.readServiceNeeds.mockResolvedValue({ underTest: [], testerIds: [] });
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    await screen.findByTestId(`${RUNTIME}-catalog-ready`);
+    fireEvent.click(screen.getByTestId("test-run-start"));
+
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    const launched = mocks.launch.mock
+      .calls[0]?.[1] as AgentSessionLaunchBinding;
+    expect(launched.session.serviceIds).toBeUndefined();
+    expect(launched.session.launchServiceId).toBeUndefined();
   });
 
   it("checks a behind Test in the Run dialog and runs anyway with the reviewed comparison", async () => {
