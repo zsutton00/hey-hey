@@ -6,6 +6,7 @@ import type { GoalPmRoutingCreation, GoalPmRoutingOption } from "../../../api";
 import { KEYS } from "../../../i18n/keys";
 import { MarkdownRenderer } from "../../shared/MarkdownRenderer";
 import { GoalPmNewConversationAction } from "./GoalPmNewConversationAction";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const presentation = (option: GoalPmRoutingOption, t: TFunction) => {
   const card = KEYS.goalPmAction.card;
@@ -72,6 +73,7 @@ export function GoalPmOptionCard({
   createdConversation,
   onSelect,
 }: GoalPmOptionCardProps) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const titleId = useId();
   const { type, action } = presentation(option, t);
@@ -148,7 +150,8 @@ export function GoalPmOptionCard({
           >
             {t(KEYS.goalPmAction.card.openConversation)}
           </Button>
-        ) : option.kind === "startNewConversation" && !completed ? (
+        ) : !startAgentSessions ? null : option.kind ===
+            "startNewConversation" && !completed ? (
           <GoalPmNewConversationAction
             organizationId={organizationId}
             projectId={projectId}

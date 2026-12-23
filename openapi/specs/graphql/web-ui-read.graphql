@@ -244,6 +244,7 @@ type WorkItem {
   source: String!
   status: String!
   tag: String
+  testsNotWanted: JSON
   trackedEntities: [TrackedEntity!]
   trackedWorkSummary: TrackedWorkSummary
   type: String!

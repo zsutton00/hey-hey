@@ -1,5 +1,7 @@
 import { DiagramElementLookupService } from './diagram-element-lookup.service';
 import type { WorkItemStatusMeaningKind } from '@hey-hey/contracts/api/models';
+import type { FeatureRequirementTestsNotWanted } from '@hey-hey/contracts/api/models';
+import { readStoredTestsNotWanted } from './requirement-tests-not-wanted';
 import {
   legacyScriptMatchesWording,
   readRecordedTestScript,
@@ -1739,6 +1741,12 @@ export class TaskService {
         ? { config: readWorkItemConfig(task.config) }
         : {}),
       tag: task.tag ?? undefined,
+      testsNotWanted: readStoredTestsNotWanted(task.testsNotWanted, (detail) =>
+        this.logger.warn('Ignored an unreadable testsNotWanted choice', {
+          taskId: task.id,
+          detail,
+        }),
+      ),
       childCounts: publicChildCounts,
       ...(testChildren !== undefined && this.isBuiltInTest(task)
         ? {
@@ -5977,6 +5985,8 @@ export class TaskService {
     effectiveParentId?: string | null,
     requirementsReplacedLater = false,
     supersessionTransition = false,
+    /** The choice with its person and time, taken at approval. */
+    stampedTestsNotWanted?: FeatureRequirementTestsNotWanted,
   ): Promise<{ task: TaskEntity; postCommit: TaskUpdatePostCommit }> {
     const contextManager = EventContextManager.getInstance();
     const currentContext = contextManager.getCurrentContext();
@@ -6390,7 +6400,34 @@ export class TaskService {
       );
     }
 
+    const { testsNotWanted } = nonSectionUpdates;
+    if (
+      testsNotWanted !== undefined &&
+      targetTaskType !== WORK_ITEM_TYPE_KEYS.Mockup
+    ) {
+      this.logger.warn('Rejected testsNotWanted on a non-Mockup', {
+        taskId,
+        type: targetTaskType,
+      });
+      throw new BadRequestException(
+        `testsNotWanted is only accepted for Mockups (target is ${targetTaskType}).`,
+      );
+    }
+    if (testsNotWanted && !stampedTestsNotWanted?.recordedBy) {
+      this.logger.warn('Rejected testsNotWanted without an approving person', {
+        taskId,
+      });
+      throw new ConflictException(
+        'Only a person can decide that something does not want Tests. Approve this proposal to record the choice.',
+      );
+    }
+
     const updateData: Prisma.TaskUncheckedUpdateInput = {};
+    if (testsNotWanted !== undefined) {
+      updateData.testsNotWanted = testsNotWanted
+        ? (stampedTestsNotWanted as Prisma.InputJsonObject)
+        : Prisma.DbNull;
+    }
     if (nonSectionUpdates.name !== undefined) {
       updateData.name = nonSectionUpdates.name;
     }

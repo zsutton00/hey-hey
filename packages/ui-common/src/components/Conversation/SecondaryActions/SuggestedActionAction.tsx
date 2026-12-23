@@ -26,6 +26,7 @@ import type {
   SecondaryActionConfigWithHandler,
   SecondaryActionContext,
 } from "../../LlmForms/Registry/types";
+import { useProjectAccess } from "../../ProjectAccess";
 interface SuggestedActionActionProps {
   action: SecondaryActionConfigWithHandler;
   context: SecondaryActionContext;
@@ -56,6 +57,7 @@ export const SuggestedActionAction: React.FC<SuggestedActionActionProps> = ({
   recordDecision,
   trackUI,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const modalService = useModalService();
 
@@ -216,18 +218,20 @@ export const SuggestedActionAction: React.FC<SuggestedActionActionProps> = ({
 
   return (
     <Box sx={{ mb: 2 }}>
-      <Button
-        variant="outlined"
-        onClick={handleOpenModal}
-        data-testid={`suggested-action-${action.id}`}
-        disabled={isSuggestionAccepted || isSuggestionRejected}
-      >
-        {isSuggestionAccepted
-          ? generatedLabel
-          : isSuggestionRejected
-            ? rejectedLabel
-            : actionLabel}
-      </Button>
+      {changeContent && (
+        <Button
+          variant="outlined"
+          onClick={handleOpenModal}
+          data-testid={`suggested-action-${action.id}`}
+          disabled={isSuggestionAccepted || isSuggestionRejected}
+        >
+          {isSuggestionAccepted
+            ? generatedLabel
+            : isSuggestionRejected
+              ? rejectedLabel
+              : actionLabel}
+        </Button>
+      )}
     </Box>
   );
 };

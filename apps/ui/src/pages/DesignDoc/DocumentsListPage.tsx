@@ -22,8 +22,10 @@ import { compose } from "@hey-hey/ui-common/i18n";
 import { PageBreadcrumbs } from "../../components/Layout";
 import type { DesignDocLibraryNodeDto } from "@hey-hey/contracts/api";
 import { WebPathService } from "@hey-hey/ui-common/services";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export const DocumentsListPage: React.FC = () => {
+  const { changeContent } = useProjectAccess();
   const { projectId } = useParams<{ projectId: string }>();
   const { currentOrgId } = useUserIdentity() || {};
   const navigate = useNavigate();
@@ -161,14 +163,16 @@ export const DocumentsListPage: React.FC = () => {
             <IconButton onClick={handleRefresh} title="Refresh">
               <RefreshIcon />
             </IconButton>
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={handleOpenCreateDocument}
-              disabled={!modalService}
-            >
-              {t("documents.createDocument", "Create Document")}
-            </Button>
+            {changeContent && (
+              <Button
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={handleOpenCreateDocument}
+                disabled={!modalService}
+              >
+                {t("documents.createDocument", "Create Document")}
+              </Button>
+            )}
           </Box>
         </Stack>
 

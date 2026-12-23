@@ -54,6 +54,7 @@ import {
   EntityFilters,
   EntityGrid,
   EntityListItem,
+  FeatureTagBadge,
   FeatureTagSelector,
   type GraphConversationLaunchInput,
   InteractionComponent,
@@ -121,6 +122,7 @@ import {
 import { tabTransitionVariants } from "../../utils/routeTransitions";
 import { SetReadyActionCapsule } from "../Task/SetReadyActionCapsule";
 import { useFeatureTreeVisualizationReady } from "./useFeatureTreeVisualizationReady";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const FeatureTreeVisualization = lazy(
   () => import("@hey-hey/ui-common/feature-tree-visualization"),
@@ -299,6 +301,7 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
   onConfirmAdminAction,
   onTagChanged,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const isPreviewPresentation = usePreviewPresentation();
   const { hostRef: featureTreeHostRef, isReady: isFeatureTreeReady } =
@@ -561,19 +564,22 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
           ),
         }}
       >
-        {activeTab === "feature" && !isEditing && !isRefining && (
-          <CapsuleAction
-            id="edit-feature"
-            label={t("common.edit", "Edit")}
-            icon={EditIcon}
-            actionGroup="page"
-            tier="page"
-            order={100}
-            behavior="click"
-            onClick={onEdit}
-            iconStyle={{ backgroundColor: "#2563EB", color: "#fff" }}
-          />
-        )}
+        {changeContent &&
+          activeTab === "feature" &&
+          !isEditing &&
+          !isRefining && (
+            <CapsuleAction
+              id="edit-feature"
+              label={t("common.edit", "Edit")}
+              icon={EditIcon}
+              actionGroup="page"
+              tier="page"
+              order={100}
+              behavior="click"
+              onClick={onEdit}
+              iconStyle={{ backgroundColor: "#2563EB", color: "#fff" }}
+            />
+          )}
         {activeTab === "feature" && showStatusActionCapsule && (
           <SetReadyActionCapsule
             organizationId={organizationId}
@@ -634,12 +640,16 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
               }
               metadataComponent={
                 isTypeDefinitionResolved ? (
-                  <FeatureTagSelector
-                    value={task.tag}
-                    onChange={onTagChanged}
-                    disabled={isRefining}
-                    size="small"
-                  />
+                  changeContent ? (
+                    <FeatureTagSelector
+                      value={task.tag}
+                      onChange={onTagChanged}
+                      disabled={isRefining}
+                      size="small"
+                    />
+                  ) : (
+                    <FeatureTagBadge tag={task.tag} />
+                  )
                 ) : undefined
               }
             />
@@ -793,29 +803,33 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
                             spacing={1}
                             sx={{ justifyContent: "flex-end", mb: 2 }}
                           >
-                            <Button
-                              variant="outlined"
-                              startIcon={<ForumIcon />}
-                              onClick={onOpenDiscussTasks}
-                              data-testid="feature-children-discuss-button"
-                              data-demo-target={
-                                MINI_DEMO_TARGETS.featureChildrenDiscussButton
-                              }
-                            >
-                              {t("tasks.discussTasks", "Discuss Tasks")}
-                            </Button>
-                            <Button
-                              variant="contained"
-                              startIcon={<AddIcon />}
-                              onClick={
-                                activeChildTypeKey === "FEATURE"
-                                  ? onOpenNewFeatureModal
-                                  : onOpenNewTaskModal
-                              }
-                              data-testid="feature-children-create-button"
-                            >
-                              {createButtonLabel}
-                            </Button>
+                            {startAgentSessions && (
+                              <Button
+                                variant="outlined"
+                                startIcon={<ForumIcon />}
+                                onClick={onOpenDiscussTasks}
+                                data-testid="feature-children-discuss-button"
+                                data-demo-target={
+                                  MINI_DEMO_TARGETS.featureChildrenDiscussButton
+                                }
+                              >
+                                {t("tasks.discussTasks", "Discuss Tasks")}
+                              </Button>
+                            )}
+                            {changeContent && (
+                              <Button
+                                variant="contained"
+                                startIcon={<AddIcon />}
+                                onClick={
+                                  activeChildTypeKey === "FEATURE"
+                                    ? onOpenNewFeatureModal
+                                    : onOpenNewTaskModal
+                                }
+                                data-testid="feature-children-create-button"
+                              >
+                                {createButtonLabel}
+                              </Button>
+                            )}
                           </Stack>
                         )}
                       {isStandardTaskTab ? (
@@ -890,7 +904,9 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
                             : "No items yet"
                         }
                         showCreateButton={
-                          !isPreviewPresentation && Boolean(createButtonLabel)
+                          changeContent &&
+                          !isPreviewPresentation &&
+                          Boolean(createButtonLabel)
                         }
                         onCreateItem={
                           activeChildTypeKey === "FEATURE"
@@ -1004,31 +1020,33 @@ export const FeaturePageView: React.FC<FeaturePageViewProps> = ({
                   <AdminTab
                     metadataItems={adminMetadataItems}
                     actions={
-                      <>
-                        <Button
-                          startIcon={<ArchiveIcon />}
-                          onClick={onArchiveClick}
-                          variant="outlined"
-                          disabled={isArchived || isSubmittingAdminAction}
-                          size="small"
-                          data-testid="feature-archive-button"
-                        >
-                          {isArchived
-                            ? t("features.admin.archived", "Archived")
-                            : t("features.admin.archive", "Archive")}
-                        </Button>
-                        <Button
-                          startIcon={<DeleteIcon />}
-                          onClick={onDeleteClick}
-                          variant="outlined"
-                          color="error"
-                          disabled={isSubmittingAdminAction}
-                          size="small"
-                          data-testid="feature-delete-button"
-                        >
-                          {t("features.admin.delete", "Delete")}
-                        </Button>
-                      </>
+                      changeContent ? (
+                        <>
+                          <Button
+                            startIcon={<ArchiveIcon />}
+                            onClick={onArchiveClick}
+                            variant="outlined"
+                            disabled={isArchived || isSubmittingAdminAction}
+                            size="small"
+                            data-testid="feature-archive-button"
+                          >
+                            {isArchived
+                              ? t("features.admin.archived", "Archived")
+                              : t("features.admin.archive", "Archive")}
+                          </Button>
+                          <Button
+                            startIcon={<DeleteIcon />}
+                            onClick={onDeleteClick}
+                            variant="outlined"
+                            color="error"
+                            disabled={isSubmittingAdminAction}
+                            size="small"
+                            data-testid="feature-delete-button"
+                          >
+                            {t("features.admin.delete", "Delete")}
+                          </Button>
+                        </>
+                      ) : undefined
                     }
                   />
                 </motion.div>

@@ -1,3 +1,8 @@
+import {
+  NotProjectChange,
+  ProjectChange,
+  fromParam,
+} from '../auth/project-operation';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import { ProjectResourceAccessService } from '../auth/services/project-resource-access.service';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -41,6 +46,7 @@ import { OrganizationId } from '../types';
 @ApiTags('Tags')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ in: [fromParam('tag', 'id')] })
 @Controller('api/v1/organizations/:organizationId/tags')
 @ProjectResourceId('tag')
 export class TagController {
@@ -180,6 +186,7 @@ export class TagController {
     return this.tagService.delete(id, organizationId);
   }
 
+  @NotProjectChange('checkedInHandler')
   @Post('sync/artifacts')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Sync Denormalized Tags for All Artifacts' })
@@ -208,7 +215,11 @@ export class TagController {
   ): Promise<{ synced: number }> {
     return this.tagService.syncAllArtifactTags(
       organizationId,
-      await this.projectAccess.accessibleProjectIds(userId, organizationId),
+      await this.projectAccess.projectIdsAllowing(
+        userId,
+        organizationId,
+        'changeProjectContent',
+      ),
     );
   }
 }
@@ -216,6 +227,7 @@ export class TagController {
 @ApiTags('Artifacts')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ in: [fromParam('artifact', 'id')] })
 @Controller('organizations/:organizationId/artifacts')
 @ProjectResourceId('artifact')
 export class ArtifactTagController {
@@ -271,6 +283,7 @@ export class ArtifactTagController {
     );
   }
 
+  @ProjectChange({ in: [fromParam('artifact', 'artifactId')] })
   @Delete(':artifactId/tags/:tagId')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Remove Tag from Artifact' })
@@ -334,6 +347,7 @@ export class ArtifactTagController {
 @ApiTags('Projects')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ in: [fromParam('project', 'id')] })
 @Controller('organizations/:organizationId/projects')
 @ProjectResourceId('project')
 export class ProjectTagController {
@@ -389,6 +403,7 @@ export class ProjectTagController {
     );
   }
 
+  @ProjectChange({ capability: 'changeProjectContent' })
   @Delete(':projectId/tags/:tagId')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Remove Tag from Project' })
@@ -422,6 +437,7 @@ export class ProjectTagController {
 @ApiTags('Initiatives')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ in: [fromParam('initiative', 'id')] })
 @Controller('organizations/:organizationId/initiatives')
 @ProjectResourceId('initiative')
 export class InitiativeTagController {
@@ -477,6 +493,7 @@ export class InitiativeTagController {
     );
   }
 
+  @ProjectChange({ in: [fromParam('initiative', 'initiativeId')] })
   @Delete(':initiativeId/tags/:tagId')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Remove Tag from Initiative' })

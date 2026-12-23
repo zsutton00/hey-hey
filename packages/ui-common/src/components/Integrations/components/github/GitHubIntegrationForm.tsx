@@ -18,6 +18,7 @@ interface GitHubIntegrationFormProps {
 import { GitHubAppSetupDialog } from "./GitHubAppSetupDialog";
 import { apiClient } from "../../../../clients";
 import { extractErrorMessage } from "../../../../utils/errorUtils";
+import { useProjectAccess } from "../../../ProjectAccess";
 
 /**
  * The GitHub connection of one project: connect through the GitHub App, see its health, and
@@ -29,6 +30,7 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
   projectId,
   onConnectionChange,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
 
   const config = (integration.config ?? {}) as GitHubIntegrationConfig;
@@ -69,11 +71,12 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
   }, [organizationId, projectId, integration.id]);
 
   // Until GitHub pushes access changes, opening the screen is what refreshes health.
+  // The check saves its result, so someone who can only read sees the saved health.
   useEffect(() => {
-    if (isApp) {
+    if (isApp && changeContent) {
       void checkConnection();
     }
-  }, [isApp, checkConnection]);
+  }, [isApp, changeContent, checkConnection]);
 
   const organization = config.installationAccount?.login;
 
@@ -107,9 +110,11 @@ export const GitHubIntegrationForm: React.FC<GitHubIntegrationFormProps> = ({
           <Alert
             severity="info"
             action={
-              <Button onClick={checkConnection}>
-                {t(KEYS.integrations.github.checkAgain)}
-              </Button>
+              changeContent ? (
+                <Button onClick={checkConnection}>
+                  {t(KEYS.integrations.github.checkAgain)}
+                </Button>
+              ) : undefined
             }
           >
             {organization

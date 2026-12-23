@@ -48,6 +48,9 @@ export const isChecked = (
     ),
   );
 
+export const isMockupChecked = (mockupId: string, tests: readonly ExistingTest[]): boolean =>
+  tests.some(({ itemIds }) => itemIds?.includes(mockupId));
+
 const describeServiceChoice = ({ id, name, config }: ServiceDto): string => {
   const testing = config?.testing;
   const choice = testing ? ` (${formatTestsNotWanted(testing)})` : '';
@@ -73,8 +76,8 @@ export class RequirementCoverageReader {
     const { existingTests, unreadableTests } = await this.context.readExistingTests();
     const testIds = new Set([...existingTests, ...unreadableTests].map(({ id }) => id));
     const pending = await new TestProposalReader(this.scope, this.deps).readPending(testIds);
-    const proposed = pending.flatMap(({ proposalId, name, citations }) =>
-      citations ? [{ id: proposalId, name, citations, proposed: true }] : [],
+    const proposed = pending.flatMap(({ proposalId, name, citations, itemIds }) =>
+      citations ? [{ id: proposalId, name, citations, itemIds, proposed: true }] : [],
     );
     return { tests: [...existingTests, ...proposed], unreadableTests, testIds, pending };
   }

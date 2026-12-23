@@ -52,6 +52,7 @@ import { getInterstitialTiming } from "./interstitialTiming";
 import { useRetryConversationOpenTrigger } from "../../../data/hooks";
 import { ConversationUncertainty } from "../../Uncertainties/ConversationUncertainty";
 import { SYSTEM_MESSAGE_MAX_WIDTH } from "./messageMaxWidth";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const TERMINAL_CAPACITY_MESSAGE =
   "The provider is temporarily at capacity for the selected model. Please retry.";
@@ -153,6 +154,7 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
     renderTimestamp = false,
     "data-testid": dataTestId,
   }) => {
+    const { startAgentSessions } = useProjectAccess();
     // Get context data instead of props
     const {
       project,
@@ -404,7 +406,8 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
                 })()
               )}
 
-              {conversationMessage.message.type === MessageType.System &&
+              {startAgentSessions &&
+                conversationMessage.message.type === MessageType.System &&
                 conversationMessage.message.data?.response ===
                   TERMINAL_CAPACITY_MESSAGE && (
                   <Button

@@ -34,6 +34,7 @@ import { buildCanonicalPlanExecutionGraphViewModel } from "./buildCanonicalPlanE
 import { PlanAutomationChoiceDialog } from "./PlanAutomationChoiceDialog";
 import { PlanCompletionAction } from "./PlanCompletionAction";
 import { isRelatedNonTerminalTaskMonitor } from "./planAutomationEligibility";
+import { useProjectAccess } from "../ProjectAccess";
 
 interface PlanViewerBaseProps {
   organizationId: string;
@@ -77,13 +78,15 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
   projectId,
   planId,
   disablePreview,
-  readOnly,
+  readOnly: readOnlyRequested,
   selectedStageId,
   onStageChange,
   onNavigateToTask,
   onAutomateStage,
   onViewAutomation,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
+  const readOnly = readOnlyRequested || !changeContent;
   const navigate = useNavigate();
   const pathService = usePathService();
   const planResult = useCanonicalPlanAggregate(
@@ -149,6 +152,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
   );
 
   const canAutomateStage =
+    startAgentSessions &&
     plan?.status === WorkStatus.Active &&
     selectedStage !== undefined &&
     selectedStage.stage.status !== WorkStatus.Refining &&

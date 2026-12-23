@@ -15,19 +15,20 @@ describe('ServiceController', () => {
   let mockServiceService: jest.Mocked<
     Pick<
       ServiceService,
-      'removeLink' | 'archive' | 'delete' | 'findOwningProjectId'
+      'removeLink' | 'update' | 'archive' | 'delete' | 'findOwningProjectId'
     >
   >;
-  let mockProjectAccess: { assertProjectRoles: jest.Mock };
+  let mockProjectAccess: { assertProjectRole: jest.Mock };
 
   beforeEach(async () => {
     mockServiceService = {
       removeLink: jest.fn(),
+      update: jest.fn(),
       archive: jest.fn(),
       delete: jest.fn(),
       findOwningProjectId: jest.fn(),
     };
-    mockProjectAccess = { assertProjectRoles: jest.fn() };
+    mockProjectAccess = { assertProjectRole: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ServiceController],
@@ -122,11 +123,10 @@ describe('ServiceController', () => {
 
       await controller.archive('service-1', 'alice', testIds.organization);
 
-      expect(mockProjectAccess.assertProjectRoles).toHaveBeenCalledWith(
-        'alice',
-        testIds.organization,
+      expect(mockProjectAccess.assertProjectRole).toHaveBeenCalledWith(
         testIds.project,
-        ['OWNER', 'ARCHITECT'],
+        'alice',
+        'manageServiceLifecycle',
       );
       expect(mockServiceService.archive).toHaveBeenCalledWith(
         'service-1',
@@ -136,7 +136,7 @@ describe('ServiceController', () => {
 
     it('does not delete when the caller lacks the project role', async () => {
       mockServiceService.findOwningProjectId.mockResolvedValue(testIds.project);
-      mockProjectAccess.assertProjectRoles.mockRejectedValue(
+      mockProjectAccess.assertProjectRole.mockRejectedValue(
         new ForbiddenException(),
       );
 
@@ -146,13 +146,31 @@ describe('ServiceController', () => {
       expect(mockServiceService.delete).not.toHaveBeenCalled();
     });
 
+    it('treats setting the archived status as archiving', async () => {
+      mockServiceService.findOwningProjectId.mockResolvedValue(testIds.project);
+      mockProjectAccess.assertProjectRole.mockRejectedValue(
+        new ForbiddenException(),
+      );
+
+      await expect(
+        controller.update(
+          'service-1',
+          { status: 'ARCHIVED' },
+          testIds.organization,
+          'member',
+          'Member',
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(mockServiceService.update).not.toHaveBeenCalled();
+    });
+
     it('rejects lifecycle changes for services without an owning project', async () => {
       mockServiceService.findOwningProjectId.mockResolvedValue(null);
 
       await expect(
         controller.archive('service-1', 'alice', testIds.organization),
       ).rejects.toBeInstanceOf(ForbiddenException);
-      expect(mockProjectAccess.assertProjectRoles).not.toHaveBeenCalled();
+      expect(mockProjectAccess.assertProjectRole).not.toHaveBeenCalled();
       expect(mockServiceService.archive).not.toHaveBeenCalled();
     });
   });

@@ -312,6 +312,7 @@ export class ProposalReconciliationGroupService {
     let replacement = await authoring.start(
       input.organizationId,
       input.projectId,
+      input.user.userId,
       group.conversationId
         ? { originatingConversationId: group.conversationId as ConversationId }
         : {},
@@ -345,6 +346,7 @@ export class ProposalReconciliationGroupService {
           input.projectId,
           replacement.groupId,
           memberIds.get(member.id)!,
+          input.user.userId,
           {
             expectedRevision: replacement.currentRevision,
             prerequisiteMemberIds: [...new Set(prerequisites)],

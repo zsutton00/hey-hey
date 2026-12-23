@@ -53,6 +53,17 @@ export function buildTaskDiff(
     lines.new.push(`**Type:** ${updates.type}`);
   }
 
+  if (updates.testsNotWanted !== undefined) {
+    const describe = (choice: UpdateTaskDto["testsNotWanted"]) => {
+      if (!choice) {
+        return "(no choice)";
+      }
+      return choice.reason ? `Not wanted: ${choice.reason}` : "Not wanted";
+    };
+    lines.old.push(`**Tests:** ${describe(existing.testsNotWanted)}`);
+    lines.new.push(`**Tests:** ${describe(updates.testsNotWanted)}`);
+  }
+
   if (updates.dueDate !== undefined) {
     lines.old.push(`**Due Date:** ${existing.dueDate ?? "(none)"}`);
     lines.new.push(`**Due Date:** ${updates.dueDate}`);

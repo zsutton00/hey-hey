@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { SessionRole } from '@hey-hey/contracts/api/models';
 import type { WorkItemTypeRoleGuidanceDto } from '@hey-hey/contracts/api/models';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
@@ -381,6 +382,7 @@ export class WorkItemTypeController {
     );
   }
 
+  @NotProjectChange('read')
   @Post('status-authoring')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Suggest and resolve work-item statuses' })
@@ -395,6 +397,7 @@ export class WorkItemTypeController {
     return resolveWorkItemStatusAuthoring(body);
   }
 
+  @NotProjectChange('read')
   @Post('guidance/batch')
   @ApiOperation({ summary: 'Read work-item type guidance for a batch' })
   @ApiResponse({

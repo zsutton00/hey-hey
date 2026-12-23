@@ -40,6 +40,7 @@ import {
 import { OpenSessionControl } from "../Card/OpenSessionControl";
 import { startedCardSessionId } from "../../FollowOnSession/cardSessions";
 import { useConversationContext } from "./ConversationContext";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const PROJECT_ASSISTANT_DISABLED = {
   enabled: false,
@@ -157,6 +158,7 @@ const ProposedUpdateCard: React.FC<ProposedUpdateCardProps> = ({
   decisionKey,
   focalNode,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { suggestionDecisions } = useConversationContext();
   const sessionId = startedCardSessionId(suggestionDecisions, decisionKey);
   const paths = usePathService();
@@ -206,7 +208,7 @@ const ProposedUpdateCard: React.FC<ProposedUpdateCardProps> = ({
               testId="proposed-update-session-link"
               to={sessionPath}
             />
-          ) : report.projectId && focalNode ? (
+          ) : startAgentSessions && report.projectId && focalNode ? (
             <ProposedUpdateDiscussAction
               focalNode={focalNode}
               sourceCard={{

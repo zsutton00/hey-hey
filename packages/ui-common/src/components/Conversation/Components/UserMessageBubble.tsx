@@ -23,6 +23,7 @@ import {
   MessageAuthorCaption,
 } from "./MessageAuthorCaption";
 import { useSentAttachmentOpenTarget } from "./SentAttachmentOpenContext";
+import { useProjectAccess } from "../../ProjectAccess";
 
 /**
  * Where a user message stands. Canonical timeline messages are `delivered`;
@@ -145,6 +146,7 @@ const INLINE_ACTION_SX = {
  * inputs have no real date — so status changes never shift the layout.
  */
 function DeliveryStatus({ delivery }: { delivery: UserMessageDelivery }) {
+  const { startAgentSessions } = useProjectAccess();
   if (delivery.state === "delivered") return null;
   return (
     <Box
@@ -160,7 +162,7 @@ function DeliveryStatus({ delivery }: { delivery: UserMessageDelivery }) {
         {DELIVERY_LABEL[delivery.state]}
         {delivery.state === "failed" ? ` · ${delivery.reason}` : null}
       </Box>
-      {delivery.state === "queued" && (
+      {startAgentSessions && delivery.state === "queued" && (
         <Button
           disableRipple
           color="inherit"

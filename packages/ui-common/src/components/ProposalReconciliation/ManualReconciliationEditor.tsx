@@ -30,6 +30,7 @@ export function ManualReconciliationEditor({
   onSave,
   onClose,
   onShowConversation,
+  rejectControl,
 }: {
   proposal: ProposalResponseDto;
   state: ProposalReconciliationState;
@@ -38,6 +39,7 @@ export function ManualReconciliationEditor({
   onSave: (result: Record<string, unknown>) => void;
   onClose: () => void;
   onShowConversation: (request: ProposalAgentFixRequest) => void;
+  rejectControl: React.ReactNode;
 }) {
   const original = state.revisions.find(
     (revision) => revision.id === state.candidateRevisionId,
@@ -188,6 +190,7 @@ export function ManualReconciliationEditor({
         >
           Update proposal
         </Button>
+        {rejectControl}
       </Stack>
     </Paper>
   );

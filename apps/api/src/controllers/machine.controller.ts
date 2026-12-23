@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -127,6 +128,7 @@ export class ReportMachineSecurityEventsRequestDto
 }
 
 @ApiTags('Machines')
+@NotProjectChange('accountAction')
 @Controller('api/v1/machines')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()

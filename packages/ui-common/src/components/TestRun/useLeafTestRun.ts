@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+import { selectTestRunServices } from "./testRunServices";
 import {
   AgentSessionConfigV2TypeEnum,
   AgentSessionConfigV2VersionEnum,
@@ -9,37 +12,36 @@ import {
   WorkflowName,
   type RunCreatePayloadTestRunner,
   type TestRunFreshness,
-} from "@hey-hey/ui-common/api";
+} from "../../api";
+import { useAgentSessionCurrentState } from "../../data/hooks/useAgentSessionCurrentState";
+import { useReportHistory } from "../../data/hooks/useReportHistory";
+import { useReports } from "../../data/hooks/useReports";
+import { useServices } from "../../data/hooks/useServices";
+import {
+  useConfirmTestFreshness,
+  useLeafTestFreshness,
+  useTestRunFreshness,
+} from "../../data/hooks/useTestRunFreshness";
+import { useTestRunServiceNeedsReader } from "../../data/hooks/useTestRunServiceNeeds";
+import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
+import { WebPathService } from "../../services/webPathService";
+import { TEST_HISTORY_PAGE_SIZE } from "../../utils/testResults";
+import type { AgentSessionLaunchBinding } from "../AgentSession/operations/launchAgentSession";
+import { useLaunchAgentSession } from "../AgentSession/operations/useLaunchAgentSession";
+import { supportsFastMode } from "../AgentSession/capabilityCatalog";
+import { useMachineResolution } from "../AgentSession/runtime/coding/useMachineResolution";
 import {
   buildDefaultSurfaceSelection,
   isRuntimeAllowed,
-  monitorKindByKey,
   reconcileSurfaceSelection,
-  supportsFastMode,
-  TASK_MONITOR_TYPE_KEY,
-  useLaunchAgentSession,
-  type AgentSessionLaunchBinding,
   type RuntimeAllowlist,
   type SurfaceSelection,
-  useMachineResolution,
-  useRuntimeModelCatalog,
-} from "@hey-hey/ui-common/components";
+} from "../AgentSession/surfaceSelectionMemory";
+import { useRuntimeModelCatalog } from "../AgentSession/useRuntimeModelCatalog";
 import {
-  useAgentSessionCurrentState,
-  useWorkItemTypeByKey,
-  useConfirmTestFreshness,
-  useLeafTestFreshness,
-  useReportHistory,
-  useReports,
-  useServices,
-  useTestRunFreshness,
-  useTestRunServiceNeedsReader,
-} from "@hey-hey/ui-common/data";
-import { WebPathService } from "@hey-hey/ui-common/services";
-import { TEST_HISTORY_PAGE_SIZE } from "@hey-hey/ui-common/utils";
-import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { selectTestRunServices } from "./testRunServices";
+  monitorKindByKey,
+  TASK_MONITOR_TYPE_KEY,
+} from "../TaskMonitor/useMonitorKind";
 
 export interface UseLeafTestRunOptions {
   organizationId: string;
@@ -304,12 +306,6 @@ export function useLeafTestRun({
   const boundServiceIds = services
     .filter((service) => boundIds.has(service.id))
     .map((service) => service.id);
-  const serviceIds = selectTestRunServices(
-    null,
-    boundServiceIds,
-    preferredServiceIds,
-  );
-  const launchServiceId = serviceIds[0];
   const title = t("testRun.sessionTitle", { name: taskName });
   const binding: AgentSessionLaunchBinding | null = runtime
     ? {
@@ -319,7 +315,6 @@ export function useLeafTestRun({
           title,
           entityType: EntityType.Task,
           entityId: taskId,
-          ...(launchServiceId ? { serviceIds, launchServiceId } : {}),
         },
         runtime: {
           provider: runtime.provider,
@@ -366,11 +361,27 @@ export function useLeafTestRun({
       }
     : null;
   const confirm = useConfirmTestFreshness();
+  // Updating the Test is not a run: it gets every bound Service, the Test's own first.
+  const authoringServiceIds = [
+    ...new Set([
+      ...preferredServiceIds.filter((id) => boundServiceIds.includes(id)),
+      ...boundServiceIds,
+    ]),
+  ];
   const updater = useLaunchAgentSession(
     binding
       ? {
           ...binding,
-          session: { ...binding.session, title: t("testRun.update") },
+          session: {
+            ...binding.session,
+            title: t("testRun.update"),
+            ...(authoringServiceIds[0]
+              ? {
+                  serviceIds: authoringServiceIds,
+                  launchServiceId: authoringServiceIds[0],
+                }
+              : {}),
+          },
           start: {
             handlerPromptType: "test_authoring",
             payload: (prompt) => ({
@@ -445,7 +456,7 @@ export function useLeafTestRun({
         : undefined;
       regenerate.current = choice === "regenerate";
       setBehind(undefined);
-      // Only the Services the run needs, the testing Service first as the launch Service.
+      // Only the Services the run is known to need, the testing Service first as the launch Service.
       const needs = await readServiceNeeds(
         { organizationId, projectId },
         taskId,

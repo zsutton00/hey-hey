@@ -42,6 +42,7 @@ import {
   walkthroughChecks,
   type WalkthroughCheck,
 } from "./verifyWalkthroughModel";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface VerifyWalkthroughProps {
   organizationId: string;
@@ -658,6 +659,7 @@ const YourApp = ({
   testActions,
   onAskHowToStart,
 }: YourAppProps) => {
+  const { startAgentSessions } = useProjectAccess();
   const { localCli, opening, failure, blockedReason, open } =
     useRunBrowserOpener(runId, sessionMachineId);
 
@@ -712,13 +714,15 @@ const YourApp = ({
           ) : null}
           <Typography variant="body2" color="text.secondary">
             If the app isn't running yet, start it first.{" "}
-            <Button
-              size="small"
-              data-testid="verify-how-to-start"
-              onClick={onAskHowToStart}
-            >
-              How do I start it?
-            </Button>
+            {startAgentSessions && (
+              <Button
+                size="small"
+                data-testid="verify-how-to-start"
+                onClick={onAskHowToStart}
+              >
+                How do I start it?
+              </Button>
+            )}
           </Typography>
         </>
       ) : testActions ? (

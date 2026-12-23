@@ -5,6 +5,7 @@
  * metrics collection, and system observability features.
  */
 
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Controller,
   Get,
@@ -39,6 +40,7 @@ import {
 import { OrganizationId, WorkflowId } from '../types';
 
 @ApiTags('workflow-health')
+@NotProjectChange('noProjectData')
 @Controller('workflow-health')
 export class WorkflowHealthController {
   constructor(

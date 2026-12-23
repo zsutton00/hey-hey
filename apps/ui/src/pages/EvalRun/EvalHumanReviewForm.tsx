@@ -18,6 +18,7 @@ import {
   type EvalAttemptReport,
   type EvalHumanReviewReport,
 } from "@hey-hey/ui-common/data";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const MAX_SCORE = 5;
 
@@ -72,6 +73,7 @@ export const EvalHumanReviewForm: React.FC<EvalHumanReviewFormProps> = ({
   attempt,
   repeat,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const reviews = useEvalHumanReviews(organizationId, attempt.id);
   const save = useSaveEvalHumanReview();
@@ -115,6 +117,21 @@ export const EvalHumanReviewForm: React.FC<EvalHumanReviewFormProps> = ({
       t,
     ],
   );
+
+  const previousReviews = reviews.data.length > 0 && (
+    <Stack spacing={1} data-testid="eval-human-review-list">
+      <Typography variant="caption" color="text.secondary">
+        {t("eval.results.review.previous")}
+      </Typography>
+      {reviews.data.map((review) => (
+        <PreviousReview key={review.id} review={review} />
+      ))}
+    </Stack>
+  );
+
+  if (!changeContent) {
+    return previousReviews || null;
+  }
 
   return (
     <Box
@@ -190,16 +207,7 @@ export const EvalHumanReviewForm: React.FC<EvalHumanReviewFormProps> = ({
         <Typography variant="caption" color="text.secondary">
           {t("eval.results.review.note")}
         </Typography>
-        {reviews.data.length > 0 && (
-          <Stack spacing={1} data-testid="eval-human-review-list">
-            <Typography variant="caption" color="text.secondary">
-              {t("eval.results.review.previous")}
-            </Typography>
-            {reviews.data.map((review) => (
-              <PreviousReview key={review.id} review={review} />
-            ))}
-          </Stack>
-        )}
+        {previousReviews}
       </Stack>
     </Box>
   );

@@ -10,7 +10,7 @@ import type { RequirementRecord } from '../entity-context/feature-requirements';
 /** The registry key of the built-in Test work-item type. */
 export const TEST_TYPE_KEY = 'TEST';
 const DIAGRAM_ELEMENT_TYPE_KEY = 'DIAGRAM_ELEMENT';
-const MOCKUP_TYPE_KEY = 'mockup';
+export const MOCKUP_TYPE_KEY = 'mockup';
 
 export interface AuthoringRequirement {
   id: string;
@@ -39,6 +39,8 @@ export interface ExistingTest {
   id: string;
   name: string;
   citations: TestRequirementCitation[];
+  /** Whole items it checks, such as Mockups. */
+  itemIds?: string[] | undefined;
   /** Set when this is a proposal still waiting for review; `id` is then the proposal id. */
   proposed?: boolean;
 }
@@ -248,6 +250,8 @@ class DraftChecker {
     coverage: readonly RequirementCoverage[],
     private readonly liveItemTypes: ReadonlyMap<string, string>,
     private readonly duplicatesRequestedFor: ReadonlySet<string>,
+    /** Mockups a person chose to have tested: a Test of one needs no requirement. */
+    private readonly chosenMockupIds: ReadonlySet<string>,
   ) {
     this.requirementIds = new Set(feature.requirements.map((requirement) => requirement.id));
     this.coveredBy = new Map(
@@ -338,7 +342,8 @@ class DraftChecker {
     this.checkMockups(draft);
 
     const cited = draft.requirementIds ?? [];
-    if (cited.length === 0) {
+    const checksChosenMockup = (draft.mockupIds ?? []).some((id) => this.chosenMockupIds.has(id));
+    if (cited.length === 0 && !checksChosenMockup) {
       this.add(
         draft.key,
         'leaf_without_citation',
@@ -481,6 +486,7 @@ export function checkTestDrafts(
   input: z.output<typeof checkTestDraftsInput>,
   /** The work-item type of each drafted item id that exists and is live. */
   liveItemTypes: ReadonlyMap<string, string>,
+  chosenMockupIds: ReadonlySet<string> = new Set(),
 ): CheckTestDraftsResult {
   const coverage = requirementCoverage(feature, existingTests);
   const checker = new DraftChecker(
@@ -488,6 +494,7 @@ export function checkTestDrafts(
     coverage,
     liveItemTypes,
     new Set(input.duplicatesRequestedFor),
+    chosenMockupIds,
   );
   checker.check(input.drafts);
 

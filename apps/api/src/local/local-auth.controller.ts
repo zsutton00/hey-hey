@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   BadRequestException,
   Body,
@@ -49,6 +50,7 @@ const localRepairDecisionBodySchema = z
 
 /** Local-only account routes; hosted composition never registers them. */
 @ApiTags('Authentication')
+@NotProjectChange('accountAction')
 @Controller('api/v1/auth')
 export class LocalAuthController {
   private readonly logger = new Logger(LocalAuthController.name);

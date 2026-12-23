@@ -201,6 +201,7 @@ describe('manual future application', () => {
       logger: { log: jest.fn(), warn: jest.fn(), debug: jest.fn() },
       prisma: { db },
       workItemTypeRegistry: registry,
+      projectAccess: { assertProjectRole: jest.fn() },
       reconciliation,
       projectApprovalPolicyService: {
         resolve: jest.fn(async () => createDefaultProjectApprovalPolicy()),

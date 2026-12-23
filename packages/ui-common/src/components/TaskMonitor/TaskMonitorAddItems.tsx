@@ -21,26 +21,28 @@ import { useCapsuleScreenButton } from "../ActionsCapsule/useCapsuleScreenButton
 import { WorkItemReferencePickerDialog } from "../SmarterTextAreaCard/slashCommands/WorkItemReferencePickerDialog";
 import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
 import { expandMonitorItems } from "./monitorItemSource";
+import { defaultLaunchMethod } from "./taskMonitorLaunchDefaults";
 
+/**
+ * A new item copies the current item's runtime, but starts with the default
+ * method rather than the current item's.
+ */
 const launchSeed = (
   kind: WorkItemTypeMonitorKind,
   definition: TaskMonitorExecutionDefinition,
 ): TaskMonitorExecutionNodeLaunchConfiguration | undefined => {
+  const method = defaultLaunchMethod(kind);
   const configured =
     definition.executionPlan[definition.cursor]?.launchConfiguration;
   if (
     configured &&
-    (kind.fixedAgentMode === undefined
-      ? configured.method !== undefined &&
-        kind.allowedLaunchMethods.includes(configured.method)
-      : configured.method === undefined) &&
+    (kind.fixedAgentMode === undefined || configured.method === undefined) &&
     kind.allowedRuntimeProviders.includes(configured.provider) &&
     kind.allowedReasoningEfforts.includes(configured.reasoningEffort)
   ) {
-    return configured;
+    return method ? { ...configured, method } : configured;
   }
 
-  const [method] = kind.allowedLaunchMethods;
   if (method === undefined && kind.fixedAgentMode === undefined) {
     return undefined;
   }

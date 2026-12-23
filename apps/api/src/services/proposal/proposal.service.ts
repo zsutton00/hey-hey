@@ -197,6 +197,7 @@ export class ProposalService {
     userId: UserId,
     input: ProposalReviewNoteDto,
   ): Promise<ProposalReviewNoteResult> {
+    await this.assertMayAuthorProposals(projectId, userId);
     const messages = this.messages;
     if (!messages) {
       throw new InternalServerErrorException(
@@ -296,13 +297,15 @@ export class ProposalService {
   private async assertMayAuthorProposals(
     projectId: ProjectId,
     userId: UserId,
-    dtos: readonly Pick<StampedCreateProposalDto, 'targetEntityType'>[],
+    dtos: readonly Pick<StampedCreateProposalDto, 'targetEntityType'>[] = [],
   ): Promise<void> {
-    if (!dtos.some((dto) => dto.targetEntityType === 'WORK_ITEM_TYPE')) return;
+    const changesItemTypes = dtos.some(
+      (dto) => dto.targetEntityType === 'WORK_ITEM_TYPE',
+    );
     await this.projectAccess.assertProjectRole(
       projectId,
       userId,
-      'manageWorkItemTypes',
+      changesItemTypes ? 'manageWorkItemTypes' : 'proposeChanges',
     );
   }
 
@@ -888,6 +891,7 @@ export class ProposalService {
     requestorContext: StampedCreateProposalDto['requestorContext'],
     agentSessionId?: string,
   ): Promise<import('src/generated').ProposalReconciliationState> {
+    await this.assertMayAuthorProposals(projectId, user.userId);
     if ('suggestionId' in input) {
       const suggestion =
         await this.prisma.db.proposalReconciliationSuggestion.findFirst({
@@ -1668,6 +1672,7 @@ export class ProposalService {
     userId: UserId,
     userToken: string | null = null,
   ): Promise<TypedProposalResponse> {
+    await this.assertMayAuthorProposals(projectId, userId);
     this.logger.log('Updating proposal', {
       id,
       organizationId,
@@ -1980,7 +1985,9 @@ export class ProposalService {
     id: string,
     organizationId: OrganizationId,
     projectId: ProjectId,
+    userId: UserId,
   ): Promise<void> {
+    await this.assertMayAuthorProposals(projectId, userId);
     await this.prisma.db.$transaction(async (tx) => {
       const existing = await tx.proposal.findFirst({
         where: { id, organizationId, projectId },

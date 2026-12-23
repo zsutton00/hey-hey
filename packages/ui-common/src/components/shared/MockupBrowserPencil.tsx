@@ -12,6 +12,7 @@ import {
   useRunBrowserContext,
   type RunBrowserContextValue,
 } from "../AgentSession/runtime/RunBrowserContext";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface MockupBrowserPencilProps {
   /** Where the mockup comes from; absent when there is no page to serve. */
@@ -94,8 +95,12 @@ export const MockupBrowserPencil: React.FC<MockupBrowserPencilProps> = ({
   projectId,
   sizeKey,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const run = useRunBrowserContext();
-  if (!run || !source || !organizationId || !projectId) return null;
+  if (!startAgentSessions || !run || !source || !organizationId || !projectId) {
+    return null;
+  }
+
   return (
     <PencilButton
       run={run}

@@ -58,6 +58,7 @@ import {
 import { getProposalRenderOverrides } from "../ProposalDispatchers/proposalRenderOverrides";
 import { ProposalFailureDiagnostic } from "../ProposalDispatchers/ProposalFailureDiagnostic";
 import { FutureApplyFooter } from "../ProposalDispatchers/FutureApplyFooter";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ProposalGroupMemberReviewProps {
   member: ProposalGroupMemberSnapshot;
@@ -453,6 +454,8 @@ export const MemberDecisionControls: React.FC<{
   onReject: (proposalId: string, reason: string) => Promise<unknown>;
   isDeciding: boolean;
   labels?: { approve: string; reject: string };
+  /** For the conflict views, where approval is unavailable. */
+  rejectOnly?: boolean;
 }> = ({
   member,
   decision,
@@ -461,7 +464,9 @@ export const MemberDecisionControls: React.FC<{
   onReject,
   isDeciding,
   labels = { approve: "Approve", reject: "Reject" },
+  rejectOnly = false,
 }) => {
+  const { takePartInApproval } = useProjectAccess();
   const reconciliation = React.useContext(ProposalReconciliationContext);
   const [rejectDialogOpen, setRejectDialogOpen, rejectDialogOpenOwnerKey] =
     useModalState(false);
@@ -479,6 +484,7 @@ export const MemberDecisionControls: React.FC<{
   }, [member.proposal.id, onReject, rejectReason]);
 
   if (
+    !takePartInApproval ||
     (member.proposal.action === ProposalAction.VersionedUpdate &&
       proposalStatus === ProposalStatus.Approved) ||
     (!actionability.canApprove && !actionability.canReject && !decision)
@@ -509,18 +515,20 @@ export const MemberDecisionControls: React.FC<{
         spacing={1}
         data-testid="proposal-group-member-actions"
       >
-        <Button
-          size="small"
-          variant={decision === "approved" ? "contained" : "outlined"}
-          color="success"
-          disabled={approveDisabled}
-          onClick={() => void onApprove(member.proposal.id).catch(() => null)}
-          data-testid="proposal-group-member-approve"
-          data-selected={decision === "approved"}
-          aria-pressed={decision === "approved"}
-        >
-          {labels.approve}
-        </Button>
+        {rejectOnly ? null : (
+          <Button
+            size="small"
+            variant={decision === "approved" ? "contained" : "outlined"}
+            color="success"
+            disabled={approveDisabled}
+            onClick={() => void onApprove(member.proposal.id).catch(() => null)}
+            data-testid="proposal-group-member-approve"
+            data-selected={decision === "approved"}
+            aria-pressed={decision === "approved"}
+          >
+            {labels.approve}
+          </Button>
+        )}
         <Button
           size="small"
           color="error"
@@ -691,6 +699,18 @@ export const ProposalGroupMemberReview: React.FC<
     <ProposalReconciliationReview
       grouped
       proposal={effectiveProposal}
+      rejectControl={
+        <MemberDecisionControls
+          rejectOnly
+          member={member}
+          decision={decision}
+          proposalStatus={effectiveProposal.status}
+          onApprove={onApprove}
+          onReject={onReject}
+          isDeciding={isDeciding}
+          labels={journeyFlow ? JOURNEY_FLOW_DECISION_LABELS : undefined}
+        />
+      }
       onApply={() => void onApprove(member.proposal.id).catch(() => null)}
     >
       {card}

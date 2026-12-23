@@ -242,7 +242,12 @@ export class WorkItemPlanGenerationService {
         select: { id: true },
       });
       for (const draft of drafts)
-        await this.proposals.delete(draft.id, organizationId, projectId);
+        await this.proposals.delete(
+          draft.id,
+          organizationId,
+          projectId,
+          userId,
+        );
       await this.conversations.deleteConversation(
         conversationId,
         organizationId,

@@ -26,7 +26,10 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
   const kind = dollarQuotedJson(
     'V2026.11.13.064226__publish_task_monitor_task_kind.sql',
     'kind',
-  ) as { allowedRuntimeProviders: string[] };
+  ) as {
+    allowedLaunchMethods: string[];
+    allowedRuntimeProviders: string[];
+  };
   const policies = dollarQuotedJson(
     'V2026.11.15.224545__publish_task_monitor_kind_policies.sql',
     'policies',
@@ -39,6 +42,10 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
     ...policies,
     ...kind,
     allowedNodeRoles: ['work-item'],
+    // A later migration removes Plan and publishes no literal of its own.
+    allowedLaunchMethods: kind.allowedLaunchMethods.filter(
+      (method) => method !== 'plan',
+    ),
     allowedRuntimeProviders: [
       ...kind.allowedRuntimeProviders,
       ...(dollarQuotedJson(

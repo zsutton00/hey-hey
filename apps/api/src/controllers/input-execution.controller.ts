@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import {
   BadRequestException,
   Body,
@@ -40,6 +41,7 @@ const projectionSchema = z
   .strict();
 
 @UseGuards(OrganizationGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller('api/v1/organizations/:organizationId/projects/:projectId')
 export class InputExecutionController {
   constructor(private readonly inputs: InputExecutionProjectionService) {}
@@ -81,6 +83,7 @@ export class InputExecutionController {
 
 @Public()
 @UseGuards(MachineCredentialGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId/input-execution',
 )

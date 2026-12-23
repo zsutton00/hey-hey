@@ -323,6 +323,7 @@ describe('FeatureListLifecycleService placement', () => {
       expect.anything(),
       expect.anything(),
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      expect.anything(),
       expect.objectContaining({
         prerequisiteMemberIds: [holderMemberId],
       }),
@@ -405,7 +406,7 @@ describe('FeatureListLifecycleService placement', () => {
     expect(
       authoring.replacePrerequisites.mock.calls.map((call) => [
         call[3],
-        [...call[4].prerequisiteMemberIds],
+        [...call[5].prerequisiteMemberIds],
       ]),
     ).toEqual([
       ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', [holderMemberId]],
@@ -753,6 +754,7 @@ describe('FeatureListLifecycleService placement', () => {
       expect.anything(),
       '88888888-8888-4888-8888-888888888888',
       'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      expect.anything(),
       { expectedRevision: 7 },
     );
     expect(

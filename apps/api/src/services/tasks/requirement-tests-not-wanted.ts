@@ -3,14 +3,81 @@ import type {
   FeatureRequirementOperation,
   FeatureRequirementsSection,
   FeatureRequirementTestsNotWanted,
+  FeatureRequirementTestsNotWantedInput,
 } from '@hey-hey/contracts/api/models';
+import { z } from 'zod';
 import type { AnyTransactionClient } from '../../prisma/prisma.service';
 import { inspectFeatureRequirementsSection } from './feature-requirements-reader';
 
 /**
- * A requirement's `testsNotWanted` choice belongs to a person. Authors supply
- * at most a reason; the person and time are written here, at approval.
+ * A `testsNotWanted` choice, on a requirement or on a Mockup, belongs to a
+ * person. Authors supply at most a reason; the person and time are written
+ * here, at approval.
  */
+
+const storedChoiceSchema = z.object({
+  reason: z.string().optional(),
+  recordedAt: z.string().optional(),
+  recordedBy: z.string().optional(),
+});
+
+/** A Mockup's recorded choice as stored, or undefined when there is none. */
+export function readStoredTestsNotWanted(
+  stored: unknown,
+  onUnreadable: (detail: string) => void,
+): FeatureRequirementTestsNotWanted | undefined {
+  if (stored === null || stored === undefined) {
+    return undefined;
+  }
+  const parsed = storedChoiceSchema.safeParse(stored);
+  if (!parsed.success) {
+    onUnreadable(
+      parsed.error.issues
+        .map(({ path, code }) => `${path.join('.')}:${code}`)
+        .join(', '),
+    );
+    return undefined;
+  }
+  return parsed.data;
+}
+
+/** The stored choice when it is already stamped and its reason is unchanged. */
+function keptChoice(
+  prior: FeatureRequirementTestsNotWanted | undefined,
+  reason: string | undefined,
+): FeatureRequirementTestsNotWanted | undefined {
+  return prior?.recordedAt && prior.recordedBy && prior.reason === reason
+    ? prior
+    : undefined;
+}
+
+const stampedChoice = (
+  reason: string | undefined,
+  recordedAt: string,
+  recordedBy: string | undefined,
+): FeatureRequirementTestsNotWanted => ({
+  ...(reason === undefined ? {} : { reason }),
+  recordedAt,
+  recordedBy,
+});
+
+/** What a Mockup stores when an approved change marks it as wanting no Tests. */
+export async function stampMockupTestsNotWanted(params: {
+  prior: FeatureRequirementTestsNotWanted | undefined;
+  next: FeatureRequirementTestsNotWantedInput;
+  recordedAt: Date;
+  readPerson: () => Promise<string>;
+}): Promise<FeatureRequirementTestsNotWanted> {
+  const { reason } = params.next;
+  return (
+    keptChoice(params.prior, reason) ??
+    stampedChoice(
+      reason,
+      params.recordedAt.toISOString(),
+      await params.readPerson(),
+    )
+  );
+}
 
 type Choices = ReadonlyMap<
   string,
@@ -84,12 +151,8 @@ export async function stampTestsNotWanted(params: {
   }
 
   const priorChoices = readChoices(params.prior);
-  const recordedChoice = (id: string, reason: string | undefined) => {
-    const prior = priorChoices.get(id);
-    return prior?.recordedAt && prior.recordedBy && prior.reason === reason
-      ? prior
-      : undefined;
-  };
+  const recordedChoice = (id: string, reason: string | undefined) =>
+    keptChoice(priorChoices.get(id), reason);
   const needsStamp = section.records.some(
     ({ id, testsNotWanted }) =>
       testsNotWanted && !recordedChoice(id, testsNotWanted.reason),
@@ -106,11 +169,9 @@ export async function stampTestsNotWanted(params: {
       const { reason } = record.testsNotWanted;
       return {
         ...record,
-        testsNotWanted: recordedChoice(record.id, reason) ?? {
-          ...(reason === undefined ? {} : { reason }),
-          recordedAt,
-          recordedBy,
-        },
+        testsNotWanted:
+          recordedChoice(record.id, reason) ??
+          stampedChoice(reason, recordedAt, recordedBy),
       };
     }),
   };
@@ -140,7 +201,7 @@ export async function readTestsNotWantedPerson(
   });
   if (!approval) {
     throw new ConflictException(
-      'Only a person can decide that a requirement does not want Tests. Approve this proposal to record the choice.',
+      'Only a person can decide that something does not want Tests. Approve this proposal to record the choice.',
     );
   }
   return approval.user.name;

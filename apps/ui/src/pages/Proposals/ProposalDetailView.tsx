@@ -33,6 +33,7 @@ import {
   PageBreadcrumbs,
 } from "../../components/Layout";
 import { AdminTab, ProposalConversationsTab } from "../../components/Tabs";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const PROPOSAL_PAGE_TABS = ["review", "conversations", "admin"] as const;
 type ProposalPageTab = (typeof PROPOSAL_PAGE_TABS)[number];
@@ -59,6 +60,7 @@ export const ProposalDetailView: React.FC<ProposalDetailViewProps> = ({
   preview = false,
   onApplied,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { data: project } = useProject(organizationId, projectId, {
     enabled: !!organizationId && !!projectId,
     preferStale: true,
@@ -175,7 +177,10 @@ export const ProposalDetailView: React.FC<ProposalDetailViewProps> = ({
               tabs={[
                 { value: "review", label: "Review" },
                 { value: "conversations", label: "Conversations" },
-                { value: "admin", label: "Admin" },
+                // Deleting the proposal is all this tab offers.
+                ...(changeContent
+                  ? [{ value: "admin" as const, label: "Admin" }]
+                  : []),
               ]}
             />
           )}
@@ -202,17 +207,19 @@ export const ProposalDetailView: React.FC<ProposalDetailViewProps> = ({
           ) : (
             <AdminTab
               actions={
-                <Button
-                  startIcon={<DeleteIcon />}
-                  onClick={handleOpenDeleteDialog}
-                  variant="outlined"
-                  color="error"
-                  disabled={isDeleting}
-                  size="small"
-                  data-testid="proposal-delete-button"
-                >
-                  Delete
-                </Button>
+                changeContent ? (
+                  <Button
+                    startIcon={<DeleteIcon />}
+                    onClick={handleOpenDeleteDialog}
+                    variant="outlined"
+                    color="error"
+                    disabled={isDeleting}
+                    size="small"
+                    data-testid="proposal-delete-button"
+                  >
+                    Delete
+                  </Button>
+                ) : undefined
               }
             />
           )}

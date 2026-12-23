@@ -20,6 +20,7 @@ import type {
   ProposalResponseDto,
 } from "@hey-hey/contracts/api";
 import React, { useRef, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface EntityPromptTemplatePublicationActionsProps {
   disabled?: boolean;
@@ -45,6 +46,7 @@ export const EntityPromptTemplatePublicationActions: React.FC<
   selector,
   onProposalCreated,
 }) => {
+  const { changeContent } = useProjectAccess();
   const activeProjectOverride = template.projectOverride;
   const [dialogOpen, setDialogOpen, dialogOpenOwnerKey] = useModalState(false);
   const [eli5, setEli5] = useState("");
@@ -57,7 +59,7 @@ export const EntityPromptTemplatePublicationActions: React.FC<
   const isPending =
     disabled || isSubmitting || createRetirementProposal.isPending;
 
-  if (!activeProjectOverride) {
+  if (!activeProjectOverride || !changeContent) {
     return null;
   }
 

@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -31,6 +32,7 @@ import { EntityPromptTemplateService } from '../services/entity-prompt-template.
 @ApiTags('Entity Prompt Templates')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@NotProjectChange('read')
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/entity-prompt-templates',
 )

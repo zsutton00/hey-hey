@@ -24,6 +24,10 @@ describe("projectCapabilitiesForRole", () => {
     [
       ProjectRole.Owner,
       {
+        isReadOnly: false,
+        changeContent: true,
+        takePartInApproval: true,
+        startAgentSessions: true,
         inviteToProject: true,
         removeMember: true,
         manageSettings: true,
@@ -36,6 +40,10 @@ describe("projectCapabilitiesForRole", () => {
     [
       ProjectRole.Architect,
       {
+        isReadOnly: false,
+        changeContent: true,
+        takePartInApproval: true,
+        startAgentSessions: true,
         inviteToProject: true,
         removeMember: false,
         manageSettings: true,
@@ -48,6 +56,10 @@ describe("projectCapabilitiesForRole", () => {
     [
       ProjectRole.Member,
       {
+        isReadOnly: false,
+        changeContent: true,
+        takePartInApproval: true,
+        startAgentSessions: true,
         inviteToProject: false,
         removeMember: false,
         manageSettings: false,
@@ -60,6 +72,10 @@ describe("projectCapabilitiesForRole", () => {
     [
       ProjectRole.Viewer,
       {
+        isReadOnly: true,
+        changeContent: false,
+        takePartInApproval: false,
+        startAgentSessions: false,
         inviteToProject: false,
         removeMember: false,
         manageSettings: false,
@@ -72,6 +88,10 @@ describe("projectCapabilitiesForRole", () => {
     [
       null,
       {
+        isReadOnly: false,
+        changeContent: false,
+        takePartInApproval: false,
+        startAgentSessions: false,
         inviteToProject: false,
         removeMember: false,
         manageSettings: false,

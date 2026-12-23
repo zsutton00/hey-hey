@@ -8,6 +8,8 @@ import {
 } from "../../../test/conversationFixtures";
 import { http, HttpResponse } from "msw";
 import { conversationThreadHandlers } from "../../../test/conversationGraphQLHandlers";
+import { projectCapabilitiesForRole } from "../../../hooks/auth/useProjectCapabilities";
+import { ProjectAccessContext } from "../../ProjectAccess/ProjectAccessContext";
 import type { FakeMessage } from "../../../test/conversationGraphQLAnswers";
 import { resetConversationMessageHistoryStateForTests } from "../../../data/collections/conversationMessageHistoryState";
 const queuedInputsRead = vi.hoisted(() =>
@@ -152,6 +154,7 @@ import type {
   VersionConflictError,
 } from "../../../types/conversation";
 import {
+  ProjectRole,
   AgentSessionCurrentState,
   ExtendedUIFieldType,
   MessageType,
@@ -1683,6 +1686,57 @@ describe("canonical Message lifecycle", () => {
         .getByTestId("conversation-timeline")
         .querySelectorAll("[data-message-id]"),
     ).map((element) => element.getAttribute("data-message-id"));
+
+  it.each([
+    [ProjectRole.Viewer, false],
+    [ProjectRole.Member, true],
+  ])(
+    "lets a %s read the thread; can take part: %s",
+    async (role, takesPart) => {
+      servedThread = [
+        {
+          ...agentMessage("role-question", metadata.id, metadata.createdAt, {
+            response: "Which plan should we build first?",
+            type: "QUESTIONS",
+            uiElements: [{ id: "reply", type: "textarea", label: "Reply" }],
+          }),
+          status: MessageStatus.Open,
+          awaitingResponse: true,
+        },
+      ];
+      render(
+        <MemoryRouter>
+          <ProjectAccessContext.Provider
+            value={projectCapabilitiesForRole(role)}
+          >
+            <ConversationViewer
+              conversation={metadata}
+              project={project}
+              showNavigation={false}
+              onCreateNewConversation={vi.fn(async () => {})}
+              timelineAnimationMode="none"
+              animationType="minimal"
+              scrollPolicy={{ mode: "disabled" }}
+            />
+          </ProjectAccessContext.Provider>
+        </MemoryRouter>,
+        { wrapper: createTestWrapper() },
+      );
+
+      await screen.findByText("Which plan should we build first?");
+      await waitFor(() =>
+        expect(screen.getByRole("textbox")).toHaveAttribute(
+          "contenteditable",
+          String(takesPart),
+        ),
+      );
+      for (const name of ["Send", "New conversation"]) {
+        expect(screen.queryAllByRole("button", { name })).toHaveLength(
+          takesPart ? 1 : 0,
+        );
+      }
+    },
+  );
 
   it("renders read-only content from the Message endpoint with no embedded field", async () => {
     servedThread = [

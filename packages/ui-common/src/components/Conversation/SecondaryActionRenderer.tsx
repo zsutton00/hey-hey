@@ -35,6 +35,7 @@ import {
   getSecondaryActionSuggestionId,
   type SuggestionDecisionStatus,
 } from "./hooks/useSuggestionDecisions";
+import { useProjectAccess } from "../ProjectAccess";
 
 const getSuggestionTypeForAction = (
   handler: SecondaryActionHandlerKey,
@@ -122,6 +123,7 @@ export const SecondaryActionRenderer: React.FC<
   isSubmissionLocked,
   uiElements,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { suggestionDecisions } = useConversationContext();
   const decisionMutation = useSuggestionDecision();
   const paths = usePathService();
@@ -274,25 +276,29 @@ export const SecondaryActionRenderer: React.FC<
               agentSessionId: startedSessionId,
             })}
           />
-          {!savedMetadata && unsavedStart?.status === "failed" && (
-            <Alert
-              severity="warning"
-              data-testid="verify-feature-save-failed"
-              action={
-                <Button
-                  color="inherit"
-                  size="small"
-                  data-testid="verify-feature-retry-save"
-                  onClick={() => void saveVerifyFeatureStart(startedSessionId)}
-                >
-                  Retry saving
-                </Button>
-              }
-            >
-              Verification started, but we could not save that for others.
-              Retrying only saves it; it does not start verification again.
-            </Alert>
-          )}
+          {startAgentSessions &&
+            !savedMetadata &&
+            unsavedStart?.status === "failed" && (
+              <Alert
+                severity="warning"
+                data-testid="verify-feature-save-failed"
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    data-testid="verify-feature-retry-save"
+                    onClick={() =>
+                      void saveVerifyFeatureStart(startedSessionId)
+                    }
+                  >
+                    Retry saving
+                  </Button>
+                }
+              >
+                Verification started, but we could not save that for others.
+                Retrying only saves it; it does not start verification again.
+              </Alert>
+            )}
         </Stack>
       );
     }

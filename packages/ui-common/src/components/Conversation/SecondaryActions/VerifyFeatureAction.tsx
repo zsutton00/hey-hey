@@ -22,6 +22,7 @@ import {
   VerificationRuntimeContext,
   resolveVerificationRuntimeContext,
 } from "./verificationRuntimeContext";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export function VerifyFeatureAction({
   check,
@@ -32,6 +33,7 @@ export function VerifyFeatureAction({
   context: SecondaryActionContext;
   onLaunched: (agentSessionId: string) => void;
 }) {
+  const { startAgentSessions } = useProjectAccess();
   const [open, setOpen] = useState(false);
   const [guidance, setGuidance] = useState("");
   const source = useAgentSession(
@@ -154,11 +156,13 @@ export function VerifyFeatureAction({
 
   return (
     <Stack spacing={1} alignItems="flex-start">
-      <ProjectTopologyButton
-        loading={launcher.isLoading}
-        disabled={!runtimeContext.parentAgentSessionId}
-        onClick={handleOpen}
-      />
+      {startAgentSessions && (
+        <ProjectTopologyButton
+          loading={launcher.isLoading}
+          disabled={!runtimeContext.parentAgentSessionId}
+          onClick={handleOpen}
+        />
+      )}
       {open && (
         <EntityConversationPromptDialog
           open

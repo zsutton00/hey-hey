@@ -14,6 +14,7 @@ import { MessageStatus, MessageType, SystemMessageDataTypeEnum } from '../../sha
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { DRAFT_REQUIREMENT_TESTS_TOOL_NAME, MAX_GUIDANCE_LENGTH } from './coding-session-tools';
+import { mockupRefSchema, uniqueMockups, type MockupRef } from './named-mockups';
 import {
   refKey,
   requirementRefSchema,
@@ -21,110 +22,97 @@ import {
   type RequirementRef,
 } from './named-requirements';
 import { messageOf } from './requirement-coverage';
-import {
-  TestsCardHistory,
-  type FailedTestResult,
-  type FailureSentBack,
-} from './tests-card-history';
+import { TestsCardHistory } from './tests-card-history';
 
 export const TESTS_CARD_REQUEST_PREFIX = 'tests-card:';
 
-/** Requirements as `<featureId>:<requirementId>`, comma-separated. */
-const requirementList = z
-  .string()
-  .transform((refs) =>
-    refs.split(',').map((ref) => {
-      const [featureId, requirementId] = ref.trim().split(':');
-      return { featureId, requirementId };
-    }),
-  )
-  .pipe(z.array(requirementRefSchema).min(1).max(100))
-  .transform(uniqueRefs);
+/** A comma-separated list of `<featureId>:<itemId>` pairs; an incomplete pair fails as an ID. */
+const refPairs = z.string().transform((refs) =>
+  refs.split(',').map((ref) => {
+    const [featureId = '', itemId = ''] = ref.trim().split(':');
+    return { featureId, itemId };
+  }),
+);
 
-/** Submit: Tests for every requirement the person chose, as a TestsCardAddTestsAnswer. */
-const addTestsAnswer = z.object({
-  action: z.literal('add_tests'),
-  requirements: requirementList,
-  guidance: z.string().trim().min(1).max(MAX_GUIDANCE_LENGTH).optional(),
-});
-
-/** Submit with only Not wanted, already saved by the card, as a TestsCardNotWantedAnswer. */
-const notWantedAnswer = z.object({
-  action: z.literal('not_wanted'),
-  requirements: requirementList,
-});
-
-/** Send back to be fixed: one or more failed Test results, by result ID, comma-separated. */
-const sendBackAnswer = z.object({
-  action: z.literal('send_back'),
-  testReportIds: z
-    .string()
-    .transform((ids) => [...new Set(ids.split(',').map((id) => id.trim()))].sort())
-    .pipe(z.array(z.uuid()).min(1).max(50)),
-});
-
-const testsCardAnswer = z.discriminatedUnion('action', [
-  addTestsAnswer,
-  notWantedAnswer,
-  sendBackAnswer,
-]);
-
-/** Ends the message that sends failures back, so the turn that works on them can be recognised. */
-const SENT_BACK_MARKER = 'Tests card results sent back:';
-const sentBackMarker = new RegExp(`^${SENT_BACK_MARKER} (.+)$`, 'm');
-
-/** The failed results a turn's message sent back, or none when it is not such a turn. */
-const sentBackIn = (userMessage: string | null): string[] =>
-  (userMessage?.match(sentBackMarker)?.[1] ?? '')
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean);
-
-const describeFailure = (failure: FailedTestResult, position: number): string => {
-  const { failedStep, requirementsInDoubt } = failure;
-  const lines = [
-    `${String(position)}. Test \`${failure.testId}\` (result \`${failure.testReportId}\`)`,
-  ];
-  if (failedStep) {
-    const step = `step ${String(failedStep.index + 1)}${failedStep.name ? `: “${failedStep.name}”` : ''}`;
-    lines.push(`   Went wrong at ${step}`);
-    if (failedStep.note) {
-      lines.push(`   Their note: “${failedStep.note}”`);
-    }
-  }
-  if (requirementsInDoubt.length > 0) {
-    const cited = requirementsInDoubt.map(
-      ({ featureId, requirementId }) =>
-        `requirement \`${requirementId}\` of Feature \`${featureId}\``,
-    );
-    lines.push(`   Requirements in doubt: ${cited.join('; ')}`);
-  }
-  return lines.join('\n');
+/** The items one Submit names. */
+const chosenItems = {
+  requirements: refPairs
+    .transform((pairs) =>
+      pairs.map(({ featureId, itemId }) => ({ featureId, requirementId: itemId })),
+    )
+    .pipe(z.array(requirementRefSchema).min(1).max(100))
+    .transform(uniqueRefs)
+    .optional(),
+  mockups: refPairs
+    .transform((pairs) => pairs.map(({ featureId, itemId }) => ({ featureId, mockupId: itemId })))
+    .pipe(z.array(mockupRefSchema).min(1).max(100))
+    .transform(uniqueMockups)
+    .optional(),
 };
 
-/** What the coding agent receives, so the person never has to describe the failure again. */
-const sendBackMessage = (failures: readonly FailedTestResult[]): string =>
+const namesAnItem = ({
+  requirements,
+  mockups,
+}: {
+  requirements?: unknown[] | undefined;
+  mockups?: unknown[] | undefined;
+}): boolean => Boolean(requirements?.length || mockups?.length);
+
+/** Submit: Tests for every item the person chose, as a TestsCardAddTestsAnswer. */
+const addTestsAnswer = z
+  .object({
+    action: z.literal('add_tests'),
+    ...chosenItems,
+    guidance: z.string().trim().min(1).max(MAX_GUIDANCE_LENGTH).optional(),
+  })
+  .refine(namesAnItem, { path: ['requirements'] });
+
+/** Submit with only Not wanted, already saved by the card, as a TestsCardNotWantedAnswer. */
+const notWantedAnswer = z
+  .object({ action: z.literal('not_wanted'), ...chosenItems })
+  .refine(namesAnItem, { path: ['requirements'] });
+
+const testsCardAnswer = z.discriminatedUnion('action', [addTestsAnswer, notWantedAnswer]);
+
+const countItems = (
+  requirements: readonly RequirementRef[],
+  mockups: readonly MockupRef[],
+): string =>
   [
-    `A person checked this work and ${failures.length === 1 ? 'a Test' : `${String(failures.length)} Tests`} failed. Fix the product so ${failures.length === 1 ? 'it passes' : 'each one passes'}, then say what you changed so they can check it again.`,
-    failures.map((failure, index) => describeFailure(failure, index + 1)).join('\n\n'),
-    'Read each Test with get_full_entity before changing code: its steps and expected outcome are what the person ran. Read a result with get_report_body if you need more. Do not change a Test to make it pass. If you believe a Test is wrong, say why and propose an edit to it for the person to review.',
-    `${SENT_BACK_MARKER} ${failures.map(({ testReportId }) => testReportId).join(', ')}`,
-  ].join('\n\n');
+    requirements.length === 1 ? 'one requirement' : `${String(requirements.length)} requirements`,
+    mockups.length === 1 ? 'one Mockup' : `${String(mockups.length)} Mockups`,
+  ]
+    .filter((_, index) => [requirements, mockups][index]?.length)
+    .join(' and ');
+
+/** The chosen items as the arguments of the drafting tool. */
+const describeItems = (
+  requirements: readonly RequirementRef[],
+  mockups: readonly MockupRef[],
+): string =>
+  [
+    ...(requirements.length > 0 ? [`requirements ${JSON.stringify(requirements)}`] : []),
+    ...(mockups.length > 0 ? [`mockups ${JSON.stringify(mockups)}`] : []),
+  ].join(' and ');
 
 /** What the coding agent receives when the person submits their choices. */
 const addTestsMessage = (
   requirements: readonly RequirementRef[],
+  mockups: readonly MockupRef[],
   guidance: string | undefined,
 ): string =>
   [
-    `Add Tests for ${requirements.length === 1 ? 'the requirement' : `the ${String(requirements.length)} requirements`} I chose on the Tests card.`,
+    `Add Tests for ${countItems(requirements, mockups)} I chose on the Tests card.`,
     ...(guidance ? [`My guidance:\n\n${guidance}`] : []),
-    `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} once with requirements ${JSON.stringify(requirements)}${guidance ? ' and my guidance word for word' : ''}. Then tell me what was drafted, and why any of them still has no Test.`,
+    `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} once with ${describeItems(requirements, mockups)}${guidance ? ' and my guidance word for word' : ''}. Then tell me what was drafted, and why any of them still has no Test.`,
   ].join('\n\n');
 
 /** What the coding agent receives when the person only chose Not wanted. */
-const notWantedMessage = (requirements: readonly RequirementRef[]): string =>
-  `I chose Not wanted on the Tests card for ${requirements.length === 1 ? 'one requirement' : `${String(requirements.length)} requirements`}: ${JSON.stringify(requirements)}. My choice is already submitted, so just acknowledge it briefly. Do not draft Tests or change anything.`;
+const notWantedMessage = (
+  requirements: readonly RequirementRef[],
+  mockups: readonly MockupRef[],
+): string =>
+  `I chose Not wanted on the Tests card for ${countItems(requirements, mockups)}: ${describeItems(requirements, mockups)}. My choice is already submitted, so just acknowledge it briefly. Do not draft Tests or change anything.`;
 
 interface SavedList {
   reportId: string;
@@ -138,17 +126,17 @@ const hasContent = ({ payload }: SavedList): boolean =>
   payload.testsUpdated.length > 0 ||
   (payload.requirementsWithTests ?? []).length > 0 ||
   payload.requirementsWithoutTests.length > 0 ||
+  (payload.mockupsWithTests ?? []).length > 0 ||
+  (payload.mockupsWithoutTests ?? []).length > 0 ||
   payload.unreadableFeatureIds.length > 0 ||
   payload.outcome === RequirementTestsOutcome.Failed;
 
-type ShowTrigger = 'turn_end' | 'review_completed' | 'task_accepted' | 'sent_back';
+type ShowTrigger = 'turn_end' | 'review_completed' | 'task_accepted';
 
 /** The settled turn the card is asked to follow. */
 export interface SettledTurn {
   readonly promptType: string;
   readonly terminalOutcome: ManagedTurnTerminalOutcome;
-  /** The message that started the turn, when it had one. */
-  readonly userMessage: string | null;
 }
 
 /**
@@ -163,13 +151,9 @@ export interface SettledTurn {
  */
 export class TestsCard {
   private latest: SavedList | null = null;
-  /** The list and failure states the newest posted copy shows. */
-  private shownSignature: string | null = null;
+  /** The list the newest posted copy shows. */
+  private shownReportId: string | null = null;
   private monitorAccepted = false;
-  /** Failed results sent back to this session, by result ID. */
-  private readonly sentBack = new Map<string, FailureSentBack>();
-  /** Whether failures sent back before this process started have been read. */
-  private sentBackLoaded = false;
   /** Posts one at a time, so a turn end and an acceptance never post the same list twice. */
   private showing: Promise<void> = Promise.resolve();
 
@@ -194,10 +178,6 @@ export class TestsCard {
 
   /** Called at the end of every turn. */
   public async showAfterTurn(turn: SettledTurn): Promise<void> {
-    const worked = sentBackIn(turn.userMessage);
-    if (worked.length > 0) {
-      await this.settleSentBack(worked, turn);
-    }
     const taskMonitorId = this.run.taskMonitorId;
     const reviewCompleted =
       turn.promptType === LocalPromptType.CodeReview && turn.terminalOutcome === 'COMPLETED';
@@ -212,38 +192,6 @@ export class TestsCard {
       return;
     }
     return this.showLatest(reviewCompleted ? 'review_completed' : 'turn_end');
-  }
-
-  /**
-   * The turn that worked on sent-back failures has ended. Finished work makes them ready to check
-   * again; a turn that did not finish lets the person send them back again.
-   */
-  private async settleSentBack(testReportIds: readonly string[], turn: SettledTurn): Promise<void> {
-    await this.loadSentBack();
-    // The card was shown, since the person answered it: a Task Monitor no longer holds it.
-    this.monitorAccepted = true;
-    const finished = turn.terminalOutcome === 'COMPLETED';
-    for (const testReportId of testReportIds) {
-      const failure = this.sentBack.get(testReportId);
-      if (!failure) {
-        this.logger.warn('requirement_tests.card.send_back.unknown_result', {
-          runId: this.run.runId,
-          testReportId,
-        });
-        continue;
-      }
-      if (finished) {
-        this.sentBack.set(testReportId, { ...failure, state: 'READY_TO_CHECK_AGAIN' });
-      } else {
-        this.sentBack.delete(testReportId);
-      }
-    }
-    this.logger.info('requirement_tests.card.send_back.turn_settled', {
-      runId: this.run.runId,
-      testReportIds,
-      terminalOutcome: turn.terminalOutcome,
-      readyToCheckAgain: finished,
-    });
   }
 
   /** Called when a Task Monitor accepts this session's work. */
@@ -261,21 +209,21 @@ export class TestsCard {
   private async showOnce(trigger: ShowTrigger): Promise<void> {
     // A Task Monitor decision can reach a Run that restarted after the coding turn, so it holds
     // no list: the session's saved list is read back instead.
-    if (!this.latest && (trigger !== 'turn_end' || this.sentBack.size > 0)) {
+    if (!this.latest && trigger !== 'turn_end') {
       await this.recoverSavedList(trigger);
     }
     const latest = this.latest;
-    if (!latest || this.signatureOf(latest) === this.shownSignature) {
+    if (!latest || latest.reportId === this.shownReportId) {
       return;
     }
     if (!hasContent(latest)) {
-      this.shownSignature = this.signatureOf(latest);
+      this.shownReportId = latest.reportId;
       return;
     }
 
     try {
       await this.post(latest);
-      this.shownSignature = this.signatureOf(latest);
+      this.shownReportId = latest.reportId;
       this.logger.info('requirement_tests.card.shown', {
         runId: this.run.runId,
         reportId: latest.reportId,
@@ -283,7 +231,7 @@ export class TestsCard {
         tests: latest.payload.testsAdded.length + latest.payload.testsUpdated.length,
         tested: latest.payload.requirementsWithTests?.length ?? 0,
         gaps: latest.payload.requirementsWithoutTests.length,
-        failuresSentBack: this.sentBack.size,
+        mockupGaps: latest.payload.mockupsWithoutTests?.length ?? 0,
       });
     } catch (error) {
       this.logger.error('requirement_tests.card.post_failed', {
@@ -315,9 +263,8 @@ export class TestsCard {
         this.logger.info('requirement_tests.card.recovery.no_saved_list', context);
         return;
       }
-      await this.loadSentBack();
       if (await history.isShown(saved.reportId)) {
-        this.shownSignature = this.signatureOf({ reportId: saved.reportId });
+        this.shownReportId = saved.reportId;
         this.logger.info('requirement_tests.card.recovery.already_shown', {
           ...context,
           reportId: saved.reportId,
@@ -359,36 +306,7 @@ export class TestsCard {
     );
   }
 
-  /** Reads failures sent back before this process started, once. A failed read retries later. */
-  private async loadSentBack(): Promise<void> {
-    if (this.sentBackLoaded) {
-      return;
-    }
-    const history = this.history('load_sent_back');
-    if (!history) {
-      return;
-    }
-    const earlier = await history.sentBackFailures();
-    for (const failure of earlier) {
-      if (!this.sentBack.has(failure.testReportId)) {
-        this.sentBack.set(failure.testReportId, failure);
-      }
-    }
-    this.sentBackLoaded = true;
-    this.logger.debug('requirement_tests.card.send_back.history_loaded', {
-      runId: this.run.runId,
-      earlier: earlier.length,
-    });
-  }
-
-  private signatureOf({ reportId }: Pick<SavedList, 'reportId'>): string {
-    const states = [...this.sentBack.values()]
-      .map(({ testReportId, state }) => `${testReportId}:${state}`)
-      .sort();
-    return [reportId, ...states].join('|');
-  }
-
-  /** Submitted choices or Send back to be fixed, answered on the card; each starts one new turn. */
+  /** Submitted choices, answered on the card; they start one new turn. */
   public async accept(input: QuestionAnswerInput): Promise<QuestionAcceptance> {
     if (input.requestId !== this.requestId) {
       return { outcome: 'stale', reason: 'tests_card_from_another_run' };
@@ -402,27 +320,25 @@ export class TestsCard {
       });
       return { outcome: 'failed', reason: 'invalid_tests_card_answer' };
     }
-    if (answer.data.action === 'send_back') {
-      return this.sendBack(input, answer.data.testReportIds);
-    }
-
-    const { requirements } = answer.data;
+    const { action, requirements = [], mockups = [] } = answer.data;
     const guidance = answer.data.action === 'add_tests' ? answer.data.guidance : undefined;
     const context = {
       runId: this.run.runId,
-      action: answer.data.action,
+      action,
       requirementIds: requirements.map(({ requirementId }) => requirementId),
+      mockupIds: mockups.map(({ mockupId }) => mockupId),
       hasGuidance: guidance !== undefined,
     };
+    const chosen = [...requirements.map(refKey), ...mockups.map(({ mockupId }) => mockupId)];
     try {
       await this.run.admitQuestionAnswer({
         requestId: input.requestId,
         userId: input.userId,
-        round: `${requirements.map(refKey).sort().join(',')}:${input.idempotencyToken}`,
+        round: `${chosen.sort().join(',')}:${input.idempotencyToken}`,
         userMessage:
-          answer.data.action === 'add_tests'
-            ? addTestsMessage(requirements, guidance)
-            : notWantedMessage(requirements),
+          action === 'add_tests'
+            ? addTestsMessage(requirements, mockups, guidance)
+            : notWantedMessage(requirements, mockups),
       });
     } catch (error) {
       this.logger.error('requirement_tests.card.choices_failed', {
@@ -435,89 +351,6 @@ export class TestsCard {
     this.logger.info('requirement_tests.card.choices_admitted', context);
     // The card was shown, since the person answered it: a Task Monitor no longer holds it.
     this.monitorAccepted = true;
-    return { outcome: 'delivered' };
-  }
-
-  /**
-   * Hands failed Test results back to this session in a new turn. A result already sent back is
-   * never sent again, so a repeated click starts no second fix.
-   */
-  private async sendBack(
-    input: QuestionAnswerInput,
-    testReportIds: readonly string[],
-  ): Promise<QuestionAcceptance> {
-    const context = { runId: this.run.runId, requestId: input.requestId, testReportIds };
-    this.logger.info('requirement_tests.card.send_back.received', context);
-    const history = this.history('send_back');
-    if (!history) {
-      return { outcome: 'failed', reason: 'session_scope_incomplete' };
-    }
-    try {
-      await this.loadSentBack();
-    } catch (error) {
-      this.logger.error('requirement_tests.card.send_back.history_failed', {
-        ...context,
-        reason: messageOf(error),
-      });
-      return { outcome: 'failed', reason: 'tests_card_history_unreadable' };
-    }
-
-    const reads = await Promise.all(
-      testReportIds
-        .filter((id) => !this.sentBack.has(id))
-        .map((id) =>
-          history.failedResult(id).catch((error: unknown) => {
-            this.logger.error('requirement_tests.card.send_back.result_unreadable', {
-              ...context,
-              testReportId: id,
-              reason: messageOf(error),
-            });
-            return null;
-          }),
-        ),
-    );
-    // Checked again after the reads, so two clicks at once still send each result only once.
-    const failures = reads.filter(
-      (read): read is FailedTestResult => read !== null && !this.sentBack.has(read.testReportId),
-    );
-    if (failures.length === 0) {
-      const alreadySent = testReportIds.every((id) => this.sentBack.has(id));
-      this.logger.info('requirement_tests.card.send_back.nothing_to_send', {
-        ...context,
-        alreadySent,
-      });
-      return alreadySent
-        ? { outcome: 'duplicate' }
-        : { outcome: 'failed', reason: 'no_failed_test_results' };
-    }
-    for (const { testId, testReportId } of failures) {
-      this.sentBack.set(testReportId, { testId, testReportId, state: 'BEING_FIXED' });
-    }
-
-    const sent = failures.map(({ testReportId }) => testReportId);
-    try {
-      await this.run.admitQuestionAnswer({
-        requestId: input.requestId,
-        userId: input.userId,
-        round: `send-back:${sent.join(',')}`,
-        userMessage: sendBackMessage(failures),
-      });
-    } catch (error) {
-      for (const id of sent) {
-        this.sentBack.delete(id);
-      }
-      this.logger.error('requirement_tests.card.send_back.not_admitted', {
-        ...context,
-        sent,
-        reason: messageOf(error),
-      });
-      return { outcome: 'failed', reason: 'tests_card_send_back_not_admitted' };
-    }
-
-    this.logger.info('requirement_tests.card.send_back.admitted', { ...context, sent });
-    // The card was shown, since the person answered it: a Task Monitor no longer holds it.
-    this.monitorAccepted = true;
-    await this.showLatest('sent_back');
     return { outcome: 'delivered' };
   }
 
@@ -536,8 +369,9 @@ export class TestsCard {
         ? { requirementsWithTests: payload.requirementsWithTests }
         : {}),
       requirementsWithoutTests: payload.requirementsWithoutTests,
+      ...(payload.mockupsWithTests ? { mockupsWithTests: payload.mockupsWithTests } : {}),
+      ...(payload.mockupsWithoutTests ? { mockupsWithoutTests: payload.mockupsWithoutTests } : {}),
       unreadableFeatureIds: payload.unreadableFeatureIds,
-      ...(this.sentBack.size > 0 ? { failuresSentBack: [...this.sentBack.values()] } : {}),
     };
     await this.poster.createOutOfBand({
       organizationId,

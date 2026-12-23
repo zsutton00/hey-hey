@@ -5,6 +5,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef } from "react";
 import type { MutableRefObject } from "react";
 import { WebClientProvider } from "@hey-hey/ui-common/clients";
 import { ActionsCapsuleProvider } from "@hey-hey/ui-common/components/ActionsCapsule";
+import { ProjectAccessProvider } from "@hey-hey/ui-common/components/ProjectAccess";
 import {
   CanonicalWalkthroughEvents,
   GuidedWalkthroughProvider,
@@ -39,6 +40,7 @@ import {
   createBrowserRouter,
   createRoutesFromElements,
   useLocation,
+  useMatch,
 } from "react-router-dom";
 import "./App.css";
 import { getApiBaseUrl, getWsUrl } from "@hey-hey/ui-common/services";
@@ -431,6 +433,9 @@ export const AppRouteShell = () => {
   const showActionsCapsule = isActionsCapsuleRoute && !isNewProjectOnboarding;
   const projectId =
     location.pathname.match(/^\/projects\/([^/]+)/)?.[1] ?? null;
+  // Access follows the router's own match, so it covers every spelling of a
+  // project link that opens a project page.
+  const accessProjectId = useMatch("/projects/:projectId/*")?.params.projectId;
   // Hosted modals outlive the project-scoped open-items state, so their page
   // activations forward to whichever open-items sink is currently mounted.
   const hostedSinkRef = useRef<EntityActivationSink | null>(null);
@@ -456,28 +461,33 @@ export const AppRouteShell = () => {
         organizationId={currentOrganization?.id ?? null}
         userId={user?.id ?? null}
       >
-        <OpenItemsActivationBridge hostedSinkRef={hostedSinkRef}>
-          <CanonicalPageProvider>
-            <CanonicalWalkthroughEvents />
-            <NuqsAdapter>
-              <OpenItemsPreviewHost
-                organizationId={currentOrganization?.id ?? ""}
-                projectId={projectId}
-              >
-                <AnimatePresence mode="wait">
-                  <>
-                    <Layout />
-                    {showActionsCapsule && (
-                      <Suspense fallback={null}>
-                        <ActionsCapsule />
-                      </Suspense>
-                    )}
-                  </>
-                </AnimatePresence>
-              </OpenItemsPreviewHost>
-            </NuqsAdapter>
-          </CanonicalPageProvider>
-        </OpenItemsActivationBridge>
+        <ProjectAccessProvider
+          organizationId={currentOrganization?.id}
+          projectId={accessProjectId}
+        >
+          <OpenItemsActivationBridge hostedSinkRef={hostedSinkRef}>
+            <CanonicalPageProvider>
+              <CanonicalWalkthroughEvents />
+              <NuqsAdapter>
+                <OpenItemsPreviewHost
+                  organizationId={currentOrganization?.id ?? ""}
+                  projectId={projectId}
+                >
+                  <AnimatePresence mode="wait">
+                    <>
+                      <Layout />
+                      {showActionsCapsule && (
+                        <Suspense fallback={null}>
+                          <ActionsCapsule />
+                        </Suspense>
+                      )}
+                    </>
+                  </AnimatePresence>
+                </OpenItemsPreviewHost>
+              </NuqsAdapter>
+            </CanonicalPageProvider>
+          </OpenItemsActivationBridge>
+        </ProjectAccessProvider>
       </OpenItemsProvider>
     </>
   );

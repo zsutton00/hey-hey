@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../project-operation';
 import {
   Controller,
   Get,
@@ -22,6 +23,7 @@ import type {
   OAuthErrorResponse,
 } from './oauth.types';
 
+@NotProjectChange('accountAction')
 @Controller('api/oauth')
 export class OAuthController {
   private readonly logger = new Logger(OAuthController.name);

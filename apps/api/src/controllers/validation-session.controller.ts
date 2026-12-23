@@ -1,3 +1,4 @@
+import { ProjectChange, fromBody, fromParam } from '../auth/project-operation';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import {
   ProjectAccessGuard,
@@ -44,6 +45,7 @@ import { ValidationSessionService } from '../services/validation-session.service
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @ProjectResourceId('validationSession')
+@ProjectChange({ in: [fromParam('validationSession', 'id')] })
 @Controller('api/v1/organizations/:organizationId/validation-sessions')
 export class ValidationSessionController {
   constructor(
@@ -51,6 +53,9 @@ export class ValidationSessionController {
     private readonly validationSessionService: ValidationSessionService,
   ) {}
 
+  @ProjectChange({
+    in: [fromBody('project', 'projectId'), fromBody('task', 'taskId')],
+  })
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a validation session' })

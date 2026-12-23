@@ -37,6 +37,7 @@ import {
   type SubmitStopRunResult,
 } from "./runtime/hooks/submitStopRunViaPlatform";
 import { useAgentSessionInteractionAccess } from "./operations/useAgentSessionInteractionAccess";
+import { useProjectAccess } from "../ProjectAccess";
 
 /**
  * Result of the centralized {@link UseAgentRunLifecycleResult.sendUserMessage}
@@ -254,6 +255,7 @@ export const useAgentRunLifecycle = ({
   machineId,
   worktree,
 }: UseAgentRunLifecycleInput): UseAgentRunLifecycleResult => {
+  const { startAgentSessions } = useProjectAccess();
   const interactionAccess = useAgentSessionInteractionAccess(machineId);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
@@ -569,7 +571,7 @@ export const useAgentRunLifecycle = ({
     // the user's kickoff text. Workflow launches are NOT deferred — they
     // mount-fire the materialize-only start-run so the Run binds before the
     // workflow's SYSTEM triggers arrive.
-    if (deferInitialDispatch) {
+    if (deferInitialDispatch || !startAgentSessions) {
       return;
     }
 
@@ -596,6 +598,7 @@ export const useAgentRunLifecycle = ({
     agentSessionConversationId,
     initRetryCount,
     deferInitialDispatch,
+    startAgentSessions,
     buildHandlerTurn,
   ]);
 

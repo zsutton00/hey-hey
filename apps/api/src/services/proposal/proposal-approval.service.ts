@@ -700,6 +700,11 @@ export class ProposalApprovalService {
     userId: UserId,
     request: FutureApplyRequest,
   ): Promise<FutureApplyResponse> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      userId,
+      'changeProjectContent',
+    );
     const selected = await this.prisma.db.$transaction((tx) =>
       readFutureRevision(
         tx,
@@ -1255,6 +1260,11 @@ export class ProposalApprovalService {
     acknowledgeOutOfDate = false,
     reviewedReconciliationRevisionId?: string,
   ): Promise<ApprovalResult> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      userId,
+      'approveProposals',
+    );
     const projectPolicy =
       await this.projectApprovalPolicyService.resolve(projectId);
     const grouped = this.proposalGroupDecisionService
@@ -3422,6 +3432,11 @@ export class ProposalApprovalService {
     userId: UserId,
     reason?: string,
   ): Promise<RejectionResult> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      userId,
+      'approveProposals',
+    );
     const projectPolicy =
       await this.projectApprovalPolicyService.resolve(projectId);
     const grouped = this.proposalGroupDecisionService

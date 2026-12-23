@@ -131,6 +131,7 @@ import {
   filterProjectedOpenItemsByActivity,
   projectOpenItems,
 } from "./openItemsProjection";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 type OpenItemActionsWithPinning = React.ComponentProps<
   typeof OpenItemInteractionComponent
@@ -392,6 +393,7 @@ const OpenItemsGroupHeader: React.FC<{
   onPromote,
   onDelete,
 }) => {
+  const { changeContent } = useProjectAccess();
   const [groupMenuPosition, setGroupMenuPosition] = useState<{
     top: number;
     left: number;
@@ -463,15 +465,17 @@ const OpenItemsGroupHeader: React.FC<{
         anchorPosition={groupMenuPosition ?? undefined}
         MenuListProps={{ "aria-label": `${group.name} actions` }}
       >
-        <MenuItem
-          data-testid="open-items-group-context-promote"
-          onClick={() => {
-            setGroupMenuPosition(null);
-            onPromote(group.id);
-          }}
-        >
-          Promote to Goal
-        </MenuItem>
+        {changeContent && (
+          <MenuItem
+            data-testid="open-items-group-context-promote"
+            onClick={() => {
+              setGroupMenuPosition(null);
+              onPromote(group.id);
+            }}
+          >
+            Promote to Goal
+          </MenuItem>
+        )}
         <MenuItem
           data-testid="open-items-group-context-rename"
           onClick={() => {

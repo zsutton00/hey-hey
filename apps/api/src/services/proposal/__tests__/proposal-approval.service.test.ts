@@ -1318,9 +1318,6 @@ describe('ProposalApprovalService', () => {
       mockTaskService.createInTransaction.mockResolvedValue({
         id: createdTaskId,
       });
-      mockProjectAccess.assertProjectRole.mockRejectedValue(
-        new ForbiddenException('Insufficient permissions'),
-      );
 
       await service.approve(
         proposalId,
@@ -1329,7 +1326,9 @@ describe('ProposalApprovalService', () => {
         approvingUserId,
       );
 
-      expect(mockProjectAccess.assertProjectRole).not.toHaveBeenCalled();
+      expect(mockProjectAccess.assertProjectRole.mock.calls).toEqual([
+        [testIds.project, approvingUserId, 'approveProposals'],
+      ]);
     });
 
     it('persists the definition via the registry and anchors resultingEntityId on the new row', async () => {

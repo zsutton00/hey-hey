@@ -14,6 +14,7 @@ import { type AgentQuestion, type AgentQuestionPayload } from "../../../api";
 import { useSubmitControllerAuthorizedQuestionAnswer } from "../../../data/hooks/useSubmitControllerAuthorizedQuestionAnswer";
 import { NumberedOptionCard, QuestionFrame } from "../../Uncertainties";
 import type { FieldComponentProps, FieldConfig } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const OTHER_OPTION = "__other__";
 const MULTI_SELECT_SEPARATOR = ", ";
@@ -67,6 +68,7 @@ export const AgentQuestionField: React.FC<AgentQuestionFieldProps> = ({
   disabled = false,
   isSubmitted = false,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { organizationId, projectId, agentSessionId } = context;
   const payload = config.payload;
   const { submit } = useSubmitControllerAuthorizedQuestionAnswer(
@@ -270,17 +272,19 @@ export const AgentQuestionField: React.FC<AgentQuestionFieldProps> = ({
         );
       })}
 
-      <Button
-        variant="contained"
-        sx={{ alignSelf: "flex-start" }}
-        disabled={isLocked || !isComplete}
-        onClick={() => {
-          void handleSubmit();
-        }}
-        data-testid={`agent-question-submit-${payload.requestId}`}
-      >
-        Submit answers
-      </Button>
+      {startAgentSessions && (
+        <Button
+          variant="contained"
+          sx={{ alignSelf: "flex-start" }}
+          disabled={isLocked || !isComplete}
+          onClick={() => {
+            void handleSubmit();
+          }}
+          data-testid={`agent-question-submit-${payload.requestId}`}
+        >
+          Submit answers
+        </Button>
+      )}
 
       {error ? (
         <Alert

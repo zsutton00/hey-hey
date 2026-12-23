@@ -1571,6 +1571,13 @@ WorkItemUpdateOperation:
       nullable: true
     tag:
       $ref: "./tasks.yaml#/FeatureTag"
+    testsNotWanted:
+      allOf:
+        - $ref: "./tasks.yaml#/FeatureRequirementTestsNotWantedInput"
+      nullable: true
+      description: >-
+        Mockups only. An object marks the Mockup as not wanting Tests, null
+        removes the choice, and omission keeps it.
     serviceIds:
       type: array
       description: >-

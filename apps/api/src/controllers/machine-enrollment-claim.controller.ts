@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -41,6 +42,7 @@ import {
 import { ControllerBindingOriginGuard } from '../common/guards/controller-binding-origin.guard';
 
 @ApiTags('Machines')
+@NotProjectChange('accountAction')
 @Controller('api/v1/machines/enrollments/claim')
 @UseGuards(JwtAuthGuard, ControllerBindingOriginGuard)
 @ApiBearerAuth()

@@ -37,6 +37,7 @@ import type {
   PendingTurnCompletion,
 } from './types';
 import type { MessagePoster } from './message-poster';
+import type { SystemMessageData } from '../shared/api/index';
 import { createPromptTypeHandlerTestDeps } from '../agents/prompt-type-handler.test-support';
 import { WorkflowDispatchVerdictReader } from '../server/services/workflow-dispatch-verdict';
 import { homePageBlockedFinding } from '../agents/implementation-readiness/__tests__/readiness-finding.fixture';
@@ -266,6 +267,42 @@ describe('Run.flushPendingCompletion', () => {
       });
     },
   );
+
+  it.each([
+    ['closes a permission card its Turn left unanswered', false, false],
+    ['keeps a permission card open through a shutdown', true, false],
+    ['closes the card and clears the Turn when saving the expiry fails', false, true],
+  ])('%s', async (_label, shuttingDown, writeFails) => {
+    const poster = makePoster();
+    let run: Run;
+    const collaborators = makeCollaborators(poster, () => ({
+      run: async () => {
+        run.recordPermissionRequestMessage('req-1', 'permission-msg-1', {
+          type: 'QUESTIONS',
+        } as SystemMessageData);
+        if (shuttingDown) {
+          run.cleanup();
+        }
+      },
+    }));
+    const save = vi
+      .spyOn(collaborators.runStore, 'updateRunPermissionRequestPresentations')
+      .mockResolvedValue(makeSession());
+    if (writeFails) {
+      save.mockRejectedValue(new Error('disk full'));
+    }
+    run = new Run(makeRunArgs(), collaborators);
+
+    await run.handleMessage(makeInput());
+    await run.awaitIdle();
+
+    expect(run.activeTurn).toBeNull();
+    const closed = vi
+      .mocked(poster.complete)
+      .mock.calls.some(([, , messageId]) => messageId === 'permission-msg-1');
+    expect(closed).toBe(!shuttingDown);
+    expect(run.session.permissionRequestPresentations).toHaveLength(shuttingDown ? 1 : 0);
+  });
 
   it('keeps execution and cleanup working when latest-result writes fail', async () => {
     const runner = vi.fn(async () => {});

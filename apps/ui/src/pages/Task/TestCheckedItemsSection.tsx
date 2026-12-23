@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useLeafTestRunContext } from "./LeafTestRunContext";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface TestCheckedItemsSectionProps {
   organizationId: string;
@@ -25,6 +26,7 @@ export function TestCheckedItemsSection({
   content,
   onAddItem,
 }: TestCheckedItemsSectionProps) {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const run = useLeafTestRunContext();
@@ -52,15 +54,17 @@ export function TestCheckedItemsSection({
         mentionConfig={{ organizationId, projectId, navigate }}
         changedKeys={changedKeys}
       />
-      <Button
-        size="small"
-        startIcon={<AddIcon />}
-        sx={{ mt: 1 }}
-        onClick={onAddItem}
-        data-testid="test-add-checked-item"
-      >
-        {t("testPage.addCheck")}
-      </Button>
+      {changeContent && (
+        <Button
+          size="small"
+          startIcon={<AddIcon />}
+          sx={{ mt: 1 }}
+          onClick={onAddItem}
+          data-testid="test-add-checked-item"
+        >
+          {t("testPage.addCheck")}
+        </Button>
+      )}
     </Box>
   );
 }

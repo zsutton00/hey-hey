@@ -412,7 +412,12 @@ describe('ProposalService.update', () => {
     mockTransaction(mockPrisma, txMock);
 
     await expect(
-      service.delete(proposalId, testIds.organization, testIds.project),
+      service.delete(
+        proposalId,
+        testIds.organization,
+        testIds.project,
+        testIds.user,
+      ),
     ).rejects.toThrow(ConflictException);
 
     expect(txMock.proposal.delete).not.toHaveBeenCalled();

@@ -645,7 +645,8 @@ const readCodexCommandLifecycle = (
 };
 
 type EventProducer =
-  { kind: 'run-provider-session' } | { kind: 'active-turn'; turnId: string; provider: string };
+  | { kind: 'run-provider-session' }
+  | { kind: 'active-turn'; turnId: string; provider: string };
 
 interface ResolvedEventProducer {
   accepted: boolean;
@@ -778,7 +779,7 @@ export class Run {
   private readonly _completedProviderTurnIds = new Set<string>();
   private permissionRequestMessages: Map<
     string,
-    { messageId: string; data: SystemMessageData | null }
+    { messageId: string; data: SystemMessageData | null; endsWithProcess?: boolean | undefined }
   > = new Map();
   private readonly settledPermissionRequestIds = new Set<string>();
   // Handlers waiting for a permission card's message to be posted, by the
@@ -1217,6 +1218,7 @@ export class Run {
       this.permissionRequestMessages.set(presentation.requestId, {
         messageId: presentation.messageId,
         data: null,
+        ...(presentation.endsWithProcess ? { endsWithProcess: true } : {}),
       });
     }
     if (persistedPermissionPresentations.length > 0) {
@@ -2781,18 +2783,28 @@ export class Run {
     requestId: string,
     messageId: string,
     data: SystemMessageData,
+    { endsWithProcess }: { endsWithProcess?: boolean | undefined } = {},
   ): void {
     this.settledPermissionRequestIds.delete(requestId);
-    this.permissionRequestMessages.set(requestId, { messageId, data });
+    this.permissionRequestMessages.set(requestId, { messageId, data, endsWithProcess });
     for (const wake of this.permissionCardWaiters.get(requestId) ?? []) {
       wake();
     }
     this.permissionCardWaiters.delete(requestId);
+    this.savePermissionRequestPresentation({ requestId, messageId, endsWithProcess });
+  }
+
+  /** Saves what a restarted CLI needs to settle a request that is still open. */
+  private savePermissionRequestPresentation({
+    requestId,
+    messageId,
+    endsWithProcess,
+  }: PermissionRequestPresentation): void {
     const presentations: PermissionRequestPresentation[] = [
       ...(this.session.permissionRequestPresentations ?? []).filter(
         (presentation) => presentation.requestId !== requestId,
       ),
-      { requestId, messageId },
+      { requestId, messageId, ...(endsWithProcess ? { endsWithProcess } : {}) },
     ];
     this.refreshSessionFields({ permissionRequestPresentations: presentations });
     void this.runStore
@@ -2845,10 +2857,19 @@ export class Run {
   /** Makes a request that joined an open card share that card's message entry. */
   joinPermissionRequestMessage(
     requestId: string,
-    entry: { messageId: string; data: SystemMessageData | null },
+    entry: {
+      messageId: string;
+      data: SystemMessageData | null;
+      endsWithProcess?: boolean | undefined;
+    },
   ): void {
     this.settledPermissionRequestIds.delete(requestId);
     this.permissionRequestMessages.set(requestId, entry);
+    this.savePermissionRequestPresentation({
+      requestId,
+      messageId: entry.messageId,
+      endsWithProcess: entry.endsWithProcess,
+    });
   }
 
   async offerRequirementTestSetup(
@@ -3004,7 +3025,9 @@ export class Run {
    */
   claimPermissionRequestMessage(
     requestId: string,
-  ): { messageId: string; data: SystemMessageData | null } | undefined {
+  ):
+    | { messageId: string; data: SystemMessageData | null; endsWithProcess?: boolean | undefined }
+    | undefined {
     if (this.settledPermissionRequestIds.has(requestId)) return undefined;
     const entry = this.permissionRequestMessages.get(requestId);
     if (!entry) return undefined;
@@ -3070,6 +3093,49 @@ export class Run {
     });
   }
 
+  /**
+   * A request this process raised cannot be answered once its Turn is over, so its card is closed.
+   * Requests restored after a restart stay open until the person answers them.
+   */
+  private async expireOpenPermissionRequests(): Promise<void> {
+    const lapsed = [...this.permissionRequestMessages].filter(
+      ([requestId, entry]) =>
+        entry.data !== null && !this.settledPermissionRequestIds.has(requestId),
+    );
+    if (lapsed.length === 0) {
+      return;
+    }
+
+    const requestIds = lapsed.map(([requestId]) => requestId);
+    for (const requestId of requestIds) {
+      this.claimPermissionRequestMessage(requestId);
+    }
+    try {
+      await this.persistPermissionRequestMessages();
+    } catch (error) {
+      this.logger.error('local.run.permission_requests.expiry_persist_failed', {
+        runId: this.runId,
+        requestIds,
+        error,
+      });
+    }
+
+    for (const messageId of new Set(lapsed.map(([, entry]) => entry.messageId))) {
+      await this.completePermissionCard(messageId);
+    }
+    this.logger.info('local.run.permission_requests.expired', { runId: this.runId, requestIds });
+  }
+
+  private async completePermissionCard(messageId: string): Promise<void> {
+    await this.poster.complete(
+      this.organizationId,
+      this.projectId,
+      messageId,
+      { status: MessageStatus.Completed },
+      null,
+    );
+  }
+
   async recoverStalePermissionDecision(
     input: PermissionDecisionRoutingInput,
   ): Promise<{ outcome: 'dropped'; reason: string }> {
@@ -3104,13 +3170,18 @@ export class Run {
       });
     }
 
-    await this.poster.complete(
-      this.organizationId,
-      this.projectId,
-      request.messageId,
-      { status: MessageStatus.Completed },
-      null,
-    );
+    await this.completePermissionCard(request.messageId);
+
+    // Only a restored request has no card data. Any other lapsed while the CLI kept running.
+    const survivedRestart = request.data === null;
+    if (!survivedRestart || request.endsWithProcess) {
+      this.logger.info('local.run.permission_recovery.expired', {
+        runId: this.runId,
+        requestId: input.requestId,
+        survivedRestart,
+      });
+      return { outcome: 'dropped', reason: 'stale_permission_expired' };
+    }
 
     // The old provider waiter is left unresolved: it cannot authorize the action. The retry is
     // admitted on the durable input queue (not posted as a USER message — a CLI-posted message
@@ -5669,7 +5740,6 @@ export class Run {
       await this.requirementTests.card.showAfterTurn({
         promptType: turn.handler.promptType,
         terminalOutcome: turn.terminalOutcome,
-        userMessage: this.activeTurnInput ? resolvePromptText(this.activeTurnInput) : null,
       });
       if (this.activeTurnInput)
         readUserMessageBoundary(this.activeTurnInput)?.onTurnSettled?.({
@@ -5706,6 +5776,10 @@ export class Run {
       // one. Reached on normal end, abort, and crash — Turn.run() always funnels
       // through end() → onEnd → here.
       this._narrationByTurn.delete(turn.turnId);
+      // A Turn ended by shutdown keeps its requests, so they can be answered after the restart.
+      if (!this.cleanupStarted && this.taskMonitorId === null) {
+        await this.expireOpenPermissionRequests();
+      }
       if (this.activeTurn === turn) {
         await this.codexShellChangeObserver?.clearTurn(this.runId, turn.turnId);
         this.setActiveTurn(null);

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   FeatureTag,
+  ProjectRole,
   TargetEntityType,
   TaskSource,
   WorkItemTypeRole,
@@ -20,6 +21,7 @@ import {
   FEATURE_TAG_VALUES,
   type FeatureTagSelectorProps,
 } from "@hey-hey/ui-common/components";
+import { ProjectAccessProvider } from "@hey-hey/ui-common/components/ProjectAccess";
 
 import { buildFeaturePageFixture } from "../Project/help/demos/featurePageFixture";
 
@@ -41,6 +43,13 @@ const {
   featureTreeVisualizationSpy: vi.fn<(props: unknown) => void>(),
   interactionComponentSpy: vi.fn(),
   workItemReadViewSpy: vi.fn<(props: unknown) => void>(),
+}));
+
+let mockProjectRole: ProjectRole | null = null;
+vi.mock("../../../../../packages/ui-common/src/data/hooks/useProject", () => ({
+  useProject: () => ({
+    data: mockProjectRole && { currentUserRole: mockProjectRole },
+  }),
 }));
 
 interface MockInteractionComponentProps {
@@ -484,6 +493,33 @@ describe("FeaturePageView feature tag selector", () => {
       screen.getByTestId(`feature-tag-option-${FeatureTag.Backend}`),
     );
     expect(onTagChanged).toHaveBeenCalledWith(FeatureTag.Backend);
+  });
+
+  it.each([
+    [ProjectRole.Viewer, false],
+    [ProjectRole.Member, true],
+  ])("shows a %s the tag; can change it: %s", (role, canChange) => {
+    mockProjectRole = role;
+    render(
+      <MemoryRouter>
+        <ProjectAccessProvider organizationId="org-1" projectId="proj-1">
+          <FeaturePageView
+            {...buildFeaturePageFixture(undefined, {
+              task: { ...TASK_BASE, tag: FeatureTag.Frontend },
+            })}
+          />
+        </ProjectAccessProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByTestId("feature-tag-selector") !== null).toBe(
+      canChange,
+    );
+    if (!canChange) {
+      expect(screen.getByTestId("header-metadata")).toHaveTextContent(
+        FEATURE_TAG_PALETTE[FeatureTag.Frontend].label,
+      );
+    }
   });
 
   it("disables the selector while the feature is refining", () => {

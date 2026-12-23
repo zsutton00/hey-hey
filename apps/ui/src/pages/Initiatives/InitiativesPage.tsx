@@ -38,6 +38,7 @@ import type {
   UpdateInitiativeDto,
 } from "@hey-hey/contracts/api";
 import { PageBreadcrumbs } from "../../components/Layout";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface InitiativeFormData {
   title: string;
@@ -48,6 +49,7 @@ interface InitiativeFormData {
 }
 
 export const InitiativesPage: React.FC = () => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
   const { currentOrgId } = useUserIdentity() || {};
@@ -238,13 +240,15 @@ export const InitiativesPage: React.FC = () => {
         sx={{ mb: 3 }}
       >
         <Typography variant="h4">{t(KEYS.initiatives.title)}</Typography>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => setCreateDialogOpen(true)}
-        >
-          {t(KEYS.initiatives.create)}
-        </Button>
+        {changeContent && (
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => setCreateDialogOpen(true)}
+          >
+            {t(KEYS.initiatives.create)}
+          </Button>
+        )}
       </Stack>
 
       {error && (

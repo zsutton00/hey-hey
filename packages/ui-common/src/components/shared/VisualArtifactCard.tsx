@@ -95,7 +95,16 @@ const MockupPreview: React.FC<{
   mockupId: string;
   typeKey: string;
   width: number;
-}> = ({ organizationId, projectId, mockupId, typeKey, width }) => {
+  /** The Mockup's purpose under the miniature. */
+  withCaption?: boolean;
+}> = ({
+  organizationId,
+  projectId,
+  mockupId,
+  typeKey,
+  width,
+  withCaption = true,
+}) => {
   const { workItem, isFetched } = useWorkItem(
     organizationId,
     "task",
@@ -141,12 +150,13 @@ const MockupPreview: React.FC<{
     );
   }
 
-  const purpose = getTaskSectionContent(workItem?.sections, "purpose")
+  const purposeText = getTaskSectionContent(workItem?.sections, "purpose")
     .replace(/@\[[^\]|]+\|([^\]]+)\]/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[*_`]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  const purpose = withCaption ? purposeText : "";
   const maxHeight = purpose
     ? VISUAL_ARTIFACT_THUMBNAIL_HEIGHT
     : VISUAL_ARTIFACT_PREVIEW_HEIGHT;
@@ -187,6 +197,64 @@ const MockupPreview: React.FC<{
         {thumbnail}
       </Box>
     </VisualArtifactPreviewContent>
+  );
+};
+
+const INLINE_PREVIEW_WIDTH = 220;
+
+/** A small Mockup miniature on its own, without a card, that opens the Mockup in Preview. */
+export const MockupInlinePreview: React.FC<{
+  organizationId: string;
+  projectId: string;
+  mockupId: string;
+  typeKey: string;
+  name: string;
+}> = ({ organizationId, projectId, mockupId, typeKey, name }) => {
+  const previewHost = usePreviewHost();
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const isNear = useNearViewport(previewRef);
+  const width = useRefElementWidth(previewRef);
+
+  return (
+    <ThemeProvider theme={PREVIEW_CARD_THEME}>
+      <ButtonBase
+        onClick={() =>
+          previewHost.openPreview(createOpenItemEntity("task", mockupId))
+        }
+        aria-label={`Open ${name}`}
+        data-testid="mockup-inline-preview"
+        sx={{
+          ...PREVIEW_CARD_PALETTE_VARIABLES,
+          display: "block",
+          width: INLINE_PREVIEW_WIDTH,
+          maxWidth: "100%",
+          bgcolor: "common.white",
+          color: "text.primary",
+          border: 1,
+          borderColor: "divider",
+          borderRadius: 1,
+          overflow: "hidden",
+        }}
+      >
+        <Box
+          ref={previewRef}
+          sx={{ width: "100%", maxHeight: VISUAL_ARTIFACT_THUMBNAIL_HEIGHT }}
+        >
+          {isNear ? (
+            <MockupPreview
+              organizationId={organizationId}
+              projectId={projectId}
+              mockupId={mockupId}
+              typeKey={typeKey}
+              width={width}
+              withCaption={false}
+            />
+          ) : (
+            <VisualArtifactPreviewLoading testId="visual-artifact-card-loading" />
+          )}
+        </Box>
+      </ButtonBase>
+    </ThemeProvider>
   );
 };
 

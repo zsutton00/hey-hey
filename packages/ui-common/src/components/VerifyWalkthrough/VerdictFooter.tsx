@@ -1,4 +1,5 @@
 import { Box, Button, Stack } from "@mui/material";
+import { useProjectAccess } from "../ProjectAccess";
 
 interface VerdictFooterProps {
   /** Nothing can be chosen, for example while a verdict is saving. */
@@ -19,47 +20,54 @@ export const VerdictFooter = ({
   onWrong,
   onSkip,
   onAskForHelp,
-}: VerdictFooterProps) => (
-  <Stack
-    direction="row"
-    spacing={1}
-    data-testid="verify-verdict"
-    sx={{
-      alignItems: "center",
-      flexWrap: "wrap",
-      borderTop: 1,
-      borderColor: "divider",
-      pt: 2,
-    }}
-  >
-    <Button
-      variant="contained"
-      color="success"
-      disabled={disabled || verdictsDisabled}
-      data-testid="verify-mark-passed"
-      onClick={onPassed}
+}: VerdictFooterProps) => {
+  const { startAgentSessions } = useProjectAccess();
+  if (!startAgentSessions) {
+    return null;
+  }
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      data-testid="verify-verdict"
+      sx={{
+        alignItems: "center",
+        flexWrap: "wrap",
+        borderTop: 1,
+        borderColor: "divider",
+        pt: 2,
+      }}
     >
-      Passed
-    </Button>
-    <Button
-      variant="outlined"
-      color="error"
-      disabled={disabled || verdictsDisabled}
-      data-testid="verify-mark-failed"
-      onClick={onWrong}
-    >
-      Something's wrong
-    </Button>
-    <Button disabled={disabled} data-testid="verify-skip" onClick={onSkip}>
-      Skip
-    </Button>
-    <Box sx={{ flex: 1 }} />
-    <Button
-      variant="outlined"
-      data-testid="verify-ask-help"
-      onClick={onAskForHelp}
-    >
-      Ask for help
-    </Button>
-  </Stack>
-);
+      <Button
+        variant="contained"
+        color="success"
+        disabled={disabled || verdictsDisabled}
+        data-testid="verify-mark-passed"
+        onClick={onPassed}
+      >
+        Passed
+      </Button>
+      <Button
+        variant="outlined"
+        color="error"
+        disabled={disabled || verdictsDisabled}
+        data-testid="verify-mark-failed"
+        onClick={onWrong}
+      >
+        Something's wrong
+      </Button>
+      <Button disabled={disabled} data-testid="verify-skip" onClick={onSkip}>
+        Skip
+      </Button>
+      <Box sx={{ flex: 1 }} />
+      <Button
+        variant="outlined"
+        data-testid="verify-ask-help"
+        onClick={onAskForHelp}
+      >
+        Ask for help
+      </Button>
+    </Stack>
+  );
+};

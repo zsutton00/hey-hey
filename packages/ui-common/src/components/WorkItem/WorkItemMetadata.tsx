@@ -14,6 +14,7 @@ import { WorkItemPrioritySelector } from "../Selectors/WorkItemPrioritySelector"
 import { WorkItemStatusSelector } from "../Selectors/WorkItemStatusSelector";
 import { useWorkItemTypeByKey } from "../../data/hooks";
 import { isRetainedRemovedStatus } from "../../utils/workItemStatusVocabulary";
+import { useProjectAccess } from "../ProjectAccess";
 import { RetainedStatusWarning } from "./RetainedStatusWarning";
 import { StatusActionCompact } from "./StatusActionCompact";
 
@@ -81,12 +82,14 @@ export const WorkItemMetadata: React.FC<WorkItemMetadataProps> = ({
   onFeatureChange,
   onParentTaskChange,
   taskServices,
-  disabled = false,
+  disabled: disabledRequested = false,
   showLabels = true,
   size = "medium",
   rootClassName,
   rootSx,
 }) => {
+  const { changeContent } = useProjectAccess();
+  const disabled = disabledRequested || !changeContent;
   const theme = useTheme();
   const isCompact = useMediaQuery(theme.breakpoints.down("md"));
   const status = fields.status?.value;

@@ -12,13 +12,15 @@ import { WebPathService } from "@hey-hey/ui-common/services";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { useLeafTestRunContext } from "./LeafTestRunContext";
-import { TestReviewButtons } from "./TestReviewButtons";
+import { TestReviewButtons } from "@hey-hey/ui-common/components";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 /**
  * The top of a leaf Test's Test tab: what is behind and how to fix it, plus any
  * failure from those fixes while the run dialog is closed.
  */
 export function LeafTestBanners({ projectId }: { projectId: string }) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const run = useLeafTestRunContext();
   if (!run) {
@@ -78,34 +80,37 @@ export function LeafTestBanners({ projectId }: { projectId: string }) {
                 ? t("testRun.scriptOlder", { version: freshness.scriptVersion })
                 : t("testRun.scriptUnknown")}
             </Typography>
-            {run.machine.executionReadyMachines.length > 1 && (
-              <TextField
-                select
+            {startAgentSessions &&
+              run.machine.executionReadyMachines.length > 1 && (
+                <TextField
+                  select
+                  size="small"
+                  label={t("testRun.machine")}
+                  value={run.machineId ?? ""}
+                  onChange={(event) =>
+                    run.machine.setSelectedMachineId(event.target.value)
+                  }
+                  disabled={run.launching}
+                  sx={{ minWidth: 200 }}
+                >
+                  {run.machine.executionReadyMachines.map((item) => (
+                    <MenuItem key={item.machineId} value={item.machineId}>
+                      {item.name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
+            {startAgentSessions && (
+              <Button
                 size="small"
-                label={t("testRun.machine")}
-                value={run.machineId ?? ""}
-                onChange={(event) =>
-                  run.machine.setSelectedMachineId(event.target.value)
-                }
-                disabled={run.launching}
-                sx={{ minWidth: 200 }}
+                variant="outlined"
+                data-testid="test-script-banner-regenerate"
+                disabled={!run.canRun || run.launching}
+                onClick={() => run.handleRegenerate(freshness)}
               >
-                {run.machine.executionReadyMachines.map((item) => (
-                  <MenuItem key={item.machineId} value={item.machineId}>
-                    {item.name}
-                  </MenuItem>
-                ))}
-              </TextField>
+                {t("testPage.regenerate")}
+              </Button>
             )}
-            <Button
-              size="small"
-              variant="outlined"
-              data-testid="test-script-banner-regenerate"
-              disabled={!run.canRun || run.launching}
-              onClick={() => run.handleRegenerate(freshness)}
-            >
-              {t("testPage.regenerate")}
-            </Button>
           </Stack>
         </Alert>
       )}

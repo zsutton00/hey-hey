@@ -72,6 +72,7 @@ import { DesignDocBreadcrumbs } from "./DesignDocBreadcrumbs";
 import { DesignDocTasksTab } from "./DesignDocTasksTab";
 import { DocumentEditor } from "./DocumentEditor";
 import { SetReadyActionCapsule } from "./SetReadyActionCapsule";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface DocumentPageProps {
   organizationId: string;
@@ -86,12 +87,15 @@ const DocumentPage: React.FC<DocumentPageProps> = ({
   documentId,
   preview = false,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
 
   // Edit/read mode state
-  const [isEditing, setIsEditing] = useState<boolean | null>(null);
+  const [isEditingRequested, setIsEditing] = useState<boolean | null>(null);
+  // Someone who can't change the item reads it, even from an ?editing link.
+  const isEditing = changeContent ? isEditingRequested : false;
   const [isContextualRailVisible, setIsContextualRailVisible] = useState(true);
   const previousRefiningStateRef = useRef<boolean | null>(null);
 
@@ -451,20 +455,23 @@ const DocumentPage: React.FC<DocumentPageProps> = ({
       }}
     >
       <CanonicalPageBoundary composition={pageComposition}>
-        {activeTab === "document" && !isEditing && !isRefining && (
-          <CapsuleAction
-            id="edit-design-doc"
-            label={t("common.edit", "Edit")}
-            icon={EditIcon}
-            actionGroup="page"
-            tier="page"
-            order={100}
-            behavior="click"
-            onClick={handleEdit}
-            disabled={isUpdatingDesignDoc}
-            iconStyle={{ backgroundColor: "#2563EB", color: "#fff" }}
-          />
-        )}
+        {changeContent &&
+          activeTab === "document" &&
+          !isEditing &&
+          !isRefining && (
+            <CapsuleAction
+              id="edit-design-doc"
+              label={t("common.edit", "Edit")}
+              icon={EditIcon}
+              actionGroup="page"
+              tier="page"
+              order={100}
+              behavior="click"
+              onClick={handleEdit}
+              disabled={isUpdatingDesignDoc}
+              iconStyle={{ backgroundColor: "#2563EB", color: "#fff" }}
+            />
+          )}
         {activeTab === "document" && (
           <SetReadyActionCapsule
             organizationId={currentOrgId}
@@ -685,38 +692,43 @@ const DocumentPage: React.FC<DocumentPageProps> = ({
                   <AdminTab
                     metadataItems={adminMetadataItems}
                     actions={
-                      <Button
-                        startIcon={<ArchiveIcon />}
-                        onClick={handleArchiveClick}
-                        variant="outlined"
-                        disabled={isSubmittingAdminAction || isLoadingDocument}
-                        size="small"
-                        data-testid="design-doc-archive-button"
-                      >
-                        {t("documents.admin.archive", "Archive")}
-                      </Button>
+                      changeContent ? (
+                        <Button
+                          startIcon={<ArchiveIcon />}
+                          onClick={handleArchiveClick}
+                          variant="outlined"
+                          disabled={
+                            isSubmittingAdminAction || isLoadingDocument
+                          }
+                          size="small"
+                          data-testid="design-doc-archive-button"
+                        >
+                          {t("documents.admin.archive", "Archive")}
+                        </Button>
+                      ) : undefined
                     }
                   />
                 }
               />
             )}
           </InteractionComponent>
-          {documentData.status === "READY" && (
-            <CapsuleAction
-              id={taskGenerationAction.actionId}
-              label={t(taskGenerationAction.label)}
-              icon={TasksIcon}
-              behavior="expand"
-              tier="page"
-              order={1}
-              inProgress={taskGenerationAction.inProgress}
-              renderContent={taskGenerationAction.renderContent}
-              title={t(taskGenerationAction.title)}
-              menuItems={taskGenerationAction.menuItems}
-              resumable={taskGenerationAction.resumable}
-              expandable={taskGenerationAction.expandable}
-            />
-          )}
+          {documentData.status === "READY" &&
+            (startAgentSessions || taskGenerationAction.inProgress) && (
+              <CapsuleAction
+                id={taskGenerationAction.actionId}
+                label={t(taskGenerationAction.label)}
+                icon={TasksIcon}
+                behavior="expand"
+                tier="page"
+                order={1}
+                inProgress={taskGenerationAction.inProgress}
+                renderContent={taskGenerationAction.renderContent}
+                title={t(taskGenerationAction.title)}
+                menuItems={taskGenerationAction.menuItems}
+                resumable={taskGenerationAction.resumable}
+                expandable={taskGenerationAction.expandable}
+              />
+            )}
           <Dialog
             ownerKey={confirmArchiveOpenOwnerKey}
             open={confirmArchiveOpen}

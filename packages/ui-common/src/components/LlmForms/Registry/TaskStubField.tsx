@@ -33,6 +33,7 @@ import {
   type ManualTaskStub,
 } from "../../../api";
 import isObject from "lodash/isObject.js";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export interface TaskStubPayload {
   action: "finalize" | "refine";
@@ -106,6 +107,7 @@ export const TaskStubField: React.FC<TaskStubFieldProps> = ({
   disabled = false,
   isSubmitted = false,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const theme = useTheme();
   // Extract task stub data from value if it's the system message type
   const taskStubData = isTaskStubSystemMessageData(value) ? value : undefined;
@@ -461,56 +463,62 @@ export const TaskStubField: React.FC<TaskStubFieldProps> = ({
                     justifyContent: "flex-end",
                   }}
                 >
-                  <IconButton
-                    size="small"
-                    onClick={() => handleAccept(stub.id)}
-                    disabled={disabled}
-                    data-testid={`accept-${stub.id}`}
-                    sx={{
-                      width: 28,
-                      height: 28,
-                      bgcolor:
-                        status === "accept"
-                          ? "success.main"
-                          : theme.palette.mode === "dark"
-                            ? alpha(theme.palette.success.main, 0.2)
-                            : "success.50",
-                      color: status === "accept" ? "white" : "success.main",
-                      border: 1,
-                      borderColor: "success.main",
-                      "&:hover": {
+                  {startAgentSessions && (
+                    <IconButton
+                      size="small"
+                      onClick={() => handleAccept(stub.id)}
+                      disabled={disabled}
+                      data-testid={`accept-${stub.id}`}
+                      sx={{
+                        width: 28,
+                        height: 28,
                         bgcolor:
-                          status === "accept" ? "success.dark" : "success.100",
-                      },
-                    }}
-                  >
-                    <CheckIcon sx={{ fontSize: 16 }} />
-                  </IconButton>
-                  <IconButton
-                    size="small"
-                    onClick={() => handleReject(stub.id)}
-                    disabled={disabled}
-                    data-testid={`reject-${stub.id}`}
-                    sx={{
-                      width: 28,
-                      height: 28,
-                      bgcolor:
-                        status === "reject"
-                          ? "error.main"
-                          : theme.palette.mode === "dark"
-                            ? alpha(theme.palette.error.main, 0.2)
-                            : "error.50",
-                      color: status === "reject" ? "white" : "error.main",
-                      border: 1,
-                      borderColor: "error.main",
-                      "&:hover": {
+                          status === "accept"
+                            ? "success.main"
+                            : theme.palette.mode === "dark"
+                              ? alpha(theme.palette.success.main, 0.2)
+                              : "success.50",
+                        color: status === "accept" ? "white" : "success.main",
+                        border: 1,
+                        borderColor: "success.main",
+                        "&:hover": {
+                          bgcolor:
+                            status === "accept"
+                              ? "success.dark"
+                              : "success.100",
+                        },
+                      }}
+                    >
+                      <CheckIcon sx={{ fontSize: 16 }} />
+                    </IconButton>
+                  )}
+                  {startAgentSessions && (
+                    <IconButton
+                      size="small"
+                      onClick={() => handleReject(stub.id)}
+                      disabled={disabled}
+                      data-testid={`reject-${stub.id}`}
+                      sx={{
+                        width: 28,
+                        height: 28,
                         bgcolor:
-                          status === "reject" ? "error.dark" : "error.100",
-                      },
-                    }}
-                  >
-                    <CloseIcon sx={{ fontSize: 16 }} />
-                  </IconButton>
+                          status === "reject"
+                            ? "error.main"
+                            : theme.palette.mode === "dark"
+                              ? alpha(theme.palette.error.main, 0.2)
+                              : "error.50",
+                        color: status === "reject" ? "white" : "error.main",
+                        border: 1,
+                        borderColor: "error.main",
+                        "&:hover": {
+                          bgcolor:
+                            status === "reject" ? "error.dark" : "error.100",
+                        },
+                      }}
+                    >
+                      <CloseIcon sx={{ fontSize: 16 }} />
+                    </IconButton>
+                  )}
                 </Box>
               </ListItem>
             );
@@ -565,17 +573,19 @@ export const TaskStubField: React.FC<TaskStubFieldProps> = ({
         )}
 
         {/* Add Task Button */}
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => setAddDialogOpen(true)}
-          disabled={disabled}
-          sx={{ mt: 2, mb: 1 }}
-          color="actionable"
-          data-testid="add-task-button"
-        >
-          Add Task Manually
-        </Button>
+        {startAgentSessions && (
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => setAddDialogOpen(true)}
+            disabled={disabled}
+            sx={{ mt: 2, mb: 1 }}
+            color="actionable"
+            data-testid="add-task-button"
+          >
+            Add Task Manually
+          </Button>
+        )}
       </Box>
 
       {/* Feedback Textarea */}

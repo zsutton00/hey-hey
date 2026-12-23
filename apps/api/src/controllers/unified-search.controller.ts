@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -26,6 +27,7 @@ import { OrganizationId, ProjectId } from '../types';
 @ApiTags('Search')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@NotProjectChange('read')
 @Controller('api/v1/organizations/:organizationId/projects/:projectId/search')
 export class UnifiedSearchController {
   constructor(private readonly unifiedSearchService: UnifiedSearchService) {}

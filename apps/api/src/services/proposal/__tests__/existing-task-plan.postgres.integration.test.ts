@@ -887,6 +887,105 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
     });
   });
 
+  describe('a Mockup that a person does not want Tests for', () => {
+    async function mockup() {
+      const created = await prisma.task.create({
+        data: {
+          name: 'Checkout screen',
+          type: 'mockup',
+          organizationId,
+          projectId,
+          sections: {
+            create: {
+              key: 'purpose',
+              order: 0,
+              materializedMarkdown: 'Shows the totals.',
+            },
+          },
+        },
+      });
+      return created.id;
+    }
+
+    const storedChoice = async (id: string) =>
+      (await prisma.task.findUniqueOrThrow({ where: { id } })).testsNotWanted;
+
+    function proposeChoice(
+      id: string,
+      source: 'user' | 'agent',
+      testsNotWanted: { reason?: string } | null,
+    ) {
+      const root = { refType: 'existing', id } as const;
+      return proposals.create(organizationId, projectId, authorId, {
+        type: 'SINGLE',
+        action: 'UPDATE',
+        targetEntityId: id,
+        targetEntityType: 'TASK',
+        title: 'Change whether the Mockup wants Tests',
+        eli5: 'Changes whether the Mockup wants Tests.',
+        updates: {
+          root,
+          operations: [{ op: 'workItem.update', ref: root, testsNotWanted }],
+        },
+        influences: [],
+        requestorContext: {
+          userId: authorId,
+          organizationId,
+          toolName: 'edit_work_item',
+          timestamp: new Date().toISOString(),
+          source,
+        },
+      } as unknown as StampedCreateProposalDto);
+    }
+
+    beforeAll(async () => {
+      await prisma.user.update({
+        where: { id: authorId },
+        data: { name: 'Author' },
+      });
+    });
+
+    it("has no effect as an agent's suggestion until a person approves it, and records that person", async () => {
+      const id = await mockup();
+      const proposal = await proposeChoice(id, 'agent', {
+        reason: 'A concept sketch',
+      });
+      expect(await storedChoice(id)).toBeNull();
+
+      await approval.approve(
+        proposal.id,
+        organizationId,
+        projectId,
+        reviewerId,
+      );
+
+      expect(await storedChoice(id)).toEqual({
+        reason: 'A concept sketch',
+        recordedAt: expect.any(String),
+        recordedBy: 'Reviewer',
+      });
+    });
+
+    it("records a person's own choice at once, and lets them undo it", async () => {
+      const id = await mockup();
+
+      await proposeChoice(id, 'user', {});
+      expect(await storedChoice(id)).toEqual({
+        recordedAt: expect.any(String),
+        recordedBy: 'Author',
+      });
+
+      await proposeChoice(id, 'user', null);
+      expect(await storedChoice(id)).toBeNull();
+    });
+
+    it('refuses the choice on anything but a Mockup, naming the field and type', async () => {
+      await expect(proposeChoice(featureId, 'user', {})).rejects.toThrow(
+        /testsNotWanted.*FEATURE/,
+      );
+    });
+  });
+
   describe('a Bug proposed from Task Monitor follow-ups', () => {
     const followUp = (id: string): TaskMonitorFollowUp => ({
       id,

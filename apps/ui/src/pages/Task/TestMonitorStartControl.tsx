@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { TestScreenButton } from "./TestScreenButton";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface TestMonitorStartControlProps {
   organizationId: string;
@@ -33,6 +34,7 @@ export function TestMonitorStartControl({
   tooltip,
   icon,
 }: TestMonitorStartControlProps) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const hasCapsule = useOptionalActionsCapsule() !== null;
@@ -58,7 +60,7 @@ export function TestMonitorStartControl({
 
   return (
     <>
-      {hasCapsule && (
+      {hasCapsule && startAgentSessions && (
         <TestScreenButton
           button={{
             key: `test-monitor-start:${item.id}`,

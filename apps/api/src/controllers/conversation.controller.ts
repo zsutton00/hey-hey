@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import { ConversationWorkflowOwnership } from '../services/workflows/conversation-workflow-ownership';
 import { isLocalApplication } from '../deployment-environment';
 import { assertLaunchServicePlaceChoices } from '../services/service-place-choices.validator';
@@ -301,6 +302,7 @@ export class ConversationController implements IConversationControllerSpec {
     private readonly agentOperationWorkflowAnswer?: AgentOperationWorkflowAnswerService,
   ) {}
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/retry-open-trigger')
   @HttpCode(HttpStatus.OK)
   async retryConversationOpenTrigger(
@@ -993,6 +995,7 @@ export class ConversationController implements IConversationControllerSpec {
     );
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/start')
   async startConversation(
     @Param('projectId') projectId: ProjectId,
@@ -1077,6 +1080,7 @@ export class ConversationController implements IConversationControllerSpec {
     }
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/start-run')
   @UseGuards(ControllerBindingOriginGuard)
   async startConversationRun(
@@ -1816,6 +1820,7 @@ export class ConversationController implements IConversationControllerSpec {
     }
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('agent-sessions/:agentSessionId/workflow-answers')
   @UseGuards(ControllerBindingOriginGuard)
   @HttpCode(HttpStatus.ACCEPTED)
@@ -1909,6 +1914,7 @@ export class ConversationController implements IConversationControllerSpec {
     }
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/skip-to-node')
   async skipToNode(
     @Param('projectId') projectId: ProjectId,

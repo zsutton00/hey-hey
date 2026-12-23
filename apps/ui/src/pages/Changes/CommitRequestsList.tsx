@@ -10,6 +10,7 @@ import {
   useUserPairedMachines,
 } from "@hey-hey/ui-common/data";
 import { useCommitRequestLabels } from "../../components/CommitChanges/useCommitRequestLabels";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface CommitRequestsListProps {
   organizationId: string;
@@ -31,6 +32,7 @@ export function CommitRequestsList({
   organizationId,
   projectId,
 }: CommitRequestsListProps) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const modal = useModal();
   const { machines } = useUserPairedMachines();
@@ -163,7 +165,8 @@ export function CommitRequestsList({
           >
             {t("changes.commitAgent.view")}
           </Button>
-          {request.status === ProjectChangeCommitRequestStatusEnum.Failed ? (
+          {startAgentSessions &&
+          request.status === ProjectChangeCommitRequestStatusEnum.Failed ? (
             <Button
               size="small"
               disabled={!modal}

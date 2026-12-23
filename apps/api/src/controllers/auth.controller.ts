@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Controller,
   Post,
@@ -52,6 +53,7 @@ import { clearDemoBindingCookie } from '../services/demo-sandbox/demo-binding-co
 import { OrganizationId } from '../types';
 
 @ApiTags('Authentication')
+@NotProjectChange('accountAction')
 @Controller('api/v1/auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);

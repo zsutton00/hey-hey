@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { UseGuards } from '@nestjs/common';
 import { AdminGuard } from '../auth/guards/admin.guard';
 import { BadRequestException, Body, Controller, Post } from '@nestjs/common';
@@ -24,6 +25,7 @@ class EmitSummaryUpdateDto {
 
 @ApiTags('Debug/Admin')
 @UseGuards(AdminGuard)
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/debug/summary')
 @SkipThrottle()
 export class SummaryDebugController {

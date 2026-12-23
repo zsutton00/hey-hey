@@ -22,6 +22,7 @@ import {
   invalidateProposalReconciliation,
   subscribeProposalReconciliation,
 } from "./reconciliationInvalidation";
+import { useProjectAccess } from "../ProjectAccess";
 
 /** Suggestion decisions never enter proposal-approval aggregation. */
 export function ProposalSuggestionReview({
@@ -65,6 +66,7 @@ export function ProposalSuggestionReview({
       void invalidate(organizationId, projectId);
     }
   }, [suggestion.status, proposalId, organizationId, projectId, invalidate]);
+  const { takePartInApproval } = useProjectAccess();
   const current = state?.suggestions?.find((item) => item.id === suggestion.id);
   const original = state?.revisions.find(
     (revision) => revision.id === suggestion.candidateRevisionId,
@@ -142,7 +144,7 @@ export function ProposalSuggestionReview({
           The complete comparison is unavailable; acceptance is disabled.
         </Alert>
       )}
-      {current?.status === "PENDING" ? (
+      {current?.status === "PENDING" && takePartInApproval ? (
         <>
           <Alert severity="warning">
             Accept replaces the proposal’s current content and clears its
@@ -165,7 +167,7 @@ export function ProposalSuggestionReview({
             </Button>
           </Stack>
         </>
-      ) : current ? (
+      ) : current && current.status !== "PENDING" ? (
         <Alert severity="info">
           {current.status === "ACCEPTED"
             ? "Proposal updated. Fresh approvals are required."

@@ -38,6 +38,7 @@ import {
   EntityGrid,
   EntityListItem,
   InteractionComponent,
+  MockupTestsNotWanted,
   MockupUxFlows,
   WorkItemEditor,
   WorkItemMetadata,
@@ -118,6 +119,7 @@ import { TestMonitorStartControl } from "./TestMonitorStartControl";
 import { TestScriptSection } from "./TestScriptSection";
 import { TaskAgentSessionsTab } from "./TaskAgentSessionsTab";
 import { TaskDetailSidebar } from "./TaskDetailSidebar";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export type TaskPageTabChange = (
   value: string | null | ((old: string) => string | null),
@@ -284,6 +286,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
   trackingContextOverride,
   agentSessionsTabBody,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const isPreviewPresentation = usePreviewPresentation();
   // The built-in Test type lays out like the Eval page once the API says
@@ -552,7 +555,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
       }}
     >
       <WorkItemUnsavedChangesBridge>
-        {activeTab === "task" && !isEditing && !isRefining && (
+        {changeContent && activeTab === "task" && !isEditing && !isRefining && (
           <CapsuleAction
             id="edit-task"
             label={t("common.edit", "Edit")}
@@ -795,6 +798,14 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                             {isLeafTest && (
                               <LeafTestBanners projectId={projectId} />
                             )}
+                            {task.type === "mockup" && (
+                              <MockupTestsNotWanted
+                                key={task.id}
+                                organizationId={organizationId}
+                                projectId={projectId}
+                                mockup={task}
+                              />
+                            )}
                             <WorkItemReadView
                               htmlCssRenderingContext="page"
                               afterVisualSections={
@@ -882,6 +893,7 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                 >
                   <Box sx={{ p: 3 }}>
                     {!isPreviewPresentation &&
+                      changeContent &&
                       activeChildTypeKey &&
                       createButtonLabel &&
                       children.length > 0 && (
@@ -946,7 +958,9 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                           : "No items yet"
                       }
                       showCreateButton={
-                        !isPreviewPresentation && Boolean(createButtonLabel)
+                        changeContent &&
+                        !isPreviewPresentation &&
+                        Boolean(createButtonLabel)
                       }
                       onCreateItem={onOpenNewTaskModal}
                       createButtonLabel={createButtonLabel}
@@ -1134,17 +1148,19 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
                       ) : undefined
                     }
                     actions={
-                      <Button
-                        startIcon={<DeleteIcon />}
-                        onClick={onDeleteClick}
-                        variant="outlined"
-                        color="error"
-                        disabled={isDeletingTask || isTaskLoading}
-                        size="small"
-                        data-testid="task-delete-button"
-                      >
-                        Delete
-                      </Button>
+                      changeContent ? (
+                        <Button
+                          startIcon={<DeleteIcon />}
+                          onClick={onDeleteClick}
+                          variant="outlined"
+                          color="error"
+                          disabled={isDeletingTask || isTaskLoading}
+                          size="small"
+                          data-testid="task-delete-button"
+                        >
+                          Delete
+                        </Button>
+                      ) : undefined
                     }
                   />
                 </motion.div>
@@ -1152,22 +1168,24 @@ export const TaskPageView: React.FC<TaskPageViewProps> = ({
             </AnimatePresence>
           </InteractionComponent>
 
-          {canOwnAgentSessions && task?.status === WorkStatus.Active && (
-            <CapsuleAction
-              id={taskGenerationAction.actionId}
-              label={t(taskGenerationAction.label)}
-              icon={TasksIcon}
-              behavior="expand"
-              tier="page"
-              order={1}
-              inProgress={taskGenerationAction.inProgress}
-              renderContent={taskGenerationAction.renderContent}
-              title={t(taskGenerationAction.title)}
-              menuItems={taskGenerationAction.menuItems}
-              resumable={taskGenerationAction.resumable}
-              expandable={taskGenerationAction.expandable}
-            />
-          )}
+          {canOwnAgentSessions &&
+            task?.status === WorkStatus.Active &&
+            (startAgentSessions || taskGenerationAction.inProgress) && (
+              <CapsuleAction
+                id={taskGenerationAction.actionId}
+                label={t(taskGenerationAction.label)}
+                icon={TasksIcon}
+                behavior="expand"
+                tier="page"
+                order={1}
+                inProgress={taskGenerationAction.inProgress}
+                renderContent={taskGenerationAction.renderContent}
+                title={t(taskGenerationAction.title)}
+                menuItems={taskGenerationAction.menuItems}
+                resumable={taskGenerationAction.resumable}
+                expandable={taskGenerationAction.expandable}
+              />
+            )}
 
           {hasAllowedChildTypes && (
             <NewTaskModal

@@ -13,6 +13,7 @@ import {
   decideStageReadiness,
 } from "./planGenerationStageReviewUtils";
 import { type SecondaryActionRenderContext } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export type PlanGenerationStageReviewReadyActionProps = Pick<
   SecondaryActionRenderContext,
@@ -22,6 +23,7 @@ export type PlanGenerationStageReviewReadyActionProps = Pick<
 export const PlanGenerationStageReviewReadyAction: React.FC<
   PlanGenerationStageReviewReadyActionProps
 > = ({ action, context, formValues, onExecute, payload }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [mismatch, setMismatch] = React.useState<{
     expectedStageCount: number;
     approvedStageCount: number;
@@ -44,21 +46,23 @@ export const PlanGenerationStageReviewReadyAction: React.FC<
 
   return (
     <>
-      <Button
-        variant="contained"
-        size="small"
-        disabled={action.disabled || hasNoApprovedStages}
-        title={
-          hasNoApprovedStages
-            ? "Approve at least one proposed stage before continuing."
-            : undefined
-        }
-        sx={{ py: 1.5, px: 2 }}
-        onClick={handleReady}
-        data-testid="plan-generation-stage-review-ready"
-      >
-        {action.label}
-      </Button>
+      {startAgentSessions && (
+        <Button
+          variant="contained"
+          size="small"
+          disabled={action.disabled || hasNoApprovedStages}
+          title={
+            hasNoApprovedStages
+              ? "Approve at least one proposed stage before continuing."
+              : undefined
+          }
+          sx={{ py: 1.5, px: 2 }}
+          onClick={handleReady}
+          data-testid="plan-generation-stage-review-ready"
+        >
+          {action.label}
+        </Button>
+      )}
       <Dialog open={mismatch !== null} onClose={() => setMismatch(null)}>
         <DialogTitle>Not every proposed stage is approved</DialogTitle>
         <DialogContent>

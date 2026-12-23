@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -75,6 +76,7 @@ export class ProjectReportRequestController {
     );
   }
 
+  @NotProjectChange('read')
   @Post('project-report-requests/preview')
   preview(
     @CurrentOrganization() organizationId: OrganizationId,
@@ -192,6 +194,7 @@ export class ProjectReportRequestController {
     });
   }
 
+  @NotProjectChange('read')
   @Post('project-report-requests/:requestId/context\\:batch')
   @HttpCode(HttpStatus.OK)
   async contextBatch(

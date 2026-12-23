@@ -28,6 +28,7 @@ import { CreateServiceModal } from "../../components/CreateServiceModal";
 import { PageBreadcrumbs } from "../../components/Layout";
 import { usePreviewPresentation } from "../../contexts/PreviewPresentationContext";
 import { RepositoryImportConversations } from "./RepositoryImportConversations";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const SERVICES_PAGE_TABS = ["services", "archived", "importing"] as const;
 type ServicesPageTab = (typeof SERVICES_PAGE_TABS)[number];
@@ -43,6 +44,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
   projectId: projectIdProp,
   preview = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const { projectId: routeProjectId } = useParams<{ projectId: string }>();
   const { currentOrgId } = useUserIdentity() || {};
@@ -138,7 +140,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
           <Typography variant="h4">Services</Typography>
         )}
         <Box sx={{ display: "flex", gap: 1 }}>
-          {!isPreviewPresentation && (
+          {!isPreviewPresentation && changeContent && (
             <>
               <Button
                 variant="outlined"

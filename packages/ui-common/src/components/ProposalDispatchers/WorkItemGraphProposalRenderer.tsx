@@ -1057,7 +1057,8 @@ export const WorkItemGraphProposalRenderer: FC<
             action={proposal.action}
             onApply={onApply}
             onReject={onReject}
-            disabled={confirmationDisabled}
+            disabled={disabled}
+            approveDisabled={confirmationDisabled}
             approvalProgress={approvalProgress}
             applyLabel="Confirm graph changes"
           />

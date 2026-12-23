@@ -25,13 +25,17 @@ const service = {
   docs: '0f1e2d3c-0000-4000-8000-0000000000d0',
   web: '0f1e2d3c-0000-4000-8000-0000000000a0',
   e2e: '0f1e2d3c-0000-4000-8000-0000000000e0',
+  unit: '0f1e2d3c-0000-4000-8000-0000000000b0',
 };
 const CYPRESS = 'End-to-end browser tests with Cypress; signs in with the test-user fixture.';
+const VITEST = 'Unit tests with Vitest.';
 const steps = 'Open the cart. Place the order.';
 const expectedOutcome = 'The confirmation shows an order number.';
 
 interface ProjectOptions {
   edgesFail?: boolean;
+  /** `web` is also recorded as tested by `unit`. */
+  unitTester?: boolean;
   /** The Test cites nothing and links to `web` directly instead. */
   directLinkOnly?: boolean;
   /** Reads of the Test itself fail, as when the platform is unreachable on resume. */
@@ -140,6 +144,18 @@ const respond = (input: Parameters<typeof fetch>[0], options: ProjectOptions) =>
                 targetNodeName: 'e2e',
                 reasoning: CYPRESS,
               },
+              ...(options.unitTester
+                ? [
+                    {
+                      id: '0f1e2d3c-0000-4000-8000-0000000000f3',
+                      type: 'TESTED_BY',
+                      sourceNodeId: service.web,
+                      targetNodeId: service.unit,
+                      targetNodeName: 'unit',
+                      reasoning: VITEST,
+                    },
+                  ]
+                : []),
             ]
           : [],
         page: { totalPages: 1 },
@@ -190,7 +206,7 @@ const configuration = (fetchImpl: typeof fetch) =>
     baseOptions: { adapter: 'fetch', env: { fetch: fetchImpl } },
   });
 
-/** The Test monitor's view of this machine: all three Services are bound. */
+/** The Test monitor's view of this machine: all four Services are bound. */
 const monitorNodeServices = (fetchImpl: typeof fetch) =>
   new TaskMonitorNodeServices({
     apiRuntime: {
@@ -200,7 +216,7 @@ const monitorNodeServices = (fetchImpl: typeof fetch) =>
             new ServicesApi(configuration(fetchImpl)).getService(parameters),
           listServices: () =>
             Promise.resolve({
-              data: { data: [service.docs, service.web, service.e2e].map((id) => ({ id })) },
+              data: { data: Object.values(service).map((id) => ({ id })) },
             }),
         },
         tasks: new TasksApi(configuration(fetchImpl)),
@@ -219,12 +235,12 @@ const monitorNodeServices = (fetchImpl: typeof fetch) =>
     logger: NOOP_LOGGER,
   });
 
-const resolveTestNode = (fetchImpl: typeof fetch) =>
+const resolveTestNode = (fetchImpl: typeof fetch, linkedServiceIds: string[] = []) =>
   monitorNodeServices(fetchImpl).resolve({
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     nodeId: TEST_ID,
-    linkedServiceIds: [],
+    linkedServiceIds,
     fixedAgentMode: 'test_runner',
   });
 
@@ -233,11 +249,21 @@ describe('Services a Test run is given', () => {
     expect(await resolveTestNode(projectApi())).toEqual([service.e2e, service.web]);
   });
 
-  it('admits every bound Service when what the Test needs cannot be read', async () => {
-    expect(await resolveTestNode(projectApi({ edgesFail: true }))).toEqual([
-      service.docs,
+  it('leaves the choice between two bound testers to the agent', async () => {
+    expect(await resolveTestNode(projectApi({ unitTester: true }))).toEqual([service.web]);
+  });
+
+  it('admits no Service when what the Test needs cannot be read', async () => {
+    expect(await resolveTestNode(projectApi({ edgesFail: true }))).toEqual([]);
+  });
+
+  it('admits no Service when none is known for the Test', async () => {
+    expect(await resolveTestNode(projectApi({ directLinkOnly: true }))).toEqual([]);
+  });
+
+  it('keeps a Service the Test links to directly when the rest cannot be read', async () => {
+    expect(await resolveTestNode(projectApi({ edgesFail: true }), [service.web])).toEqual([
       service.web,
-      service.e2e,
     ]);
   });
 });

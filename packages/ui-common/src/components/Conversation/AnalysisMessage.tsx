@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { KEYS } from "../../i18n/keys";
 import type { AnalysisSystemMessageData } from "../../api";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
+import { useProjectAccess } from "../ProjectAccess";
 
 // Component to render analysis data
 export const AnalysisMessage: React.FC<{
@@ -11,6 +12,7 @@ export const AnalysisMessage: React.FC<{
   onAcknowledge: () => void;
   isSubmitting: boolean;
 }> = ({ data, response, onAcknowledge, isSubmitting }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
 
   return (
@@ -34,13 +36,15 @@ export const AnalysisMessage: React.FC<{
             </Stack>
           ) : null}
 
-          <Button
-            variant="contained"
-            onClick={onAcknowledge}
-            disabled={isSubmitting}
-          >
-            {t(KEYS.conversation.analysis.next)}
-          </Button>
+          {startAgentSessions && (
+            <Button
+              variant="contained"
+              onClick={onAcknowledge}
+              disabled={isSubmitting}
+            >
+              {t(KEYS.conversation.analysis.next)}
+            </Button>
+          )}
         </Stack>
       </CardContent>
     </Card>

@@ -5,6 +5,7 @@
  * versioning, sharing, and transformation capabilities.
  */
 
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Controller,
   Get,
@@ -48,6 +49,7 @@ import {
 } from '@hey-hey/contracts/api/models';
 
 @ApiTags('workflow-context')
+@NotProjectChange('noProjectData')
 @Controller('workflow-context')
 export class WorkflowContextController {
   constructor(

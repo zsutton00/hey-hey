@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -30,6 +31,7 @@ import { PrivateBetaAccessProgramService } from '../services/private-beta-access
 
 @ApiTags('Private Beta Access')
 @ApiBearerAuth()
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/admin/private-beta-access')
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class PrivateBetaAccessProgramController {

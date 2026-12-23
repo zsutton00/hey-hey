@@ -92,6 +92,7 @@ describe("useProposalState", () => {
     });
     expect(result.current.getState("p-1")).toEqual({
       state: "failed",
+      undecided: true,
       error: "nope",
     });
     expect(getEntry("p-1")).toBeUndefined();
@@ -126,6 +127,7 @@ describe("useProposalState", () => {
 
     expect(result.current.getState("p-1")).toEqual({
       state: "failed",
+      undecided: true,
       error: "Projection requires retry",
       diagnostic: {
         issues: [
@@ -162,6 +164,7 @@ describe("useProposalState", () => {
     });
     expect(result.current.getState("p-1")).toEqual({
       state: "failed",
+      undecided: true,
       error: "server down",
     });
     expect(getEntry("p-1")).toBeUndefined();

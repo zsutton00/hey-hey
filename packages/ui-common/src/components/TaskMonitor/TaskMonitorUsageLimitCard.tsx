@@ -5,6 +5,7 @@ import {
   usageLimitProviderName,
   type TaskMonitorUsageLimitCommand,
 } from "./taskMonitorWorkspaceState";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface TaskMonitorUsageLimitCardProps {
   wait: TaskMonitorUsageLimitWait;
@@ -29,6 +30,7 @@ export function TaskMonitorUsageLimitCard({
   disabledReason,
   onCommand,
 }: TaskMonitorUsageLimitCardProps) {
+  const { startAgentSessions } = useProjectAccess();
   const provider = usageLimitProviderName(wait);
   const disabled = disabledReason !== null;
 
@@ -39,27 +41,29 @@ export function TaskMonitorUsageLimitCard({
         data-testid="no-reset-card"
         data-task-id={wait.taskId}
         action={
-          <Stack direction="row" spacing={1}>
-            <Button
-              size="small"
-              variant="contained"
-              color="warning"
-              disabled={disabled}
-              data-testid="no-reset-resume"
-              onClick={() => onCommand("RESUME")}
-            >
-              Resume
-            </Button>
-            <Button
-              size="small"
-              color="inherit"
-              disabled={disabled}
-              data-testid="no-reset-stop"
-              onClick={() => onCommand("STOP")}
-            >
-              Stop
-            </Button>
-          </Stack>
+          startAgentSessions && (
+            <Stack direction="row" spacing={1}>
+              <Button
+                size="small"
+                variant="contained"
+                color="warning"
+                disabled={disabled}
+                data-testid="no-reset-resume"
+                onClick={() => onCommand("RESUME")}
+              >
+                Resume
+              </Button>
+              <Button
+                size="small"
+                color="inherit"
+                disabled={disabled}
+                data-testid="no-reset-stop"
+                onClick={() => onCommand("STOP")}
+              >
+                Stop
+              </Button>
+            </Stack>
+          )
         }
       >
         <AlertTitle>Paused: usage limit with no known reset time</AlertTitle>
@@ -84,36 +88,38 @@ export function TaskMonitorUsageLimitCard({
       data-testid="waiting-card"
       data-task-id={wait.taskId}
       action={
-        <Stack direction="row" spacing={1}>
-          <Button
-            size="small"
-            variant="contained"
-            color="warning"
-            disabled={disabled}
-            data-testid="continue-now"
-            onClick={() => onCommand("RESUME")}
-          >
-            Continue now
-          </Button>
-          <Button
-            size="small"
-            color="inherit"
-            disabled={disabled}
-            data-testid="waiting-pause"
-            onClick={() => onCommand("PAUSE")}
-          >
-            Pause
-          </Button>
-          <Button
-            size="small"
-            color="inherit"
-            disabled={disabled}
-            data-testid="waiting-stop"
-            onClick={() => onCommand("STOP")}
-          >
-            Stop
-          </Button>
-        </Stack>
+        startAgentSessions && (
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              variant="contained"
+              color="warning"
+              disabled={disabled}
+              data-testid="continue-now"
+              onClick={() => onCommand("RESUME")}
+            >
+              Continue now
+            </Button>
+            <Button
+              size="small"
+              color="inherit"
+              disabled={disabled}
+              data-testid="waiting-pause"
+              onClick={() => onCommand("PAUSE")}
+            >
+              Pause
+            </Button>
+            <Button
+              size="small"
+              color="inherit"
+              disabled={disabled}
+              data-testid="waiting-stop"
+              onClick={() => onCommand("STOP")}
+            >
+              Stop
+            </Button>
+          </Stack>
+        )
       }
     >
       <AlertTitle>Waiting for the {provider} usage limit to reset</AlertTitle>

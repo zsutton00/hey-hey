@@ -4,6 +4,7 @@ import type { ValidationStep } from "../../api";
 import { renderInlineMentions } from "../SmarterTextAreaCard/renderInlineMentions";
 import { CommandList } from "./CommandList";
 import { VerdictFooter } from "./VerdictFooter";
+import { useProjectAccess } from "../ProjectAccess";
 
 export type OneOffVerdictInput =
   | { verdict: "PASSED" }
@@ -26,6 +27,7 @@ export const OneOffCheckPanel = ({
   onAskForHelp,
   onTurnIntoTest,
 }: OneOffCheckPanelProps) => {
+  const { startAgentSessions } = useProjectAccess();
   const [failing, setFailing] = useState(false);
   const [note, setNote] = useState("");
 
@@ -74,13 +76,15 @@ export const OneOffCheckPanel = ({
       </Typography>
       <CommandList actions={step.actions} />
       <Box>
-        <Button
-          size="small"
-          data-testid="verify-turn-into-test"
-          onClick={onTurnIntoTest}
-        >
-          Turn into a Test
-        </Button>
+        {startAgentSessions && (
+          <Button
+            size="small"
+            data-testid="verify-turn-into-test"
+            onClick={onTurnIntoTest}
+          >
+            Turn into a Test
+          </Button>
+        )}
       </Box>
       <VerdictFooter
         disabled={saving}

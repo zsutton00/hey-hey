@@ -71,6 +71,7 @@ import {
   type RepositoryGroundingSubmission,
   type RepositoryGroundingValue,
 } from "./repositoryGroundingUtils";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const ACTIVE_PHASES: ReadonlySet<RepositoryGroundingValue["phase"]> = new Set([
   "queued",
@@ -211,6 +212,7 @@ const StatusPanel = ({
   onAction: (action: RepositoryGroundingNextActionType) => void;
   presentation: RepositoryGroundingPayloadProjection;
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const phase = value.phase;
   const isRetryable = phase === "disconnected" || phase === "retryable-error";
   const isResumable = phase === "finished-later";
@@ -274,51 +276,53 @@ const StatusPanel = ({
 
       <ChoiceSummary value={value} service={service} machine={machine} />
 
-      {isRetryable || isResumable || isComplete || isRunning ? (
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-          {isRetryable || isResumable ? (
-            <Button
-              variant="contained"
-              disabled={disabled || !validation.valid}
-              aria-busy={isLaunching}
-              onClick={() =>
-                onAction(
-                  isResumable
-                    ? RepositoryGroundingNextAction.StartAnalysis
-                    : RepositoryGroundingNextAction.RetryAnalysis,
-                )
-              }
-              data-testid="repository-grounding-retry"
-            >
-              {isResumable ? "Resume analysis" : "Retry analysis"}
-            </Button>
-          ) : null}
-          {isRunning ? (
-            <Button
-              variant="outlined"
-              disabled={disabled || !validation.valid}
-              onClick={() =>
-                onAction(RepositoryGroundingNextAction.FinishLater)
-              }
-              data-testid="repository-grounding-finish-later"
-            >
-              Finish later
-            </Button>
-          ) : null}
-          {isComplete ? (
-            <Button
-              variant="outlined"
-              disabled={disabled || !validation.valid}
-              onClick={() =>
-                onAction(RepositoryGroundingNextAction.ContinueConversation)
-              }
-              data-testid="repository-grounding-continue"
-            >
-              Continue conversation
-            </Button>
-          ) : null}
-        </Stack>
-      ) : null}
+      {isRetryable || isResumable || isComplete || isRunning
+        ? startAgentSessions && (
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+              {isRetryable || isResumable ? (
+                <Button
+                  variant="contained"
+                  disabled={disabled || !validation.valid}
+                  aria-busy={isLaunching}
+                  onClick={() =>
+                    onAction(
+                      isResumable
+                        ? RepositoryGroundingNextAction.StartAnalysis
+                        : RepositoryGroundingNextAction.RetryAnalysis,
+                    )
+                  }
+                  data-testid="repository-grounding-retry"
+                >
+                  {isResumable ? "Resume analysis" : "Retry analysis"}
+                </Button>
+              ) : null}
+              {isRunning ? (
+                <Button
+                  variant="outlined"
+                  disabled={disabled || !validation.valid}
+                  onClick={() =>
+                    onAction(RepositoryGroundingNextAction.FinishLater)
+                  }
+                  data-testid="repository-grounding-finish-later"
+                >
+                  Finish later
+                </Button>
+              ) : null}
+              {isComplete ? (
+                <Button
+                  variant="outlined"
+                  disabled={disabled || !validation.valid}
+                  onClick={() =>
+                    onAction(RepositoryGroundingNextAction.ContinueConversation)
+                  }
+                  data-testid="repository-grounding-continue"
+                >
+                  Continue conversation
+                </Button>
+              ) : null}
+            </Stack>
+          )
+        : null}
 
       {phase === "failed" ? (
         <Alert severity="warning">
@@ -369,132 +373,138 @@ const RepositoryGroundingPrerequisites = ({
   onCreateService,
   onMachineSelect,
   onLinked,
-}: RepositoryGroundingPrerequisitesProps) => (
-  <Stack spacing={2} data-testid="repository-grounding-prerequisites">
-    <Typography variant="h6">Repository prerequisites</Typography>
-    <Typography variant="body2" color="text.secondary">
-      Choose exactly one Service, confirm its brief, and connect a ready CLI
-      machine to a local directory.
-    </Typography>
+}: RepositoryGroundingPrerequisitesProps) => {
+  const { changeContent } = useProjectAccess();
 
-    <Stack spacing={1}>
-      <Box
-        sx={{
-          display: "flex",
-          gap: 1,
-          alignItems: "flex-start",
-          flexWrap: "wrap",
-        }}
-      >
-        <Box sx={{ flex: "1 1 320px", minWidth: 0 }}>
-          <ServiceSelector
-            organizationId={context.organizationId}
-            projectId={context.projectId}
-            value={value.serviceId}
-            onChange={onServiceChange}
-            label="Service"
-            placeholder="Select one Service"
-            helperText="Select exactly one Service"
-            disabled={disabled || isSubmitted}
-            error={Boolean(servicesError)}
-          />
-        </Box>
-        <Button
-          variant="outlined"
-          startIcon={<AddIcon />}
-          onClick={onCreateService}
-          disabled={disabled || isSubmitted || !canCreateService}
-          data-testid="repository-grounding-create-service"
-        >
-          Create Service
-        </Button>
-      </Box>
-      {servicesError ? (
-        <Alert severity="warning">
-          Services could not be loaded. Refresh and try selecting the existing
-          Service again.
-        </Alert>
-      ) : null}
-    </Stack>
+  return (
+    <Stack spacing={2} data-testid="repository-grounding-prerequisites">
+      <Typography variant="h6">Repository prerequisites</Typography>
+      <Typography variant="body2" color="text.secondary">
+        Choose exactly one Service, confirm its brief, and connect a ready CLI
+        machine to a local directory.
+      </Typography>
 
-    <TextField
-      label="Service brief"
-      value={value.brief}
-      onChange={(event) => onChange({ brief: event.target.value })}
-      placeholder="Briefly describe what this Service contains"
-      helperText="Required. This brief is sent with the analysis request."
-      multiline
-      minRows={3}
-      fullWidth
-      required
-      disabled={disabled || isSubmitted}
-      error={!value.brief.trim() && isSubmitted}
-      data-testid="repository-grounding-brief"
-    />
-
-    <Stack spacing={1}>
-      <Typography variant="subtitle2">CLI machine</Typography>
-      {machinesLoading ? (
-        <Stack direction="row" spacing={1} alignItems="center">
-          <CircularProgress size={20} aria-label="Loading CLI machines" />
-          <Typography variant="body2" color="text.secondary">
-            Loading paired CLI machines...
-          </Typography>
-        </Stack>
-      ) : machinesError ? (
-        <Alert severity="warning">
-          Paired CLI machines could not be loaded. Refresh to restore a ready
-          machine.
-        </Alert>
-      ) : machines.length === 0 ? (
-        <Alert severity="info">
-          Pair a CLI machine before continuing with repository analysis.
-        </Alert>
-      ) : (
-        <MachinePicker
-          machines={[...machines]}
-          selectedMachineId={value.machineId}
-          onSelect={onMachineSelect}
-          disabled={disabled || isSubmitted}
-          mobileMode="editor"
-        />
-      )}
-      {selectedMachine && !selectedMachineReady ? (
-        <Alert severity="error">
-          {getMachineExecutionLabel(selectedMachine)} is not ready for local
-          analysis. Select a ready machine.
-        </Alert>
-      ) : null}
-    </Stack>
-
-    {value.serviceId && value.machineId && selectedMachineReady ? (
       <Stack spacing={1}>
-        <Typography variant="subtitle2">Local directory</Typography>
-        {bindingState === "checking" ? (
-          <Typography variant="body2" color="text.secondary">
-            Checking the selected machine's directory binding...
-          </Typography>
-        ) : bindingState === "ready" ? (
-          <Alert severity="success">
-            The Service is bound to the selected machine's local directory.
+        <Box
+          sx={{
+            display: "flex",
+            gap: 1,
+            alignItems: "flex-start",
+            flexWrap: "wrap",
+          }}
+        >
+          <Box sx={{ flex: "1 1 320px", minWidth: 0 }}>
+            <ServiceSelector
+              organizationId={context.organizationId}
+              projectId={context.projectId}
+              value={value.serviceId}
+              onChange={onServiceChange}
+              label="Service"
+              placeholder="Select one Service"
+              helperText="Select exactly one Service"
+              disabled={disabled || isSubmitted}
+              error={Boolean(servicesError)}
+            />
+          </Box>
+          {changeContent && (
+            <Button
+              variant="outlined"
+              startIcon={<AddIcon />}
+              onClick={onCreateService}
+              disabled={disabled || isSubmitted || !canCreateService}
+              data-testid="repository-grounding-create-service"
+            >
+              Create Service
+            </Button>
+          )}
+        </Box>
+        {servicesError ? (
+          <Alert severity="warning">
+            Services could not be loaded. Refresh and try selecting the existing
+            Service again.
           </Alert>
         ) : null}
-        <ServiceDirectoryBindingControl
-          serviceId={value.serviceId}
-          serviceName={getServiceName(selectedService)}
-          machineId={value.machineId}
-          isBound={bindingState === "ready"}
-          showPath={false}
-          onLinked={onLinked}
-        />
       </Stack>
-    ) : (
-      <Typography variant="body2" color="text.secondary">
-        Select a Service and a ready CLI machine to link a local directory.
-      </Typography>
-    )}
-  </Stack>
-);
+
+      <TextField
+        label="Service brief"
+        value={value.brief}
+        onChange={(event) => onChange({ brief: event.target.value })}
+        placeholder="Briefly describe what this Service contains"
+        helperText="Required. This brief is sent with the analysis request."
+        multiline
+        minRows={3}
+        fullWidth
+        required
+        disabled={disabled || isSubmitted}
+        error={!value.brief.trim() && isSubmitted}
+        data-testid="repository-grounding-brief"
+      />
+
+      <Stack spacing={1}>
+        <Typography variant="subtitle2">CLI machine</Typography>
+        {machinesLoading ? (
+          <Stack direction="row" spacing={1} alignItems="center">
+            <CircularProgress size={20} aria-label="Loading CLI machines" />
+            <Typography variant="body2" color="text.secondary">
+              Loading paired CLI machines...
+            </Typography>
+          </Stack>
+        ) : machinesError ? (
+          <Alert severity="warning">
+            Paired CLI machines could not be loaded. Refresh to restore a ready
+            machine.
+          </Alert>
+        ) : machines.length === 0 ? (
+          <Alert severity="info">
+            Pair a CLI machine before continuing with repository analysis.
+          </Alert>
+        ) : (
+          <MachinePicker
+            machines={[...machines]}
+            selectedMachineId={value.machineId}
+            onSelect={onMachineSelect}
+            disabled={disabled || isSubmitted}
+            mobileMode="editor"
+          />
+        )}
+        {selectedMachine && !selectedMachineReady ? (
+          <Alert severity="error">
+            {getMachineExecutionLabel(selectedMachine)} is not ready for local
+            analysis. Select a ready machine.
+          </Alert>
+        ) : null}
+      </Stack>
+
+      {value.serviceId && value.machineId && selectedMachineReady ? (
+        <Stack spacing={1}>
+          <Typography variant="subtitle2">Local directory</Typography>
+          {bindingState === "checking" ? (
+            <Typography variant="body2" color="text.secondary">
+              Checking the selected machine's directory binding...
+            </Typography>
+          ) : bindingState === "ready" ? (
+            <Alert severity="success">
+              The Service is bound to the selected machine's local directory.
+            </Alert>
+          ) : null}
+          <ServiceDirectoryBindingControl
+            serviceId={value.serviceId}
+            serviceName={getServiceName(selectedService)}
+            machineId={value.machineId}
+            isBound={bindingState === "ready"}
+            showPath={false}
+            onLinked={onLinked}
+          />
+        </Stack>
+      ) : (
+        <Typography variant="body2" color="text.secondary">
+          Select a Service and a ready CLI machine to link a local directory.
+        </Typography>
+      )}
+    </Stack>
+  );
+};
 
 interface RepositoryGroundingAnalysisChoicesProps {
   /** The machine picked above; its CLI decides which models are offered. */
@@ -599,6 +609,7 @@ const RepositoryGroundingAnalysisChoices = ({
   onChange,
   onStart,
 }: RepositoryGroundingAnalysisChoicesProps) => {
+  const { startAgentSessions } = useProjectAccess();
   const catalogState = useRuntimeModelCatalog(catalogSource);
   const catalogProvider = isCatalogProvider(value.provider)
     ? value.provider
@@ -775,16 +786,18 @@ const RepositoryGroundingAnalysisChoices = ({
         </Alert>
       </Stack>
 
-      <Button
-        variant="contained"
-        type="button"
-        onClick={onStart}
-        disabled={disabled || isSubmitted || !validation.valid}
-        aria-busy={isLaunching}
-        data-testid="repository-grounding-start-analysis"
-      >
-        {isLaunching ? "Starting analysis…" : "Start analysis"}
-      </Button>
+      {startAgentSessions && (
+        <Button
+          variant="contained"
+          type="button"
+          onClick={onStart}
+          disabled={disabled || isSubmitted || !validation.valid}
+          aria-busy={isLaunching}
+          data-testid="repository-grounding-start-analysis"
+        >
+          {isLaunching ? "Starting analysis…" : "Start analysis"}
+        </Button>
+      )}
       {!validation.valid ? (
         <FormHelperText error data-testid="repository-grounding-start-errors">
           {validation.errors.join(" ")}

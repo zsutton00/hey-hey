@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -23,6 +24,7 @@ import { OrganizationId, ProjectId, UserId } from '../types';
 import { UserSettingsService } from '../services/user-settings.service';
 
 @ApiTags('User Settings')
+@NotProjectChange('personalState')
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/user-settings/:settingsFamily',
 )

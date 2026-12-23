@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../project-operation';
 import {
   Logger,
   BadRequestException,
@@ -142,6 +143,7 @@ const removalSchema = z
   .strict() satisfies z.ZodType<AccountPasskeyRemovalDto>;
 
 @ApiTags('Authentication')
+@NotProjectChange('accountAction')
 @Controller('api/v1/auth/passkeys')
 export class AccountPasskeyController {
   constructor(private readonly passkeys: AccountPasskeyService) {}

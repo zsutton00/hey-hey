@@ -11,12 +11,11 @@ import { useUserIdentity } from "@hey-hey/ui-common/hooks";
 import { TrackingProvider } from "@hey-hey/ui-common/context";
 import { useProject } from "@hey-hey/ui-common/data";
 import { compose } from "@hey-hey/ui-common/i18n";
-import {
-  DetailPageContainer,
-  PageBreadcrumbs,
-} from "../../components/Layout";
+import { DetailPageContainer, PageBreadcrumbs } from "../../components/Layout";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export const ScratchpadDetailPage: React.FC = () => {
+  const { startAgentSessions } = useProjectAccess();
   const { projectId } = useParams<{ projectId: string }>();
   const organizationId = useUserIdentity()?.currentOrgId ?? "";
   const { items } = useScratchpad();
@@ -50,7 +49,7 @@ export const ScratchpadDetailPage: React.FC = () => {
         ]}
       />
       <DetailPageContainer>
-        {items.length === 0 ? (
+        {items.length === 0 || !startAgentSessions ? (
           <ScratchpadPage />
         ) : (
           <ConversationPanelLayout

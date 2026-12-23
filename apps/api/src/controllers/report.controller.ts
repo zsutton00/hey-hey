@@ -1,3 +1,15 @@
+import type { Request } from 'express';
+import {
+  ProjectChange,
+  type ProjectRef,
+  bodyOf,
+  firstNamed,
+  fromBody,
+  fromHeader,
+  fromParam,
+  isRecord,
+} from '../auth/project-operation';
+import { entityRef } from '../auth/services/project-resource-access.service';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
@@ -107,8 +119,19 @@ function isPersonVerdict(payload: CreateReportDto['payload']): boolean {
   );
 }
 
+/** The items a report is about, when neither it nor its run names a project. */
+function reportedItems(request: Request): ProjectRef[] {
+  const { entities } = bodyOf(request);
+  return Array.isArray(entities)
+    ? entities
+        .filter(isRecord)
+        .flatMap((entity) => entityRef(entity.entityType, entity.entityId))
+    : [];
+}
+
 @ApiTags('Reports')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ in: [fromParam('report', 'reportId')] })
 @Controller('api/v1/organizations/:organizationId/reports')
 export class ReportController {
   constructor(
@@ -116,6 +139,15 @@ export class ReportController {
     private readonly reportService: ReportService,
   ) {}
 
+  @ProjectChange({
+    in: [
+      firstNamed(
+        fromBody('project', 'projectId'),
+        fromHeader('project', 'x-project-id'),
+        reportedItems,
+      ),
+    ],
+  })
   @Post()
   @ApiOperation({ summary: 'Create a report' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })

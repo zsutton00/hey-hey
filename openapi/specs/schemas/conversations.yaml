@@ -6975,6 +6975,16 @@ TestsCardPayload:
       type: array
       items:
         $ref: "./reports.yaml#/RequirementTestsUncoveredRequirement"
+    mockupsWithTests:
+      type: array
+      description: Absent on cards posted before Mockups were listed.
+      items:
+        $ref: "./reports.yaml#/RequirementTestsCoveredMockup"
+    mockupsWithoutTests:
+      type: array
+      description: Absent on cards posted before Mockups were listed.
+      items:
+        $ref: "./reports.yaml#/RequirementTestsUncoveredMockup"
     unreadableFeatureIds:
       type: array
       items:
@@ -6982,10 +6992,10 @@ TestsCardPayload:
         format: uuid
     failuresSentBack:
       type: array
+      deprecated: true
       description: >
-        Failed Test results the person sent back to this session to be fixed.
-        Ready to check again is a prompt to the person, not a result: the Test
-        keeps its Failed result until it is checked again.
+        Legacy. Cards posted earlier may carry failed Test results sent back to
+        the session. Nothing writes this any more and the card ignores it.
       items:
         $ref: "#/TestsCardFailureSentBack"
 
@@ -6993,10 +7003,10 @@ TestsCardAddTestsAnswer:
   type: object
   additionalProperties: false
   description: >
-    The Tests card's Submit: draft Tests for every requirement the person chose,
-    in one turn. Question answers are string to string, so the requirements are
-    one comma-separated string.
-  required: [action, requirements]
+    The Tests card's Submit: draft Tests for every requirement and Mockup the
+    person chose, in one turn. Question answers are string to string, so each
+    list is one comma-separated string. At least one item is named.
+  required: [action]
   properties:
     action:
       type: string
@@ -7007,6 +7017,11 @@ TestsCardAddTestsAnswer:
       description: >
         One to 100 requirements, each `<featureId>:<requirementId>`, separated by
         commas.
+    mockups:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 Mockups, each `<featureId>:<mockupId>`, separated by commas.
     guidance:
       type: string
       minLength: 1
@@ -7019,8 +7034,8 @@ TestsCardNotWantedAnswer:
   description: >
     The Tests card's Submit when every choice was Not wanted: one turn that
     acknowledges them and drafts nothing. The card has already saved the
-    choices as the person's own requirement updates.
-  required: [action, requirements]
+    choices as the person's own updates. At least one item is named.
+  required: [action]
   properties:
     action:
       type: string
@@ -7031,6 +7046,12 @@ TestsCardNotWantedAnswer:
       description: >
         The requirements whose choice was saved, each
         `<featureId>:<requirementId>`, separated by commas.
+    mockups:
+      type: string
+      minLength: 1
+      description: >
+        The Mockups whose choice was saved, each `<featureId>:<mockupId>`,
+        separated by commas.
 
 TestsCardFailureSentBack:
   type: object

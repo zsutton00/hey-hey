@@ -1,4 +1,4 @@
-import { ProjectRole } from '@prisma/client';
+import { ProjectChange, fromBody, fromParam } from '../auth/project-operation';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
@@ -41,8 +41,7 @@ import { OrganizationGuard } from '../auth/guards/organization.guard';
 import { ServiceService } from '../services/service/service.service';
 import { OrganizationId, ProjectId } from '../types';
 
-const SERVICE_LIFECYCLE_ROLES = [ProjectRole.OWNER, ProjectRole.ARCHITECT];
-
+@ProjectChange({ in: [fromParam('service', 'serviceId')] })
 @Controller('api/v1/organizations/:organizationId/services')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @ApiTags('Services')
@@ -125,6 +124,7 @@ export class ServiceController {
     });
   }
 
+  @ProjectChange({ in: [fromBody('project', 'projectId')] })
   @Post()
   @ApiOperation({ summary: 'Create a service' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -162,6 +162,9 @@ export class ServiceController {
     return service;
   }
 
+  @ProjectChange({
+    in: [fromParam('service', 'serviceId'), fromBody('project', 'projectId')],
+  })
   @Patch(':serviceId')
   @ApiOperation({ summary: 'Update a service' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -171,8 +174,13 @@ export class ServiceController {
     @Param('serviceId') serviceId: string,
     @Body() updateServiceDto: UpdateServiceDto,
     @CurrentOrganization() organizationId: OrganizationId,
+    @CurrentUser('userId') callerId: string,
     @CurrentUser('name') callerName: string,
   ): Promise<ServiceDto> {
+    if (updateServiceDto.status === UpdateServiceDto.StatusEnum.Archived) {
+      await this.assertLifecycleRole(callerId, organizationId, serviceId);
+    }
+
     return this.serviceService.update(
       serviceId,
       {
@@ -332,11 +340,10 @@ export class ServiceController {
         'Service has no owning project to authorize against',
       );
     }
-    await this.projectAccess.assertProjectRoles(
-      callerId,
-      organizationId,
+    await this.projectAccess.assertProjectRole(
       projectId,
-      SERVICE_LIFECYCLE_ROLES,
+      callerId,
+      'manageServiceLifecycle',
     );
   }
 

@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { CardHeader } from "../CardHeader";
 import { TabContainer } from "./TabContainer";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface DesignDocsTabProps {
   organizationId: string;
@@ -39,6 +40,7 @@ export const DesignDocsTab: React.FC<DesignDocsTabProps> = ({
   emptyMessage,
   enableFilters = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const modalService = useModalService();
@@ -188,15 +190,17 @@ export const DesignDocsTab: React.FC<DesignDocsTabProps> = ({
       <Stack spacing={2}>
         <Box display="flex" justifyContent="space-between" alignItems="center">
           <CardHeader title={t("designDocs.title", "Design Documents")} />
-          {modalService && (taskId || planId || designDocId) && (
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={handleCreateDocument}
-            >
-              {t("documents.createDocument", "Create Document")}
-            </Button>
-          )}
+          {changeContent &&
+            modalService &&
+            (taskId || planId || designDocId) && (
+              <Button
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={handleCreateDocument}
+              >
+                {t("documents.createDocument", "Create Document")}
+              </Button>
+            )}
         </Box>
 
         {enableFilters && (

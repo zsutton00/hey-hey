@@ -54,6 +54,7 @@ import {
   type BreadcrumbFeatureAncestor,
 } from "../../components/TaskBreadcrumbs";
 import { TaskDetailSidebar } from "./TaskDetailSidebar";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export type WorkflowDetailPageActiveTab =
   "diagram" | "workflow" | "conversations" | "data-debug" | "admin";
@@ -146,6 +147,7 @@ export const WorkflowDetailPageView: React.FC<WorkflowDetailPageViewProps> = ({
   onDiscardNavigation,
   hideBreadcrumbs = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const stepCount = graphProjection
     ? graphProjection.children.filter((child) => !child.deleted).length
     : (graphData?.steps.length ?? 0);
@@ -405,17 +407,19 @@ export const WorkflowDetailPageView: React.FC<WorkflowDetailPageViewProps> = ({
           <AdminTab
             metadataItems={adminMetadataItems}
             actions={
-              <Button
-                startIcon={<DeleteIcon />}
-                onClick={onDeleteClick}
-                variant="outlined"
-                color="error"
-                disabled={isDeletingWorkflow}
-                size="small"
-                data-testid="workflow-delete-button"
-              >
-                Delete
-              </Button>
+              changeContent ? (
+                <Button
+                  startIcon={<DeleteIcon />}
+                  onClick={onDeleteClick}
+                  variant="outlined"
+                  color="error"
+                  disabled={isDeletingWorkflow}
+                  size="small"
+                  data-testid="workflow-delete-button"
+                >
+                  Delete
+                </Button>
+              ) : undefined
             }
           />
         )}

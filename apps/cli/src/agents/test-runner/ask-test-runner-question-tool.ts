@@ -18,7 +18,7 @@ export const askTestRunnerQuestionTool: PassThroughSubmissionToolDeclaration = {
   kind: 'pass_through',
   name: 'ask_test_runner_question',
   description:
-    'Ask the person which testing setup to use when more than one fits this Test. Give one option per candidate. Shows the question and returns at once; finish your turn, and the person’s answer arrives as your next message.',
+    'Ask the person which testing setup to use when more than one fits this Test, or which Service the Test checks when you cannot tell. Give one option per candidate. Shows the question and returns at once; finish your turn, and the person’s answer arrives as your next message.',
   inputSchema: z.toJSONSchema(input),
   async execute({ run, args }) {
     if (!run) {

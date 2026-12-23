@@ -89,6 +89,7 @@ import { requestSessionMessageInteraction } from "./operations/AgentOperationPro
 import { useAutoAdvanceFeatureSyncIterate } from "./useAutoAdvanceFeatureSyncIterate";
 import { CODE_REVIEW_SURFACE_ID } from "./surfaceSelectionMemory";
 import type { UnavailableOutcome } from "./codingSessionFeedback";
+import { useProjectAccess } from "../ProjectAccess";
 
 type CodingSessionStickyTop =
   | number
@@ -274,6 +275,7 @@ const CodingSessionActive = memo(
     scrollPolicy,
     taskContextStickyTop = 0,
   }: CodingSessionActiveProps) => {
+    const { startAgentSessions } = useProjectAccess();
     const agentSessionId = agentSession.id;
     const latestProviderSessionId = useLatestProviderSessionId(
       organizationId,
@@ -986,7 +988,7 @@ const CodingSessionActive = memo(
           <SessionErrorAlert
             error={combinedError}
             errorCode={lifecycle.errorCode}
-            onRetry={retryInitialPrompt}
+            onRetry={startAgentSessions ? retryInitialPrompt : undefined}
             failureIdentity={`${
               lifecycle.errorCode ?? "SESSION_ERROR"
             }:${combinedError}`}
@@ -1052,19 +1054,21 @@ const CodingSessionActive = memo(
             </Box>
           ) : null}
 
-          <CapsuleAction
-            behavior="click"
-            id="review"
-            disabled={!interactionAccess.isDeviceEnabled && !reviewFeedback}
-            label="Review"
-            icon={CodeReviewIcon}
-            onClick={handleReview}
-            feedback={reviewFeedback}
-            inProgress={requestingCodeReview}
-            actionGroup="page"
-            tier="page"
-            order={20}
-          />
+          {startAgentSessions && (
+            <CapsuleAction
+              behavior="click"
+              id="review"
+              disabled={!interactionAccess.isDeviceEnabled && !reviewFeedback}
+              label="Review"
+              icon={CodeReviewIcon}
+              onClick={handleReview}
+              feedback={reviewFeedback}
+              inProgress={requestingCodeReview}
+              actionGroup="page"
+              tier="page"
+              order={20}
+            />
+          )}
           <CommitCapsuleAction
             runId={runId}
             providerRunId={providerRunId}

@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import {
   BadRequestException,
   Body,
@@ -107,6 +108,7 @@ const startupReportSchema = z
     },
   );
 
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId',
 )
@@ -199,6 +201,7 @@ export class AgentSessionContinuationController {
 /** The destination computer reports provider startup under its own machine credential. */
 @Public()
 @UseGuards(MachineCredentialGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId/continuations/:continuationId/startup',
 )

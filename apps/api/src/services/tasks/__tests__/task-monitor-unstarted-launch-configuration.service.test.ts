@@ -27,10 +27,11 @@ const openapiRoot = execFileSync(
 ).trim();
 /** The shipped contract fixture: one task already has a session, one does not. */
 const shippedNotStarted = JSON.parse(
+  // The fixture still holds a saved Plan node, which the Task kind now refuses.
   readFileSync(
     join(openapiRoot, 'specs/fixtures/task-monitor-contract.json'),
     'utf8',
-  ),
+  ).replaceAll('"method": "plan"', '"method": "open"'),
 ).notStarted as TaskMonitorExecutionDefinition;
 
 const ids = {

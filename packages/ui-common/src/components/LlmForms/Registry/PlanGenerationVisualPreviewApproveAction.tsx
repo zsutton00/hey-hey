@@ -9,6 +9,7 @@ import { proposalQueryOptions } from "../../../data/collections/proposals";
 import { log } from "../../../utils/logger";
 import { useConversationEvents } from "../../Conversation/hooks/useConversationEvents";
 import { type SecondaryActionRenderContext } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export type PlanGenerationVisualPreviewApproveActionProps = Pick<
   SecondaryActionRenderContext,
@@ -62,6 +63,7 @@ const useAllProposalsApproved = (
 export const PlanGenerationVisualPreviewApproveAction: React.FC<
   PlanGenerationVisualPreviewApproveActionProps
 > = ({ action, context, formValues, isSubmissionLocked, onExecute }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [submitted, setSubmitted] = React.useState(false);
   const submittedRef = React.useRef(false);
   const { on } = useConversationEvents(context.conversationId);
@@ -94,15 +96,17 @@ export const PlanGenerationVisualPreviewApproveAction: React.FC<
   };
 
   return (
-    <Button
-      variant="contained"
-      size="small"
-      disabled={unavailable || submitted}
-      sx={{ py: 1.5, px: 2 }}
-      onClick={submit}
-      data-testid="plan-generation-visual-preview-approve"
-    >
-      {action.label}
-    </Button>
+    startAgentSessions && (
+      <Button
+        variant="contained"
+        size="small"
+        disabled={unavailable || submitted}
+        sx={{ py: 1.5, px: 2 }}
+        onClick={submit}
+        data-testid="plan-generation-visual-preview-approve"
+      >
+        {action.label}
+      </Button>
+    )
   );
 };

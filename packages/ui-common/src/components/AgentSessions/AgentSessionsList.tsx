@@ -20,6 +20,7 @@ import {
   AgentSessionUserFilter,
   type AgentSessionUserFilterValue,
 } from "./AgentSessionUserFilter";
+import { useProjectAccess } from "../ProjectAccess";
 
 const renderLifecycleSignal = (
   signal: AgentSessionRowLifecycleSignal,
@@ -72,6 +73,7 @@ export const AgentSessionsList: React.FC<AgentSessionsListProps> = ({
   onSessionClick,
   onSessionDeleted,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const pathService = usePathService();
   const userIdentity = useUserIdentity();
   const [userFilter, setUserFilter] =
@@ -79,10 +81,8 @@ export const AgentSessionsList: React.FC<AgentSessionsListProps> = ({
   const selectedUserId =
     userFilter === "mine" ? (userId ?? userIdentity?.userId) : undefined;
 
-  const { agentSessions, outputAttentionById, isLoading, remove } = useAgentSessions(
-    organizationId,
-    projectId,
-    {
+  const { agentSessions, outputAttentionById, isLoading, remove } =
+    useAgentSessions(organizationId, projectId, {
       enabled: userFilter === "all" || Boolean(selectedUserId),
       userId: selectedUserId,
       conversationId,
@@ -90,8 +90,7 @@ export const AgentSessionsList: React.FC<AgentSessionsListProps> = ({
       entityId,
       serviceId,
       includeOutputAttention: true,
-    }
-  );
+    });
 
   const isLoadingState = isLoading || externalLoading;
 
@@ -112,7 +111,7 @@ export const AgentSessionsList: React.FC<AgentSessionsListProps> = ({
         }
       };
     },
-    [remove, onSessionDeleted]
+    [remove, onSessionDeleted],
   );
 
   const filteredAndSortedSessions = useMemo(() => {
@@ -169,15 +168,11 @@ export const AgentSessionsList: React.FC<AgentSessionsListProps> = ({
 
   return (
     <>
-      <AgentSessionUserFilter
-        onChange={setUserFilter}
-        value={userFilter}
-      />
+      <AgentSessionUserFilter onChange={setUserFilter} value={userFilter} />
       <EntityGrid
         items={filteredAndSortedSessions}
         loading={
-          isLoadingState ||
-          (userFilter === "mine" && !userIdentity?.userId)
+          isLoadingState || (userFilter === "mine" && !userIdentity?.userId)
         }
         renderItem={(session) => {
           const props = agentSessionAdapter.toEntityListItemProps(session, {
@@ -228,7 +223,9 @@ export const AgentSessionsList: React.FC<AgentSessionsListProps> = ({
               }
               displayMode={displayMode}
               onClick={handleClick}
-              onDelete={handleDelete(session.id)}
+              onDelete={
+                startAgentSessions ? handleDelete(session.id) : undefined
+              }
             />
           );
         }}

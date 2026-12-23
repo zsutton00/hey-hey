@@ -11,7 +11,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { WebPathService } from "@hey-hey/ui-common/services";
+import { WebPathService } from "../../services/webPathService";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { LeafTestRunState } from "./useLeafTestRun";

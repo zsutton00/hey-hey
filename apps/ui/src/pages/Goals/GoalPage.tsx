@@ -126,6 +126,7 @@ import {
 } from "../../components/Layout";
 import { DataDebugTab } from "../../components/Tabs/DataDebugTab";
 import { useLayoutMainScrollOwner } from "../../components/Layout/LayoutMainScrollOwnerContext";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const trackedEntityHref = (
   entity: TrackedEntitySnapshot,
@@ -386,6 +387,7 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
   workItemTypeDefinitions,
   onRemoveFromGoal,
 }) => {
+  const { changeContent } = useProjectAccess();
   const presentationRegistry = useWorkItemTypeListing(
     organizationId,
     projectId,
@@ -497,14 +499,18 @@ const TrackedEntityRow: React.FC<TrackedEntityRowProps> = ({
           organizationId={organizationId}
           projectId={projectId}
           hasProposalSupport
-          contextualActions={[
-            {
-              action: "remove_from_goal",
-              label: "Remove from goal",
-              testId: "goal-tracked-remove-from-goal",
-              onSelect: () => onRemoveFromGoal(entity),
-            },
-          ]}
+          contextualActions={
+            !changeContent
+              ? undefined
+              : [
+                  {
+                    action: "remove_from_goal",
+                    label: "Remove from goal",
+                    testId: "goal-tracked-remove-from-goal",
+                    onSelect: () => onRemoveFromGoal(entity),
+                  },
+                ]
+          }
         >
           {rowContent}
         </InteractionComponent>
