@@ -241,6 +241,22 @@ export const DeleteProposal: React.FC<DeleteProposalProps> = ({
     );
   }
 
+  /** Reject for the views that stand in for the proposal's own card. */
+  const renderRejectControl = (proposal: ProposalResponseDto) => (
+    <ProposalStateIndicator
+      status={getState(proposal.id)}
+      action={proposal.action}
+      canApprove={false}
+      onApply={() => handleApply(proposal.id)}
+      onReject={
+        onReject
+          ? (reason: string) => handleReject(proposal.id, reason)
+          : undefined
+      }
+      disabled={disabled}
+    />
+  );
+
   const content = (
     <Stack spacing={1.5}>
       {renderApprovalReviews(proposals, renderMode, (proposal) => {
@@ -316,6 +332,7 @@ export const DeleteProposal: React.FC<DeleteProposalProps> = ({
             <ProposalOutOfDateReview
               key={proposal.id}
               proposal={proposal}
+              rejectControl={renderRejectControl(proposal)}
               onApply={(request) =>
                 isArchiveWorkItemTypeUpdates(proposal)
                   ? handleWorkItemTypeApply(proposal, request)
@@ -368,6 +385,7 @@ export const DeleteProposal: React.FC<DeleteProposalProps> = ({
             <ProposalOutOfDateReview
               key={proposal.id}
               proposal={proposal}
+              rejectControl={renderRejectControl(proposal)}
               onApply={(request) => handleWorkItemTypeApply(proposal, request)}
             >
               <InteractionComponent
@@ -489,6 +507,7 @@ export const DeleteProposal: React.FC<DeleteProposalProps> = ({
           <ProposalOutOfDateReview
             key={proposal.id}
             proposal={proposal}
+            rejectControl={renderRejectControl(proposal)}
             onApply={(request) =>
               isArchiveWorkItemTypeUpdates(proposal)
                 ? handleWorkItemTypeApply(proposal, request)

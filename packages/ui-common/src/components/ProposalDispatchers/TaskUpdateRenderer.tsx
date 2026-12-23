@@ -22,7 +22,7 @@ import {
 } from "@mui/material";
 import React, { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { ProposalAction } from "../../api";
+import { ProposalAction, ProposalStatus } from "../../api";
 import type {
   ProposalResponseDto,
   TaskResponseDto,
@@ -858,10 +858,22 @@ export const TaskUpdateRenderer: React.FC<{
           </Collapse>
           {footer && !overrides?.hideStateIndicator ? (
             modeComparisonUnavailable ? (
-              <Alert severity="error">
-                Approval is unavailable until the complete comparison can be
-                shown.
-              </Alert>
+              <Stack spacing={1} alignItems="flex-start">
+                <Alert severity="error">
+                  Approval is unavailable until the complete comparison can be
+                  shown.
+                </Alert>
+                {proposal.status === ProposalStatus.Draft ? (
+                  <ProposalStateIndicator
+                    status={status}
+                    action={ProposalAction.Update}
+                    canApprove={false}
+                    onApply={onApply}
+                    onReject={onReject}
+                    disabled={disabled}
+                  />
+                ) : null}
+              </Stack>
             ) : (
               footer
             )
@@ -873,7 +885,8 @@ export const TaskUpdateRenderer: React.FC<{
                   action={ProposalAction.Update}
                   onApply={onApply}
                   onReject={onReject}
-                  disabled={disabled || modeComparisonUnavailable}
+                  disabled={disabled}
+                  approveDisabled={modeComparisonUnavailable}
                   approvalProgress={approvalProgress}
                 />
               </Box>
