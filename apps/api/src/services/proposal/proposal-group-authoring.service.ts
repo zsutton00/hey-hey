@@ -125,13 +125,18 @@ export class ProposalGroupAuthoringService {
   private async assertMayAuthorProposals(
     projectId: ProjectId,
     userId: UserId,
-    proposals: readonly Pick<StampedCreateProposalDto, 'targetEntityType'>[],
+    proposals: readonly Pick<
+      StampedCreateProposalDto,
+      'targetEntityType'
+    >[] = [],
   ): Promise<void> {
-    if (!proposals.some((p) => p.targetEntityType === 'WORK_ITEM_TYPE')) return;
+    const changesItemTypes = proposals.some(
+      (proposal) => proposal.targetEntityType === 'WORK_ITEM_TYPE',
+    );
     await this.projectAccess.assertProjectRole(
       projectId,
       userId,
-      'manageWorkItemTypes',
+      changesItemTypes ? 'manageWorkItemTypes' : 'proposeChanges',
     );
   }
 
@@ -162,6 +167,7 @@ export class ProposalGroupAuthoringService {
   async start(
     organizationId: OrganizationId,
     projectId: ProjectId,
+    userId: UserId,
     dto: StartProposalGroupRequest,
   ): Promise<ProposalGroupAuthoringSnapshot> {
     this.logger.log('Starting hidden proposal-group authoring', {
@@ -169,6 +175,7 @@ export class ProposalGroupAuthoringService {
       projectId,
       originatingConversationId: dto.originatingConversationId,
     });
+    await this.assertMayAuthorProposals(projectId, userId);
 
     return this.prisma.db.$transaction(async (tx) => {
       await this.assertAuthoringScope(tx, organizationId, projectId, dto);
@@ -610,8 +617,10 @@ export class ProposalGroupAuthoringService {
     projectId: ProjectId,
     groupId: string,
     memberId: string,
+    userId: UserId,
     dto: RemoveProposalGroupMemberRequest,
   ): Promise<ProposalGroupAuthoringSnapshot> {
+    await this.assertMayAuthorProposals(projectId, userId);
     return this.prisma.db.$transaction(async (tx) => {
       const group = await this.lockBuildingGroup(
         tx,
@@ -649,8 +658,10 @@ export class ProposalGroupAuthoringService {
     projectId: ProjectId,
     groupId: string,
     memberId: string,
+    userId: UserId,
     dto: ReplaceProposalGroupPrerequisitesRequest,
   ): Promise<ProposalGroupAuthoringSnapshot> {
+    await this.assertMayAuthorProposals(projectId, userId);
     const prerequisiteMemberIds = this.normalizeMemberIds(
       dto.prerequisiteMemberIds,
     );

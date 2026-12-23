@@ -243,6 +243,7 @@ function createFixture(options?: {
     groupService as never,
     moduleRef as never,
     projectApprovalPolicyService as never,
+    { assertProjectRole: jest.fn() } as never,
     undefined,
     options?.workItemTypeRegistry as never,
     options?.workItemChangeSetProjector as never,

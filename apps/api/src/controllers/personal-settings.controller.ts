@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { Body, Controller, Get, Param, Put, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { PersonalSettingsResource } from '@hey-hey/contracts/api/models';
@@ -9,6 +10,7 @@ import { PersonalSettingsService } from '../services/personal-settings/personal-
 import { ProjectId, UserId } from '../types';
 
 @ApiTags('User Settings')
+@NotProjectChange('personalState')
 @Controller('api/v1/me/settings/:family')
 @UseGuards(JwtAuthGuard)
 export class AccountSettingsController {
@@ -33,6 +35,7 @@ export class AccountSettingsController {
 }
 
 @ApiTags('User Settings')
+@NotProjectChange('personalState')
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/me/settings/:family',
 )

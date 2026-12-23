@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   BadRequestException,
   Controller,
@@ -25,6 +26,7 @@ import { OrganizationService } from '../services/organization.service';
 import { OrganizationId } from '../types';
 
 @ApiTags('Admin')
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/admin')
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class AdminController {

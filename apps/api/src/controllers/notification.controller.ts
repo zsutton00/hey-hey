@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -39,6 +40,7 @@ import { OrganizationId, UserId } from 'src/types';
 
 @ApiTags('Notifications')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@NotProjectChange('personalState')
 @Controller('api/v1/organizations/:organizationId')
 export class NotificationController {
   constructor(private readonly notificationService: NotificationService) {}

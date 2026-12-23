@@ -151,6 +151,7 @@ export class ProposalGroupToolsProvider {
       const snapshot = await this.authoringService.start(
         scope.auth.organizationId,
         scope.projectId,
+        scope.auth.user.userId,
         {
           originatingConversationId: params.originatingConversationId as
             | ConversationId
@@ -239,6 +240,7 @@ export class ProposalGroupToolsProvider {
         scope.projectId,
         params.groupContext.groupId,
         params.memberId,
+        scope.auth.user.userId,
         {
           expectedRevision: params.groupContext.expectedRevision,
           prerequisiteMemberIds: params.prerequisiteMemberIds,
@@ -288,6 +290,7 @@ export class ProposalGroupToolsProvider {
         scope.projectId,
         params.groupContext.groupId,
         params.memberId,
+        scope.auth.user.userId,
         { expectedRevision: params.groupContext.expectedRevision },
       );
       this.logMutation(

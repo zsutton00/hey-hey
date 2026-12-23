@@ -4478,6 +4478,7 @@ export class ProposalToolsProvider {
         params.proposalId,
         auth.organizationId,
         projectId as ProjectId,
+        auth.user.userId,
       );
 
       this.logger.log(

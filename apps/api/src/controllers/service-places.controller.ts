@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   BadRequestException,
   Body,
@@ -33,6 +34,7 @@ const MAX_SERVICE_IDS = MAX_SERVICE_PLACE_SERVICE_IDS;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+@NotProjectChange('read')
 @Controller('api/v1/organizations/:organizationId/projects/:projectId')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 export class ServicePlacesController {

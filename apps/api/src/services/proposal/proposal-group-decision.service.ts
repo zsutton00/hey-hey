@@ -523,6 +523,12 @@ export class ProposalGroupDecisionService {
     projectId: ProjectId;
     userId: UserId;
   }): Promise<ProposalGroupApproveAllResult> {
+    // Before the loop, which would report a refusal as one failed member each.
+    await this.projectAccess.assertProjectRole(
+      params.projectId,
+      params.userId,
+      'approveProposals',
+    );
     const group = await this.prisma.db.proposalGroup.findFirst({
       where: {
         id: params.groupId,

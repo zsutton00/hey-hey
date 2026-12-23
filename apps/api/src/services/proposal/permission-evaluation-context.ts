@@ -1,3 +1,4 @@
+import { activeMembersAllowing } from 'src/auth/services/project-access.service';
 import { BadRequestException } from '@nestjs/common';
 import type { AnyTransactionClient } from 'src/prisma/prisma.service';
 import type { OrganizationId, ProjectId } from 'src/types';
@@ -25,15 +26,7 @@ export async function resolvePermissionEvaluationContext(
   workItemTypeRegistry?: WorkItemTypeRegistryService,
 ): Promise<{ entity: EntityContext; proposal: ProposalContext }> {
   const eligibleMembers = await tx.projectMember.findMany({
-    where: {
-      projectId,
-      user: {
-        isActive: true,
-        memberships: {
-          some: { organizationId, isActive: true },
-        },
-      },
-    },
+    where: activeMembersAllowing('approveProposals', organizationId, projectId),
     select: { userId: true },
   });
 

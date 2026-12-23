@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -11,6 +12,7 @@ import { ReportBugService } from 'src/services/report-bug.service';
 import type { UserId } from 'src/types';
 
 @ApiTags('Report Bugs')
+@NotProjectChange('noProjectData')
 @Controller('api/v1/report-bug')
 @UseGuards(JwtAuthGuard)
 export class ReportBugController {

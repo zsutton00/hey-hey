@@ -1,3 +1,4 @@
+import { activeMembersAllowing } from 'src/auth/services/project-access.service';
 import { BadRequestException, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type {
@@ -142,21 +143,23 @@ export async function readProjectReadyCandidates(
       select: { id: true, name: true, archivedAt: true },
     }),
     db.projectMember.findMany({
-      where: {
+      where: activeMembersAllowing(
+        'approveProposals',
+        organizationId,
         projectId,
-        user: {
-          isActive: true,
-          memberships: { some: { organizationId, isActive: true } },
-        },
-      },
+      ),
       select: { userId: true },
     }),
   ]);
   const eligibleMemberIds = members.map((m) => m.userId);
-  if (eligibleMemberIds.length === 0)
-    throw new BadRequestException(
-      'Permission evaluation requires at least one active project member',
-    );
+  // With nobody who may approve or apply, nothing is ready. Still readable.
+  if (eligibleMemberIds.length === 0) {
+    return {
+      candidates: [],
+      eligibleMemberIds,
+      unavailableCount: futures.length,
+    };
+  }
   const proposalById = new Map(proposals.map((p) => [p.id, p]));
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const docById = new Map(docs.map((d) => [d.id, d]));

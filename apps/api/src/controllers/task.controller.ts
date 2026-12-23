@@ -1,3 +1,4 @@
+import { ProjectChange, fromParam } from '../auth/project-operation';
 import {
   TaskSortBy,
   WorkItemStatusMeaningKind,
@@ -970,6 +971,7 @@ export class TaskController {
     );
   }
 
+  @ProjectChange({ in: [fromParam('task', 'taskId')] })
   @Post(':taskId/dependencies')
   @ApiOperation({ summary: 'Create a task dependency' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -994,6 +996,7 @@ export class TaskController {
     );
   }
 
+  @ProjectChange({ in: [fromParam('task', 'taskId')] })
   @Patch(':taskId/dependencies/:dependencyId')
   @ApiOperation({ summary: 'Update a task dependency' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -1021,6 +1024,7 @@ export class TaskController {
     );
   }
 
+  @ProjectChange({ in: [fromParam('task', 'taskId')] })
   @Delete(':taskId/dependencies/:dependencyId')
   @ApiOperation({ summary: 'Remove a task dependency' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -1227,6 +1231,7 @@ export class TaskController {
     }
   }
 
+  @ProjectChange({ in: [fromParam('task', 'taskId')] })
   @Delete(':taskId')
   @ApiOperation({ summary: 'Archive a task (soft delete)' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })

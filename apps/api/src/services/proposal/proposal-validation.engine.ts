@@ -1,3 +1,5 @@
+import { projectRolesAllowing } from 'src/auth/role-permissions';
+import { activeMembersAllowing } from 'src/auth/services/project-access.service';
 import { ProposalReconciliationService } from './proposal-reconciliation.service';
 import { forwardRef, Inject } from '@nestjs/common';
 import { sectionContent } from './future-application';
@@ -863,8 +865,6 @@ function issueCode(issue: z.ZodIssue): string {
   return issue.code;
 }
 
-const WRITE_ROLES = new Set(['OWNER', 'ADMIN', 'MEMBER']);
-
 function suggestForStructuralIssue(issue: z.ZodIssue): string | undefined {
   if (
     issue.code === z.ZodIssueCode.invalid_type &&
@@ -1305,7 +1305,7 @@ export class ProposalValidationEngine {
         errors.push(...refIssues);
 
         // Layer 3: permission
-        const permIssues = this.validatePermissions(dto, input.context, i);
+        const permIssues = await this.validatePermissions(input.context, i);
         warnings.push(...permIssues);
       }
 
@@ -3421,46 +3421,42 @@ export class ProposalValidationEngine {
 
   // ── Layer 3: Permission ────────────────────────────────────────
 
-  private validatePermissions(
-    _dto: CreateProposalDto,
+  private async validatePermissions(
     ctx: ProposalValidationContext,
     index: number,
-  ): ProposalValidationIssue[] {
-    const prefix = `proposals[${index}]`;
-    const issues: ProposalValidationIssue[] = [];
-
-    const membership = ctx.requestor.orgMemberships?.find(
-      (m) => m.orgId === ctx.organizationId,
-    );
-
-    if (!membership) {
-      issues.push({
-        field: prefix,
-        code: 'no_org_membership',
-        reason:
-          `Requestor ${ctx.requestor.userId} is not a member of ` +
-          `organization ${ctx.organizationId}`,
-        layer: 'permission',
-        suggestion: 'Ensure the requestor has been added to the organization.',
-      });
-      return issues;
+  ): Promise<ProposalValidationIssue[]> {
+    const db = ctx.db ?? this.prisma.db;
+    const contributor = await db.projectMember.findFirst({
+      where: {
+        ...activeMembersAllowing(
+          'proposeChanges',
+          ctx.organizationId,
+          ctx.projectId,
+        ),
+        userId: ctx.requestor.userId,
+      },
+      select: { id: true },
+    });
+    if (contributor) {
+      return [];
     }
 
-    if (!WRITE_ROLES.has(membership.role)) {
-      issues.push({
-        field: prefix,
+    const allowedRoles = projectRolesAllowing('proposeChanges').join(', ');
+    return [
+      {
+        field: `proposals[${index}]`,
         code: 'insufficient_role',
         reason:
-          `Requestor role '${membership.role}' does not have write ` +
-          `access. Required: OWNER, ADMIN, or MEMBER.`,
+          `Requestor ${ctx.requestor.userId} may not propose changes in ` +
+          `this project. Allowed project roles: ${allowedRoles}.`,
         layer: 'permission',
         suggestion:
-          'Request elevated permissions or ask an org member to submit this proposal.',
-      });
-    }
-
-    return issues;
+          'Ask a project owner for one of these roles, or ask someone who ' +
+          'has one to submit this proposal.',
+      },
+    ];
   }
+
   private async validateFutureGraph(
     dto: CreateProposalDto,
     organizationId: OrganizationId,

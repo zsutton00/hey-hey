@@ -4872,81 +4872,32 @@ describe('ProposalValidationEngine', () => {
   // ── Permission validation ─────────────────────────────────────
 
   describe('permission validation', () => {
-    it('should warn when requestor has no org membership', async () => {
+    const validateAs = async (contributor: { id: string } | null) => {
       mockPrisma.db.project.findFirst.mockResolvedValue({
         id: testIds.project,
       });
       mockPrisma.db.task.findFirst.mockResolvedValue({ id: testIds.task });
-
-      const requestor = TestUtils.createMockAuthenticatedUser({
-        orgMemberships: [],
-      });
-
-      const result = await engine.validate({
+      mockPrisma.db.projectMember.findFirst.mockResolvedValue(contributor);
+      return engine.validate({
         proposals: [makeUpdateTaskDto()],
-        context: makeContext({ requestor }),
+        context: makeContext(),
       });
+    };
 
-      // Permission issues are warnings, not blocking errors
-      expect(result.valid).toBe(true);
-      const warnings = result.proposals[0]!.warnings;
-      expect(warnings.some((w) => w.code === 'no_org_membership')).toBe(true);
-      expect(warnings[0]!.layer).toBe('permission');
-    });
-
-    it('should warn when requestor has VIEWER role', async () => {
-      mockPrisma.db.project.findFirst.mockResolvedValue({
-        id: testIds.project,
-      });
-      mockPrisma.db.task.findFirst.mockResolvedValue({ id: testIds.task });
-
-      const requestor = TestUtils.createMockAuthenticatedUser({
-        orgMemberships: [{ orgId: testIds.organization, role: 'VIEWER' }],
-      });
-
-      const result = await engine.validate({
-        proposals: [makeUpdateTaskDto()],
-        context: makeContext({ requestor }),
-      });
+    it('warns when the project role may not propose, without blocking the preview', async () => {
+      const result = await validateAs(null);
 
       expect(result.valid).toBe(true);
-      const warnings = result.proposals[0]!.warnings;
-      expect(warnings.some((w) => w.code === 'insufficient_role')).toBe(true);
-      expect(warnings[0]!.suggestion).toBeDefined();
+      expect(result.proposals[0]!.warnings).toEqual([
+        expect.objectContaining({
+          code: 'insufficient_role',
+          layer: 'permission',
+        }),
+      ]);
     });
 
-    it('should not warn for MEMBER role', async () => {
-      mockPrisma.db.project.findFirst.mockResolvedValue({
-        id: testIds.project,
-      });
-      mockPrisma.db.task.findFirst.mockResolvedValue({ id: testIds.task });
-
-      const requestor = TestUtils.createMockAuthenticatedUser({
-        orgMemberships: [{ orgId: testIds.organization, role: 'MEMBER' }],
-      });
-
-      const result = await engine.validate({
-        proposals: [makeUpdateTaskDto()],
-        context: makeContext({ requestor }),
-      });
-
-      expect(result.proposals[0]!.warnings).toHaveLength(0);
-    });
-
-    it('should not warn for OWNER role', async () => {
-      mockPrisma.db.project.findFirst.mockResolvedValue({
-        id: testIds.project,
-      });
-      mockPrisma.db.task.findFirst.mockResolvedValue({ id: testIds.task });
-
-      const requestor = TestUtils.createMockAuthenticatedUser({
-        orgMemberships: [{ orgId: testIds.organization, role: 'OWNER' }],
-      });
-
-      const result = await engine.validate({
-        proposals: [makeUpdateTaskDto()],
-        context: makeContext({ requestor }),
-      });
+    it('does not warn a project contributor, whatever their organization role', async () => {
+      const result = await validateAs({ id: 'membership' });
 
       expect(result.proposals[0]!.warnings).toHaveLength(0);
     });
@@ -5030,6 +4981,10 @@ describe('ProposalValidationEngine', () => {
         id: testIds.project,
       });
       mockPrisma.db.task.findFirst.mockResolvedValue({ id: testIds.task });
+
+      mockPrisma.db.projectMember.findFirst.mockResolvedValue({
+        id: 'membership',
+      });
 
       const result = await engine.validate({
         proposals: [makeUpdateTaskDto()],

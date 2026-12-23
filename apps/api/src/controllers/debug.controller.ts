@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { UseGuards } from '@nestjs/common';
 import {
   TIMELINE_MESSAGE_WHERE,
@@ -339,6 +340,7 @@ class DebugEntityRelationshipResolutionRequestDto {
 
 @ApiTags('Debug/Admin')
 @UseGuards(AdminGuard)
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/debug/')
 export class DebugController {
   private readonly logger = new Logger(DebugController.name);

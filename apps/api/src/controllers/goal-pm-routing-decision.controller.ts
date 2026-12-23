@@ -1,3 +1,4 @@
+import { ProjectChange, fromParam } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -17,6 +18,7 @@ import type { GoalPmRoutingSelectionPayload } from '@hey-hey/contracts/api/model
 import { GoalPmRoutingDecisionService } from '../services/goal-pm-routing-decision.service';
 import type { ConversationId, OrganizationId, UserId } from '../types';
 
+@ProjectChange({ in: [fromParam('conversation', 'conversationId')] })
 @Controller(
   'api/v1/organizations/:organizationId/conversations/:conversationId/goal-pm-routing-decisions',
 )

@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -68,6 +69,7 @@ import {
 @ApiTags('Organizations')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
+@NotProjectChange('organizationAction')
 @Controller('api/v1/organizations')
 export class OrganizationController {
   constructor(

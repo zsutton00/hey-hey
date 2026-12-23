@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { type ProjectRef, toRef } from '../project-operation';
 import { ProjectAccessService } from './project-access.service';
 
 export type ProjectResource =
@@ -47,6 +48,13 @@ export const ENTITY_RESOURCES: Record<string, ProjectResource> = {
   IMPLEMENTATION_HINT: 'implementationHint',
 };
 
+/** The reference for an item named by entity type and ID, if projects own it. */
+export function entityRef(entityType: unknown, id: unknown): ProjectRef[] {
+  const resource =
+    typeof entityType === 'string' ? ENTITY_RESOURCES[entityType] : undefined;
+  return resource ? toRef(resource, 'entityId', id) : [];
+}
+
 @Injectable()
 export class ProjectResourceAccessService {
   constructor(
@@ -54,13 +62,13 @@ export class ProjectResourceAccessService {
     private readonly access: ProjectAccessService,
   ) {}
 
-  async assertSuggestion(
-    userId: string,
+  /** The conversation and message a recorded suggestion decision belongs to. */
+  async suggestionSources(
     organizationId: string,
     type: string,
     suggestionId: string,
-  ): Promise<void> {
-    const owner = await this.prisma.db.suggestionDecision.findUnique({
+  ): Promise<ProjectRef[]> {
+    const decision = await this.prisma.db.suggestionDecision.findUnique({
       where: {
         organizationId_type_suggestionId: {
           organizationId,
@@ -70,20 +78,10 @@ export class ProjectResourceAccessService {
       },
       select: { sourceConversationId: true, sourceMessageId: true },
     });
-    if (owner?.sourceConversationId)
-      await this.assertResource(
-        userId,
-        organizationId,
-        'conversation',
-        owner.sourceConversationId,
-      );
-    if (owner?.sourceMessageId)
-      await this.assertResource(
-        userId,
-        organizationId,
-        'message',
-        owner.sourceMessageId,
-      );
+    return [
+      ...toRef('conversation', 'conversation', decision?.sourceConversationId),
+      ...toRef('message', 'message', decision?.sourceMessageId),
+    ];
   }
 
   async accessibleTagIds(
@@ -121,112 +119,12 @@ export class ProjectResourceAccessService {
     id: string,
     expectedProjectId?: string,
   ): Promise<void> {
-    if (kind === 'project') {
-      if (expectedProjectId && expectedProjectId !== id)
-        throw new ForbiddenException('Project ownership mismatch');
-      return this.access.assertProject(userId, organizationId, id);
-    }
-    const where = { id, organizationId };
-    const select = { projectId: true } as const;
-    let owner: { projectId: string | null } | null;
-    switch (kind) {
-      case 'implementationHint': {
-        const row = await this.prisma.db.implementationHint.findFirst({
-          where: { id, service: { organizationId } },
-          select: { service: { select } },
-        });
-        owner = row?.service ?? null;
-        break;
-      }
-      case 'tag': {
-        const row = await this.prisma.db.tag.findFirst({
-          where,
-          select: { entityId: true, entityType: true },
-        });
-        if (!row) throw new ForbiddenException('Tag is not accessible');
-        const resource = ENTITY_RESOURCES[row.entityType];
-        if (resource)
-          return this.assertResource(
-            userId,
-            organizationId,
-            resource,
-            row.entityId,
-            expectedProjectId,
-          );
-        return this.access.assertOrganization(userId, organizationId);
-      }
-      case 'llmRecord':
-        owner = await this.prisma.db.lLMPromptResponse.findFirst({
-          where,
-          select,
-        });
-        break;
-      case 'execution':
-        owner = await this.prisma.db.flowExecution.findFirst({ where, select });
-        break;
-      case 'notification':
-        owner = await this.prisma.db.notification.findFirst({
-          where: { ...where, userId },
-          select,
-        });
-        break;
-      case 'integration':
-        owner = await this.prisma.db.integration.findFirst({ where, select });
-        break;
-      case 'task':
-        owner = await this.prisma.db.task.findFirst({ where, select });
-        break;
-      case 'designDoc':
-        owner = await this.prisma.db.designDoc.findFirst({ where, select });
-        break;
-      case 'conversation':
-        owner = await this.prisma.db.conversation.findFirst({ where, select });
-        break;
-      case 'service':
-        owner = await this.prisma.db.service.findFirst({ where, select });
-        break;
-      case 'proposal':
-        owner = await this.prisma.db.proposal.findFirst({ where, select });
-        break;
-      case 'proposalGroup':
-        owner = await this.prisma.db.proposalGroup.findFirst({ where, select });
-        break;
-      case 'agentSession':
-        owner = await this.prisma.db.agentSession.findFirst({ where, select });
-        break;
-      case 'report':
-        owner = await this.prisma.db.report.findFirst({ where, select });
-        break;
-      case 'artifact':
-        owner = await this.prisma.db.artifact.findFirst({ where, select });
-        break;
-      case 'initiative': {
-        const row = await this.prisma.db.initiative.findFirst({
-          where,
-          select: { originatingProjectId: true },
-        });
-        owner = row ? { projectId: row.originatingProjectId } : null;
-        break;
-      }
-      case 'message': {
-        const row = await this.prisma.db.message.findFirst({
-          where: { id, conversation: { organizationId } },
-          select: { projectId: true, conversation: { select } },
-        });
-        if (row && row.projectId !== row.conversation.projectId)
-          throw new ForbiddenException('Message ownership mismatch');
-        owner = row;
-        break;
-      }
-      case 'validationSession': {
-        const row = await this.prisma.db.validationSession.findFirst({
-          where,
-          select: { task: { select } },
-        });
-        owner = row?.task ?? null;
-        break;
-      }
-    }
+    const owner = await this.findOwningProject(
+      organizationId,
+      kind,
+      id,
+      userId,
+    );
     if (
       !owner ||
       (expectedProjectId && owner.projectId !== expectedProjectId)
@@ -235,8 +133,108 @@ export class ProjectResourceAccessService {
         'Resource is not accessible in this project',
       );
     }
-    if (owner.projectId)
+    if (owner.projectId) {
       await this.access.assertProject(userId, organizationId, owner.projectId);
-    else await this.access.assertOrganization(userId, organizationId);
+    } else {
+      await this.access.assertOrganization(userId, organizationId);
+    }
+  }
+
+  /**
+   * The project an item is stored in: null when the item does not exist here,
+   * `{ projectId: null }` when it belongs to the organization only.
+   */
+  async findOwningProject(
+    organizationId: string,
+    kind: ProjectResource,
+    id: string,
+    userId: string,
+  ): Promise<{ projectId: string | null } | null> {
+    const where = { id, organizationId };
+    const select = { projectId: true } as const;
+    switch (kind) {
+      case 'project':
+        return { projectId: id };
+      case 'implementationHint': {
+        const row = await this.prisma.db.implementationHint.findFirst({
+          where: { id, service: { organizationId } },
+          select: { service: { select } },
+        });
+        return row?.service ?? null;
+      }
+      case 'tag': {
+        const row = await this.prisma.db.tag.findFirst({
+          where,
+          select: { entityId: true, entityType: true },
+        });
+        if (!row) {
+          return null;
+        }
+        const resource = ENTITY_RESOURCES[row.entityType];
+        const taggedOwner = resource
+          ? await this.findOwningProject(
+              organizationId,
+              resource,
+              row.entityId,
+              userId,
+            )
+          : null;
+        // A tag outlives what it was put on, and then no project owns it.
+        return taggedOwner ?? { projectId: null };
+      }
+      case 'llmRecord':
+        return this.prisma.db.lLMPromptResponse.findFirst({ where, select });
+      case 'execution':
+        return this.prisma.db.flowExecution.findFirst({ where, select });
+      case 'notification':
+        return this.prisma.db.notification.findFirst({
+          where: { ...where, userId },
+          select,
+        });
+      case 'integration':
+        return this.prisma.db.integration.findFirst({ where, select });
+      case 'task':
+        return this.prisma.db.task.findFirst({ where, select });
+      case 'designDoc':
+        return this.prisma.db.designDoc.findFirst({ where, select });
+      case 'conversation':
+        return this.prisma.db.conversation.findFirst({ where, select });
+      case 'service':
+        return this.prisma.db.service.findFirst({ where, select });
+      case 'proposal':
+        return this.prisma.db.proposal.findFirst({ where, select });
+      case 'proposalGroup':
+        return this.prisma.db.proposalGroup.findFirst({ where, select });
+      case 'agentSession':
+        return this.prisma.db.agentSession.findFirst({ where, select });
+      case 'report':
+        return this.prisma.db.report.findFirst({ where, select });
+      case 'artifact':
+        return this.prisma.db.artifact.findFirst({ where, select });
+      case 'initiative': {
+        const row = await this.prisma.db.initiative.findFirst({
+          where,
+          select: { originatingProjectId: true },
+        });
+        return row ? { projectId: row.originatingProjectId } : null;
+      }
+      case 'message': {
+        const row = await this.prisma.db.message.findFirst({
+          where: { id, conversation: { organizationId } },
+          select: { projectId: true, conversation: { select } },
+        });
+        if (row && row.projectId !== row.conversation.projectId) {
+          throw new ForbiddenException('Message ownership mismatch');
+        }
+        return row;
+      }
+      case 'validationSession': {
+        const row = await this.prisma.db.validationSession.findFirst({
+          where,
+          select: { task: { select } },
+        });
+        return row?.task ?? null;
+      }
+    }
   }
 }

@@ -95,9 +95,12 @@ describe('ProposalGroupToolsProvider', () => {
         makeRequest(),
       ),
     ).resolves.toEqual(snapshot());
-    expect(authoring.start).toHaveBeenCalledWith(ORGANIZATION_ID, PROJECT_ID, {
-      originatingConversationId: undefined,
-    });
+    expect(authoring.start).toHaveBeenCalledWith(
+      ORGANIZATION_ID,
+      PROJECT_ID,
+      makeRequest().user.userId,
+      { originatingConversationId: undefined },
+    );
   });
 
   it('rejects a supplied conversation outside the authenticated MCP context', async () => {
@@ -181,6 +184,7 @@ describe('ProposalGroupToolsProvider', () => {
       PROJECT_ID,
       GROUP_ID,
       MEMBER_ID,
+      makeRequest().user.userId,
       { expectedRevision: 4, prerequisiteMemberIds: [] },
     );
   });

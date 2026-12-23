@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -21,6 +22,7 @@ import { WorkItemPlanGenerationService } from '../services/plan/work-item-plan-g
 import { SkipTransform } from '../common/decorators/skip-transform.decorator';
 import { PlanSubmissionAdmissionService } from '../services/plan/plan-submission-admission.service';
 
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/work-items/:taskId/plan-generation',
 )

@@ -1,3 +1,9 @@
+import {
+  ProjectChange,
+  type ProjectRef,
+  toRef,
+} from '../auth/project-operation';
+import type { Request } from 'express';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -83,6 +89,17 @@ const INITIATIVE_SECTION_KEYS = [
 
 type WorkItemSectionKey = (typeof INITIATIVE_SECTION_KEYS)[number];
 
+/** The handlers refuse any other entity type. */
+function refinedItem({ params }: Request): ProjectRef[] {
+  switch (params.entityType) {
+    case 'task':
+    case 'initiative':
+      return toRef(params.entityType, 'entityId', params.entityId);
+    default:
+      return [];
+  }
+}
+
 /**
  * Unified Work Item Refinement Controller
  *
@@ -91,6 +108,7 @@ type WorkItemSectionKey = (typeof INITIATIVE_SECTION_KEYS)[number];
  *
  * URL Pattern: /api/v1/organizations/:organizationId/projects/:projectId/work-items/:entityType/:entityId/refinement
  */
+@ProjectChange({ in: [refinedItem] })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/work-items/:entityType/:entityId/refinement',
 )

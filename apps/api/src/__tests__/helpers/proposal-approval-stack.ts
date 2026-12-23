@@ -1,8 +1,12 @@
 import type { AgentEdgeClientService } from '../../services/agent-edge-client.service';
 import { DomainEventPublisher } from '../../core/events/domain-event-publisher';
 import { OutboxStore } from '../../services/outbox-store.service';
+import { ProjectAccessService } from '../../auth/services/project-access.service';
 import { PendingEdgeService } from '../../services/proposal/pending-edge.service';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { ProjectApprovalPolicyService } from '../../services/proposal/project-approval-policy.service';
+import { ProjectApprovalPolicyStore } from '../../services/proposal/project-approval-policy.store';
+import { ProjectApprovalPolicyValidation } from '../../services/proposal/project-approval-policy.validation';
 import { ProposalApprovalService } from '../../services/proposal/proposal-approval.service';
 import { ProposalReconciliationAdapterService } from '../../services/proposal/proposal-reconciliation-adapter.service';
 import { ProposalReconciliationGroupService } from '../../services/proposal/proposal-reconciliation-group.service';
@@ -15,7 +19,6 @@ import { WorkItemChangeSetProjectorService } from '../../services/proposal/work-
 import { WorkItemGraphParticipationComposer } from '../../services/tasks/work-item-graph-participation';
 import { WorkItemParentageValidator } from '../../services/tasks/work-item-parentage-validator.service';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
-import { createTestProjectApprovalPolicyService } from '../../utils/testUtils';
 
 /**
  * Proposal creation and approval over a real database. Graph is the one
@@ -28,6 +31,7 @@ export async function createProposalApprovalStack(
   tasks: TaskService;
   proposals: ProposalService;
   approval: ProposalApprovalService;
+  registry: WorkItemTypeRegistryService;
 }> {
   // Mention lookup is another service; everything but Graph is real.
   const mentions = {
@@ -82,8 +86,11 @@ export async function createProposalApprovalStack(
     pending,
     mentions,
   );
-  const policy = createTestProjectApprovalPolicyService();
-  const access = { assertProjectRole: async () => undefined } as never;
+  const policy = new ProjectApprovalPolicyService(
+    new ProjectApprovalPolicyStore(prisma),
+    new ProjectApprovalPolicyValidation(registry),
+  );
+  const access = new ProjectAccessService(prisma);
   const approval = new ProposalApprovalService(
     prisma,
     events,
@@ -114,5 +121,5 @@ export async function createProposalApprovalStack(
     reconciliation,
     new ProposalReconciliationGroupService(prisma, modules),
   );
-  return { tasks, proposals, approval };
+  return { tasks, proposals, approval, registry };
 }

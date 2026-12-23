@@ -1,3 +1,4 @@
+import { ProjectAccessService } from 'src/auth/services/project-access.service';
 import { lockReconciliationReplacement } from './proposal-reconciliation-group.service';
 import {
   BadRequestException,
@@ -63,6 +64,7 @@ export class ProposalGroupFinalizationService {
     private readonly proposalGroupService: ProposalGroupService,
     private readonly moduleRef: ModuleRef,
     private readonly projectApprovalPolicyService: ProjectApprovalPolicyService,
+    private readonly projectAccess: ProjectAccessService,
     @Optional()
     private readonly lifecycleEvents?: ProposalGroupLifecycleEventService,
     @Optional()
@@ -88,6 +90,11 @@ export class ProposalGroupFinalizationService {
     requestor: AuthenticatedUser,
     dto: FinalizeProposalGroupRequest,
   ): Promise<ProposalGroupFinalizationResult> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      requestor.userId,
+      'proposeChanges',
+    );
     this.logger.log('Finalizing hidden proposal group', {
       organizationId,
       projectId,

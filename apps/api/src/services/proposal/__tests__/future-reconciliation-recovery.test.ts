@@ -127,6 +127,7 @@ function fixture(outcome = 'STAGED') {
   const service = Object.create(ProposalService.prototype) as ProposalService;
   Object.assign(service, {
     prisma: { db: tx },
+    projectAccess: { assertProjectRole: jest.fn() },
     logger: { log: jest.fn(), debug: jest.fn(), warn: jest.fn() },
   });
   return { tx, owner, service };

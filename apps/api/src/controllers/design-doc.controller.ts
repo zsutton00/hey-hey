@@ -1,3 +1,13 @@
+import type { Request } from 'express';
+import {
+  ProjectChange,
+  type ProjectRef,
+  bodyOf,
+  firstNamed,
+  fromBody,
+  fromParam,
+} from '../auth/project-operation';
+import { entityRef } from '../auth/services/project-resource-access.service';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
@@ -23,7 +33,6 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OrganizationGuard } from '../auth/guards/organization.guard';
 import {
@@ -49,6 +58,12 @@ import {
 import { CreateDesignDocLinkDto } from '@hey-hey/contracts/api/models';
 import { DesignDocLinkResponseDto } from '@hey-hey/contracts/api/models';
 
+function parentEntity(request: Request): ProjectRef[] {
+  const { parentEntityType, parentEntityId } = bodyOf(request);
+  return entityRef(parentEntityType, parentEntityId);
+}
+
+@ProjectChange({ in: [fromParam('designDoc', 'designDocId')] })
 @Controller('api/v1/organizations/:organizationId/design-docs')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @ApiTags('Design Docs')
@@ -183,6 +198,9 @@ export class DesignDocController {
     });
   }
 
+  @ProjectChange({
+    in: [firstNamed(fromBody('project', 'projectId'), parentEntity)],
+  })
   @Post()
   @ApiOperation({ summary: 'Create a design document' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -222,6 +240,12 @@ export class DesignDocController {
     return designDoc;
   }
 
+  @ProjectChange({
+    in: [
+      fromParam('designDoc', 'designDocId'),
+      fromBody('project', 'projectId'),
+    ],
+  })
   @Patch(':designDocId')
   @ApiOperation({ summary: 'Update a design document' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })

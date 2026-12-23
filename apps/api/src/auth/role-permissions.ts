@@ -5,8 +5,25 @@ type CapabilityRoles = {
   readonly organization?: readonly OrganizationRole[];
 };
 
-/** The one place that decides which roles may perform an administrative action. */
+/** Everyone who works on a project. A VIEWER only reads it. */
+const CONTRIBUTORS = [
+  ProjectRole.OWNER,
+  ProjectRole.ARCHITECT,
+  ProjectRole.MEMBER,
+] as const;
+
+/**
+ * The one place that decides which roles may perform an action. Reading is not
+ * listed: every project role can read.
+ */
 export const ROLE_PERMISSIONS = {
+  changeProjectContent: { project: CONTRIBUTORS },
+  proposeChanges: { project: CONTRIBUTORS },
+  approveProposals: { project: CONTRIBUTORS },
+  runAgentSessions: { project: CONTRIBUTORS },
+  manageServiceLifecycle: {
+    project: [ProjectRole.OWNER, ProjectRole.ARCHITECT],
+  },
   manageApprovalPolicy: { project: [ProjectRole.OWNER, ProjectRole.ARCHITECT] },
   updateProject: { project: [ProjectRole.OWNER, ProjectRole.ARCHITECT] },
   deleteProject: { project: [ProjectRole.OWNER] },

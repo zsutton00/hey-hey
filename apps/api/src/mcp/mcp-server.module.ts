@@ -4,7 +4,9 @@ import {
   NestModule,
   UseGuards,
 } from '@nestjs/common';
+import { DiscoveryModule } from '@nestjs/core';
 import { McpModule, McpTransportType } from '@rekog/mcp-nest';
+import { AgentToolProjectRoleGate } from './agent-tool-project-role.gate';
 import { McpRequestLoggingMiddleware } from './middleware/mcp-request-logging.middleware';
 import { Public } from '../auth/decorators/public.decorator';
 import { OptionalAuthGuard } from '../auth/guards/optional-auth.guard';
@@ -58,12 +60,14 @@ import {
       transport: [McpTransportType.SSE, McpTransportType.STREAMABLE_HTTP],
       decorators: [Public(), UseGuards(OptionalAuthGuard)],
     }),
+    DiscoveryModule,
     ServiceModule,
     AuthModule,
     ExternalRecordsApiModule,
   ],
   controllers: [McpHealthController, McpCatalogController],
   providers: [
+    AgentToolProjectRoleGate,
     McpHealthService,
     SearchCacheService,
     SearchReceiptStore,

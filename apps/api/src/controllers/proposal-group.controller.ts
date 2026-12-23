@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import {
   ProjectAccessGuard,
   ProjectResourceId,
@@ -38,6 +39,7 @@ import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @ProjectResourceId('proposalGroup')
+@ProjectChange({ capability: 'approveProposals' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/proposal-groups',
 )

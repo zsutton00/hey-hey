@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -21,6 +22,7 @@ import { parseWorkItemExecutionStateBatchRequest } from 'src/services/work-item-
 import { WorkItemExecutionStateService } from 'src/services/work-item-execution-state/work-item-execution-state.service';
 
 @ApiTags('Tasks')
+@NotProjectChange('read')
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/work-items',
 )

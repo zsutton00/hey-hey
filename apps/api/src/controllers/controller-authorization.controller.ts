@@ -1,3 +1,4 @@
+import { ProjectChange, bodyOf, isRecord } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -22,6 +23,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OrganizationGuard } from '../auth/guards/organization.guard';
 import { ControllerBindingOriginGuard } from '../common/guards/controller-binding-origin.guard';
 import {
+  HostActionCategory,
   PrepareControllerAuthorizationRequestDto,
   PrepareControllerAuthorizationResponseDto,
   ResolveControllerAuthorizationRequestDto,
@@ -37,6 +39,23 @@ import {
 import { OrganizationId, ProjectId, UserId } from '../types';
 import type { Request, Response } from 'express';
 
+/** Asking a paired computer to show its state changes nothing in the project. */
+function isHostRead(action: unknown): boolean {
+  return (
+    isRecord(action) && action.actionCategory === HostActionCategory.CliRead
+  );
+}
+
+function requestsHostRead(request: Request): boolean {
+  return isHostRead(bodyOf(request).action);
+}
+
+/** The service refuses an intent that differs from the authorization it stored. */
+function submitsHostRead(request: Request): boolean {
+  const { assertion } = bodyOf(request);
+  return isRecord(assertion) && isHostRead(assertion.intent);
+}
+
 @ApiTags('Controller Authorization')
 @ApiBearerAuth()
 @UseGuards(
@@ -45,6 +64,7 @@ import type { Request, Response } from 'express';
   ProjectAccessGuard,
   ControllerBindingOriginGuard,
 )
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/controller-authorizations',
 )
@@ -54,6 +74,7 @@ export class ControllerAuthorizationController {
     private readonly controllerBindingCookieService: ControllerBindingCookieService,
   ) {}
 
+  @ProjectChange({ capability: 'runAgentSessions', readWhen: requestsHostRead })
   @Post('resolve')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resolve matching active controller authorization' })
@@ -75,6 +96,7 @@ export class ControllerAuthorizationController {
     });
   }
 
+  @ProjectChange({ capability: 'runAgentSessions', readWhen: requestsHostRead })
   @Post('prepare')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Prepare one exact controller authorization' })
@@ -96,6 +118,7 @@ export class ControllerAuthorizationController {
     });
   }
 
+  @ProjectChange({ capability: 'runAgentSessions', readWhen: submitsHostRead })
   @Post('submit')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Submit one controller-authorized host action' })
