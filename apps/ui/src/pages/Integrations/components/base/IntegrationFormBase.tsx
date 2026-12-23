@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, TextField, Typography } from "@mui/material";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface IntegrationFormBaseProps {
   name: string;
@@ -22,6 +23,9 @@ export const IntegrationFormBase: React.FC<IntegrationFormBaseProps> = ({
   descriptionLabel = "Description",
   descriptionPlaceholder = "Optional description of this integration",
 }) => {
+  const { changeContent } = useProjectAccess();
+  const slotProps = { input: { readOnly: !changeContent } };
+
   return (
     <Box>
       <Typography variant="h6" sx={{ mb: 2 }}>
@@ -36,6 +40,7 @@ export const IntegrationFormBase: React.FC<IntegrationFormBaseProps> = ({
         required
         sx={{ mb: 2 }}
         placeholder={namePlaceholder}
+        slotProps={slotProps}
       />
 
       <TextField
@@ -46,6 +51,7 @@ export const IntegrationFormBase: React.FC<IntegrationFormBaseProps> = ({
         multiline
         rows={2}
         placeholder={descriptionPlaceholder}
+        slotProps={slotProps}
       />
     </Box>
   );

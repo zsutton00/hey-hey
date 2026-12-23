@@ -5,6 +5,7 @@ import { log } from "../../utils/logger";
 import type { StartedSession } from "../FollowOnSession/StartedSessions";
 import { useReviewFindingSessions } from "./reviewFindingSessions";
 import { useReviewedSession } from "./useReviewedSession";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface SelectedFinding {
   position: number;
@@ -74,6 +75,7 @@ const ConfirmedOffer: React.FC<{
   modal: ModalContextValue;
   children: Children;
 }> = ({ report, source, modal, children }) => {
+  const { startAgentSessions } = useProjectAccess();
   const reviewed = useReviewedSession(source);
   const { sessionsFor } = useReviewFindingSessions({
     ...source,
@@ -82,7 +84,7 @@ const ConfirmedOffer: React.FC<{
 
   return children({
     startSession:
-      reviewed.status === "ready"
+      startAgentSessions && reviewed.status === "ready"
         ? ({ position, markdown }) =>
             modal.openModal({
               type: "reviewFinding",

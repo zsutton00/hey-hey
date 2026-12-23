@@ -3,6 +3,7 @@ import { CapsuleAction } from "@hey-hey/ui-common/components";
 import ReadyIcon from "@mui/icons-material/CheckCircleOutline";
 import { WorkStatus, type InitiativeResponseDto } from "@hey-hey/contracts/api";
 import { useCallback, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const SET_READY_LABELS = {
   "set-ready": "To Backlog",
@@ -25,6 +26,7 @@ export const SetReadyActionCapsule = ({
   onStatusChange: (status: TaskResponseDto["status"]) => Promise<void>;
   disabled?: boolean;
 }) => {
+  const { changeContent } = useProjectAccess();
   const [isUpdating, setIsUpdating] = useState(false);
   const transition = (() => {
     switch (initiative.status) {
@@ -60,7 +62,7 @@ export const SetReadyActionCapsule = ({
     }
   }, [onStatusChange, transition]);
 
-  if (!transition) {
+  if (!transition || !changeContent) {
     return null;
   }
 

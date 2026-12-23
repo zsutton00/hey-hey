@@ -56,6 +56,7 @@ import {
   isProjectAssistantEnabled,
   runHandlerOf,
 } from "./evalRunView";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const TICK_MS = 1000;
 
@@ -142,6 +143,7 @@ const NotStartedPanel: React.FC<NotStartedPanelProps> = ({
   isStarting,
   onStart,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const machine = useEvalRunMachine(organizationId, projectId);
   return (
@@ -163,26 +165,31 @@ const NotStartedPanel: React.FC<NotStartedPanelProps> = ({
           {startError}
         </Alert>
       )}
-      <Box
-        sx={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 2,
-          alignItems: "flex-end",
-          justifyContent: "space-between",
-        }}
-      >
-        <EvalRunMachinePicker machine={machine} testIdPrefix="eval-run-start" />
-        <Button
-          variant="contained"
-          startIcon={<PlayArrowIcon />}
-          disabled={isStarting || !machine.machineId}
-          onClick={() => onStart(machine.machineId)}
-          data-testid="eval-run-start-recorded"
+      {startAgentSessions && (
+        <Box
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 2,
+            alignItems: "flex-end",
+            justifyContent: "space-between",
+          }}
         >
-          {t("eval.run.page.start")}
-        </Button>
-      </Box>
+          <EvalRunMachinePicker
+            machine={machine}
+            testIdPrefix="eval-run-start"
+          />
+          <Button
+            variant="contained"
+            startIcon={<PlayArrowIcon />}
+            disabled={isStarting || !machine.machineId}
+            onClick={() => onStart(machine.machineId)}
+            data-testid="eval-run-start-recorded"
+          >
+            {t("eval.run.page.start")}
+          </Button>
+        </Box>
+      )}
     </Box>
   );
 };
@@ -202,6 +209,7 @@ const EvalRunView: React.FC<EvalRunViewProps> = ({
   projectId,
   runId,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const location = useLocation();
   const [selectedId, setSelectedId] = useQueryState("attempt", parseAsString);
@@ -357,7 +365,7 @@ const EvalRunView: React.FC<EvalRunViewProps> = ({
             {t("eval.run.page.backgroundHint")}
           </Typography>
         )}
-        {status === EvalRunStatus.Running && (
+        {startAgentSessions && status === EvalRunStatus.Running && (
           <Button
             variant="outlined"
             color="error"

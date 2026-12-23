@@ -43,6 +43,7 @@ import {
   projectCanonicalProposalGroupGraph,
   resolveCanonicalProposalGroupRootDefinition,
 } from "./canonicalProposalGroupGraph";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ProposalGroupReviewProps {
   organizationId: string;
@@ -215,6 +216,7 @@ export const ProposalGroupReviewView: React.FC<
     );
   const approveAllComplete = allMembersApproved || approveAllResultComplete;
   const { blockedMemberIds, blockMember } = useBlockedMembers();
+  const { takePartInApproval } = useProjectAccess();
 
   const review = (
     <Paper
@@ -243,7 +245,8 @@ export const ProposalGroupReviewView: React.FC<
             label="Review uses a fixed snapshot"
             data-testid="proposal-group-review-snapshot"
           />
-          {proposalGroup.lifecycle === ProposalGroupLifecycle.Reviewable ? (
+          {takePartInApproval &&
+          proposalGroup.lifecycle === ProposalGroupLifecycle.Reviewable ? (
             <Button
               variant="contained"
               color="success"

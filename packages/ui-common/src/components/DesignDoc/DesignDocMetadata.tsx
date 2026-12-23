@@ -3,11 +3,12 @@ import type {
   DesignDocStatusByTemplate,
   SupportedDesignDocTemplate,
 } from "../../types/designDocStatus";
+import { useProjectAccess } from "../ProjectAccess";
 import { DesignDocStatusSelector } from "../Selectors/DesignDocStatusSelector";
 import { TagsInput } from "../Selectors/TagsInput";
 
 export interface DesignDocMetadataProps<
-  TTemplate extends SupportedDesignDocTemplate = SupportedDesignDocTemplate
+  TTemplate extends SupportedDesignDocTemplate = SupportedDesignDocTemplate,
 > {
   template: TTemplate;
   // Field values
@@ -26,18 +27,20 @@ export interface DesignDocMetadataProps<
 }
 
 export const DesignDocMetadata = <
-  TTemplate extends SupportedDesignDocTemplate
+  TTemplate extends SupportedDesignDocTemplate,
 >({
   template,
   status,
   tags,
   onStatusChange,
   onTagsChange,
-  disabled = false,
+  disabled: disabledRequested = false,
   showLabels = true,
   showTags = false,
   size = "medium",
 }: DesignDocMetadataProps<TTemplate>) => {
+  const { changeContent } = useProjectAccess();
+  const disabled = disabledRequested || !changeContent;
   const isStatusReadOnly =
     status?.startsWith("GENERATING_") || status?.startsWith("ADR_GENERATING_");
 

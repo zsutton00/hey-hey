@@ -8,10 +8,12 @@ import { useScratchpad } from "./useScratchpad";
 import { usePathService } from "../../contexts";
 import { useUserIdentity } from "../../hooks/useUserIdentity";
 import type { CapsuleActionRegistration } from "../ActionsCapsule/types";
+import { useProjectAccess } from "../ProjectAccess";
 
 export const useScratchpadCapsuleAction =
   (): CapsuleActionRegistration | null => {
     const { items } = useScratchpad();
+    const { startAgentSessions } = useProjectAccess();
     const location = useLocation();
     const userIdentity = useUserIdentity();
     const pathService = usePathService();
@@ -25,7 +27,7 @@ export const useScratchpadCapsuleAction =
       () => (
         <Box>
           <ScratchpadPage />
-          {scratchpadPath && (
+          {scratchpadPath && startAgentSessions && (
             <Box sx={{ mt: 2, display: "flex", justifyContent: "flex-end" }}>
               <Button
                 size="small"
@@ -39,7 +41,7 @@ export const useScratchpadCapsuleAction =
           )}
         </Box>
       ),
-      [scratchpadPath]
+      [scratchpadPath, startAgentSessions],
     );
 
     if (items.length === 0) return null;

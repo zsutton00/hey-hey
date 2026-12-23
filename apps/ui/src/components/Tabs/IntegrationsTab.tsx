@@ -36,6 +36,8 @@ import {
 import { useQueryState } from "nuqs";
 import { CreateIntegrationDialog } from "../../pages/Integrations/components/CreateIntegrationDialog";
 import { EditIntegrationDialog } from "../../pages/Integrations/components/EditIntegrationDialog";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
+import { useTranslation } from "react-i18next";
 
 interface IntegrationsData {
   integrations: IntegrationResponseDto[];
@@ -54,6 +56,8 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
   organizationId,
   projectId,
 }) => {
+  const { changeContent } = useProjectAccess();
+  const { t } = useTranslation();
   // Dialog state management
   const [
     isCreateDialogOpen,
@@ -229,14 +233,16 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
               </Typography>
             </Box>
           </Stack>
-          <Button
-            variant="contained"
-            color="actionable"
-            onClick={() => handleAddIntegration("GITHUB")}
-            size="small"
-          >
-            Add Integration
-          </Button>
+          {changeContent && (
+            <Button
+              variant="contained"
+              color="actionable"
+              onClick={() => handleAddIntegration("GITHUB")}
+              size="small"
+            >
+              Add Integration
+            </Button>
+          )}
         </Stack>
       </Box>
     );
@@ -342,6 +348,10 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
                           View / Manage
                         </Button>
                       </Box>
+                    ) : !changeContent ? (
+                      <Typography variant="body2" color="text.secondary">
+                        {t("integrations.notConnected", "Not connected")}
+                      </Typography>
                     ) : availableIntegration.type === "GITHUB" ? (
                       <GitHubAppConnect
                         organizationId={organizationId}
@@ -386,7 +396,7 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
       </Stack>
 
       {/* Dialogs */}
-      {githubSetup && (
+      {changeContent && githubSetup && (
         <GitHubAppSetupDialog
           organizationId={organizationId}
           projectId={projectId}

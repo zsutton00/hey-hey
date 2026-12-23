@@ -48,6 +48,7 @@ import { helpImageUrlTransform } from "./helpContentSource";
 import { SHOW_ME_HOW_ENABLED } from "./helpFeatureFlags";
 import { useGuidedWalkthroughControls } from "../GuidedWalkthrough";
 import { buildGuidedFirstStepsWalkthrough } from "./buildGuidedFirstStepsWalkthrough";
+import { useProjectAccess } from "../ProjectAccess";
 
 const renderTemplatedSummary = (
   templated: HelpScenarioTemplatedCopy,
@@ -421,8 +422,14 @@ export const HelpScenarioCard: React.FC<HelpScenarioCardProps> = ({
 }) => {
   const help = useOptionalHelp();
   const { t } = useTranslation();
+  const { startAgentSessions } = useProjectAccess();
   const desktop = useDesktopBridgePresentation();
   const routing = help?.routing ?? null;
+  // The only action on offer imports a repository, which starts a session.
+  const callToAction =
+    scenario.callToAction?.kind === "action" && !startAgentSessions
+      ? undefined
+      : scenario.callToAction;
   const checkpoints = scenario.checkpoints ?? [];
   const hasCheckpoints = checkpoints.length > 0;
   const [demoOpen, setDemoOpen, demoOpenOwnerKey] = useModalState(false);
@@ -466,10 +473,8 @@ export const HelpScenarioCard: React.FC<HelpScenarioCardProps> = ({
           steps={featureNextSteps ?? []}
         />
       ) : null}
-      {scenario.callToAction ? (
-        <Box>
-          {renderCta(scenario.callToAction, routing, help?.actions ?? null)}
-        </Box>
+      {callToAction ? (
+        <Box>{renderCta(callToAction, routing, help?.actions ?? null)}</Box>
       ) : null}
       {scenario.instructions && scenario.instructions.length > 0 ? (
         <Box

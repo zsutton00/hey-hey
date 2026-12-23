@@ -13,6 +13,7 @@ import type {
   ConversationResponseTarget,
   ResponseTargetChangeHandler,
 } from "../Conversation/Components/conversationFormTypes";
+import { useProjectAccess } from "../ProjectAccess";
 import { DataStateBoundary } from "../shared/DataStateBoundary";
 import { SharedLoading } from "../shared/SharedLoading";
 import type { ConversationPreviewInput } from "../../types/conversation";
@@ -212,7 +213,7 @@ const AgentConversationViewInner = ({
   preview,
   hideComposer = false,
   composerPolicy = "always",
-  readOnly = false,
+  readOnly: readOnlyRequested = false,
   sessionResumability = "resumable",
   scrollable = false,
   onProposalsAccepted,
@@ -224,6 +225,8 @@ const AgentConversationViewInner = ({
   attachedAgent,
 }: AgentConversationViewProps) => {
   const { t } = useTranslation();
+  const { startAgentSessions } = useProjectAccess();
+  const readOnly = readOnlyRequested || !startAgentSessions;
   const currentDraftRef = useRef("");
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const focusComposer = useCallback(() => {

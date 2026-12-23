@@ -50,6 +50,7 @@ import {
 } from "../../Conversation/hooks/useSuggestionDecisions";
 import { DiffRenderer } from "../../SuggestedContent/DiffRenderer";
 import type { FieldComponentProps } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 type LegacyStructuredResponseContainer = {
   response?: string;
@@ -1334,6 +1335,7 @@ const ArtifactSuggestionCard: React.FC<ArtifactSuggestionCardProps> = ({
   organizationId,
   activeTask,
 }) => {
+  const { changeContent } = useProjectAccess();
   const isDesignDocSuggestion = suggestion.kind === "design_doc_revision";
   const designDocQuery = useDesignDoc(
     organizationId,
@@ -1577,7 +1579,7 @@ const ArtifactSuggestionCard: React.FC<ArtifactSuggestionCardProps> = ({
           </Stack>
         ))}
 
-        {canSelect ? (
+        {canSelect && changeContent ? (
           <Box
             sx={{ pt: 0.5, display: "flex", justifyContent: "flex-start" }}
             data-testid={`final-assessment-artifact-update-controls-${String(
@@ -1631,6 +1633,7 @@ const ArtifactSuggestionCard: React.FC<ArtifactSuggestionCardProps> = ({
 export const FinalAssessmentStructuredField: React.FC<
   FinalAssessmentStructuredFieldProps
 > = ({ config, value, disabled: _disabled = false, context }) => {
+  const { changeContent } = useProjectAccess();
   const { suggestionDecisions } = useConversationContext();
   const pathService = usePathService();
 
@@ -2240,17 +2243,19 @@ export const FinalAssessmentStructuredField: React.FC<
 
             {isV2Response && actionableSuggestions.length > 0 ? (
               <Stack spacing={1} sx={{ pt: 0.5 }}>
-                <Button
-                  type="button"
-                  variant="contained"
-                  onClick={() => {
-                    void handleApplyUpdates();
-                  }}
-                  disabled={!hasSelectedPendingSuggestions || isLocked}
-                  data-testid="final-assessment-apply-updates-button"
-                >
-                  {isApplying ? "Applying updates..." : "Apply Updates"}
-                </Button>
+                {changeContent && (
+                  <Button
+                    type="button"
+                    variant="contained"
+                    onClick={() => {
+                      void handleApplyUpdates();
+                    }}
+                    disabled={!hasSelectedPendingSuggestions || isLocked}
+                    data-testid="final-assessment-apply-updates-button"
+                  >
+                    {isApplying ? "Applying updates..." : "Apply Updates"}
+                  </Button>
+                )}
 
                 {applySummary ? (
                   <Alert

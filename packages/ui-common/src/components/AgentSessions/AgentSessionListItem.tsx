@@ -38,6 +38,7 @@ import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { logger } from "../../utils/logger";
 import { RenderErrorBoundary } from "../shared/RenderErrorBoundary";
 import { EntityConversationTitle } from "./EntityConversationTitle";
+import { useProjectAccess } from "../ProjectAccess";
 
 export type AgentSessionListItemVariant = "coding" | "conversations";
 
@@ -295,6 +296,7 @@ export const AgentSessionListItem: React.FC<AgentSessionListItemProps> = ({
   projectId,
   variant,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { agentSession, lastMessage, reports, services } = item;
   const client = getProjectGraphQLClient(useApolloClient(), {
     organizationId: agentSession.organizationId,
@@ -396,7 +398,7 @@ export const AgentSessionListItem: React.FC<AgentSessionListItemProps> = ({
           tags={isCoding ? undefined : [...new Set(contextTags)]}
           titleStatusLayout="row"
           onDelete={
-            onDeleteSession
+            onDeleteSession && startAgentSessions
               ? () => {
                   void onDeleteSession();
                 }

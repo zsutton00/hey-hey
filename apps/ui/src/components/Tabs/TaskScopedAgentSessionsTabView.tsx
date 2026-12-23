@@ -26,6 +26,7 @@ import {
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { TabContainer } from "./TabContainer";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface TaskScopedAgentSessionsTabViewProps {
   // identifiers
@@ -93,6 +94,7 @@ export const TaskScopedAgentSessionsTabView: React.FC<
   buildSessionPath,
   onDeleteSession,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
 
   const defaultEmptyMessage = t(
@@ -138,28 +140,30 @@ export const TaskScopedAgentSessionsTabView: React.FC<
     <TabContainer>
       <Stack spacing={2}>
         <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}>
-          <EntityActionButton
-            data-testid="task-agent-sessions-start-new-session-button"
-            data-demo-target={MINI_DEMO_TARGETS.startNewSessionButton}
-            variant="contained"
-            verb="start"
-            noun={TERMS.AgentSession}
-            entityType="agent_session"
-            loading={isCreatingNew || isUpdatingTaskStatus}
-            loadingLabel={
-              isUpdatingTaskStatus
-                ? t("common.updating", "Updating...")
-                : t("common.creating", "Creating...")
-            }
-            onClick={onStartNewSession}
-            disabled={
-              isCreatingNew ||
-              isUpdatingTaskStatus ||
-              !organizationId ||
-              !projectId ||
-              !taskId
-            }
-          />
+          {startAgentSessions && (
+            <EntityActionButton
+              data-testid="task-agent-sessions-start-new-session-button"
+              data-demo-target={MINI_DEMO_TARGETS.startNewSessionButton}
+              variant="contained"
+              verb="start"
+              noun={TERMS.AgentSession}
+              entityType="agent_session"
+              loading={isCreatingNew || isUpdatingTaskStatus}
+              loadingLabel={
+                isUpdatingTaskStatus
+                  ? t("common.updating", "Updating...")
+                  : t("common.creating", "Creating...")
+              }
+              onClick={onStartNewSession}
+              disabled={
+                isCreatingNew ||
+                isUpdatingTaskStatus ||
+                !organizationId ||
+                !projectId ||
+                !taskId
+              }
+            />
+          )}
         </Stack>
 
         <Dialog
@@ -277,7 +281,9 @@ export const TaskScopedAgentSessionsTabView: React.FC<
                       presentation="icon"
                     />
                   }
-                  onDelete={onDeleteSession(session.id)}
+                  onDelete={
+                    startAgentSessions ? onDeleteSession(session.id) : undefined
+                  }
                 />
               );
             }}

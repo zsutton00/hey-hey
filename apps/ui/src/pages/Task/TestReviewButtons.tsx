@@ -2,6 +2,7 @@ import { Button, Stack } from "@mui/material";
 import type { TestRunFreshness } from "@hey-hey/ui-common/api";
 import { useTranslation } from "react-i18next";
 import type { LeafTestRunState } from "./useLeafTestRun";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface TestReviewButtonsProps {
   run: LeafTestRunState;
@@ -11,9 +12,10 @@ interface TestReviewButtonsProps {
 
 /** Update Test or It still holds, for a Test whose checked items changed. */
 export function TestReviewButtons({ run, comparison }: TestReviewButtonsProps) {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
 
-  if (comparison.changedItems.length === 0) {
+  if (!changeContent || comparison.changedItems.length === 0) {
     return null;
   }
 

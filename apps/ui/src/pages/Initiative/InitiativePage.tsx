@@ -86,6 +86,7 @@ import { tabTransitionVariants } from "../../utils/routeTransitions";
 import { getStatusColor, isTaskRefining } from "../../utils/statusUtils";
 import { SetReadyActionCapsule } from "./SetReadyActionCapsule";
 import { CreateInitiativePlanActionCapsule } from "./CreateInitiativePlanActionCapsule";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface InitiativePageProps {
   organizationId: string;
@@ -105,6 +106,7 @@ export const InitiativePage: React.FC<InitiativePageProps> = ({
   initiativeId,
   preview = false,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const navigate = useNavigate();
   const { isPlatformAdmin } = usePlatformAdminAccess();
 
@@ -123,7 +125,9 @@ export const InitiativePage: React.FC<InitiativePageProps> = ({
   ] = useModalState(false);
 
   // Edit mode state management
-  const [isEditing, setIsEditing] = useState<boolean | null>(null);
+  const [isEditingRequested, setIsEditing] = useState<boolean | null>(null);
+  // Someone who can't change the item reads it, even from an ?editing link.
+  const isEditing = changeContent ? isEditingRequested : false;
   const previousRefiningStateRef = useRef<boolean | null>(null);
 
   // Tab state management
@@ -571,20 +575,23 @@ export const InitiativePage: React.FC<InitiativePageProps> = ({
         }}
       >
         <CanonicalPageBoundary composition={pageComposition}>
-          {activeTab === "initiative" && !isEditing && !isRefining && (
-            <CapsuleAction
-              id="edit-initiative"
-              label={t("common.edit", "Edit")}
-              icon={EditIcon}
-              behavior="click"
-              actionGroup="page"
-              tier="page"
-              order={100}
-              onClick={handleEdit}
-              disabled={isLoading}
-              iconStyle={{ backgroundColor: "#2563EB", color: "#fff" }}
-            />
-          )}
+          {changeContent &&
+            activeTab === "initiative" &&
+            !isEditing &&
+            !isRefining && (
+              <CapsuleAction
+                id="edit-initiative"
+                label={t("common.edit", "Edit")}
+                icon={EditIcon}
+                behavior="click"
+                actionGroup="page"
+                tier="page"
+                order={100}
+                onClick={handleEdit}
+                disabled={isLoading}
+                iconStyle={{ backgroundColor: "#2563EB", color: "#fff" }}
+              />
+            )}
           <SetReadyActionCapsule
             initiative={initiative}
             onStatusChange={handleStatusChange}
@@ -878,37 +885,40 @@ export const InitiativePage: React.FC<InitiativePageProps> = ({
                   <AdminTab
                     metadataItems={adminMetadataItems}
                     actions={
-                      <Button
-                        startIcon={<ArchiveIcon />}
-                        onClick={handleArchiveClick}
-                        variant="outlined"
-                        disabled={isArchived}
-                        size="small"
-                      >
-                        Archive{isArchived ? "d" : ""}
-                      </Button>
+                      changeContent ? (
+                        <Button
+                          startIcon={<ArchiveIcon />}
+                          onClick={handleArchiveClick}
+                          variant="outlined"
+                          disabled={isArchived}
+                          size="small"
+                        >
+                          Archive{isArchived ? "d" : ""}
+                        </Button>
+                      ) : undefined
                     }
                   />
                 </motion.div>
               )}
             </AnimatePresence>
 
-            {initiative?.status === WorkStatus.Active && (
-              <CapsuleAction
-                id={taskGenerationAction.actionId}
-                label={t(taskGenerationAction.label)}
-                icon={TasksIcon}
-                inProgress={taskGenerationAction.inProgress}
-                renderContent={taskGenerationAction.renderContent}
-                title={t(taskGenerationAction.title)}
-                behavior="expand"
-                tier="page"
-                order={1}
-                menuItems={taskGenerationAction.menuItems}
-                resumable={taskGenerationAction.resumable}
-                expandable={taskGenerationAction.expandable}
-              />
-            )}
+            {initiative?.status === WorkStatus.Active &&
+              (startAgentSessions || taskGenerationAction.inProgress) && (
+                <CapsuleAction
+                  id={taskGenerationAction.actionId}
+                  label={t(taskGenerationAction.label)}
+                  icon={TasksIcon}
+                  inProgress={taskGenerationAction.inProgress}
+                  renderContent={taskGenerationAction.renderContent}
+                  title={t(taskGenerationAction.title)}
+                  behavior="expand"
+                  tier="page"
+                  order={1}
+                  menuItems={taskGenerationAction.menuItems}
+                  resumable={taskGenerationAction.resumable}
+                  expandable={taskGenerationAction.expandable}
+                />
+              )}
 
             {/* New Task Modal */}
             <ModalWorkOwner.Provider value={isNewTaskModalOpenOwnerKey}>

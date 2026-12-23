@@ -64,8 +64,10 @@ import { NewTaskModal, type NewTaskFormData } from "../../components/Tasks";
 import { tabTransitionVariants } from "../../utils/routeTransitions";
 import { ServiceLifecycleControl } from "./ServiceLifecycleConfirmDialog";
 import { ServiceSessionLaunchButton } from "./ServiceSessionLaunchButton";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export const ServicePage: React.FC = () => {
+  const { changeContent } = useProjectAccess();
   const { projectId, serviceId } = useParams<{
     projectId: string;
     serviceId: string;
@@ -332,7 +334,7 @@ export const ServicePage: React.FC = () => {
         },
       }}
     >
-      {activeTab === "overview" && !isEditingDescription && (
+      {changeContent && activeTab === "overview" && !isEditingDescription && (
         <CapsuleAction
           id="edit-service-description"
           label="Edit"

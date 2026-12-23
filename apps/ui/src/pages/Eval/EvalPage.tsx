@@ -54,6 +54,7 @@ import {
   selectResolvedWorkItemSections,
   WORK_ITEM_TYPE_KEYS,
 } from "../../types/workItemTypes";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface EvalPageProps {
   organizationId: string;
@@ -78,6 +79,7 @@ export const EvalPage: React.FC<EvalPageProps> = ({
   projectId,
   task,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { isPlatformAdmin } = usePlatformAdminAccess();
@@ -187,16 +189,18 @@ export const EvalPage: React.FC<EvalPageProps> = ({
 
   return (
     <>
-      <CapsuleAction
-        id="run-eval"
-        label={t("eval.page.run")}
-        icon={PlayArrowIcon}
-        actionGroup="page"
-        tier="page"
-        order={1}
-        behavior="click"
-        onClick={handleOpenRunSetup}
-      />
+      {startAgentSessions && (
+        <CapsuleAction
+          id="run-eval"
+          label={t("eval.page.run")}
+          icon={PlayArrowIcon}
+          actionGroup="page"
+          tier="page"
+          order={1}
+          behavior="click"
+          onClick={handleOpenRunSetup}
+        />
+      )}
       <DiscussCapsuleAction
         entityId={evalId}
         entityType={TargetEntityType.Task}
@@ -295,14 +299,16 @@ export const EvalPage: React.FC<EvalPageProps> = ({
           {activeTab === TAB_RUNS && (
             <Box data-testid="eval-runs-tab" sx={{ p: 3 }}>
               <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 2 }}>
-                <Button
-                  variant="contained"
-                  startIcon={<PlayArrowIcon />}
-                  onClick={handleOpenRunSetup}
-                  data-testid="eval-new-run"
-                >
-                  {t("eval.page.runs.new")}
-                </Button>
+                {startAgentSessions && (
+                  <Button
+                    variant="contained"
+                    startIcon={<PlayArrowIcon />}
+                    onClick={handleOpenRunSetup}
+                    data-testid="eval-new-run"
+                  >
+                    {t("eval.page.runs.new")}
+                  </Button>
+                )}
               </Box>
               {runsError ? (
                 <Alert severity="error">{t("eval.page.runs.error")}</Alert>
@@ -357,17 +363,19 @@ export const EvalPage: React.FC<EvalPageProps> = ({
                 archivedAt: task.archivedAt,
               })}
               actions={
-                <Button
-                  startIcon={<DeleteIcon />}
-                  onClick={handleDelete}
-                  variant="outlined"
-                  color="error"
-                  disabled={isDeleting}
-                  size="small"
-                  data-testid="eval-delete-button"
-                >
-                  {t("eval.page.delete")}
-                </Button>
+                changeContent ? (
+                  <Button
+                    startIcon={<DeleteIcon />}
+                    onClick={handleDelete}
+                    variant="outlined"
+                    color="error"
+                    disabled={isDeleting}
+                    size="small"
+                    data-testid="eval-delete-button"
+                  >
+                    {t("eval.page.delete")}
+                  </Button>
+                ) : undefined
               }
             />
           )}

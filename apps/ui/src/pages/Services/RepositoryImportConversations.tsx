@@ -26,6 +26,7 @@ import {
   Typography,
 } from "@mui/material";
 import React, { useMemo, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const REPOSITORY_IMPORT_STATUSES = [
   ConversationStatus.NotStarted,
@@ -227,13 +228,14 @@ interface RepositoryImportConversationRowProps {
 const RepositoryImportConversationRow: React.FC<
   RepositoryImportConversationRowProps
 > = ({ conversation, isDeletePending, onDelete, onOpen }) => {
+  const { startAgentSessions } = useProjectAccess();
   const completed = isCompletedImportConversation(conversation);
 
   return (
     <ListItem
       divider
       secondaryAction={
-        !completed ? (
+        startAgentSessions && !completed ? (
           <IconButton
             aria-label={`Delete ${conversation.title ?? "repository import"}`}
             disabled={isDeletePending}

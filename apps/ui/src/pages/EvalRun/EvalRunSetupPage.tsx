@@ -61,6 +61,7 @@ import {
   type RunSettingsDraft,
   plannedMessageCount,
 } from "./evalRunView";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 /** State the setup page hands the run page when the start did not go through. */
 export interface EvalRunNavigationState {
@@ -597,6 +598,7 @@ const EvalRunSetup: React.FC<EvalRunSetupProps> = ({
 };
 
 export const EvalRunSetupPage: React.FC = () => {
+  const { isReadOnly, startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const identity = useUserIdentity();
   const { projectId = "", evalId = "" } = useParams<{
@@ -622,13 +624,25 @@ export const EvalRunSetupPage: React.FC = () => {
       testId="eval-run-setup-page"
     >
       {(_evalTask, lineage) => (
-        <EvalRunSetup
-          userId={identity?.userId ?? ""}
-          lineage={lineage}
-          organizationId={organizationId}
-          projectId={projectId}
-          evalId={evalId}
-        />
+        <>
+          {startAgentSessions && (
+            <EvalRunSetup
+              userId={identity?.userId ?? ""}
+              lineage={lineage}
+              organizationId={organizationId}
+              projectId={projectId}
+              evalId={evalId}
+            />
+          )}
+          {isReadOnly && (
+            <Alert severity="info" data-testid="eval-run-setup-read-only">
+              {t(
+                "eval.run.setup.readOnly",
+                "Your role in this project can read Eval runs but not start one.",
+              )}
+            </Alert>
+          )}
+        </>
       )}
     </EvalRunLayout>
   );

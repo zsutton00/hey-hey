@@ -24,6 +24,7 @@ import { DiffRenderer, type DiffOperationDecision } from "./DiffRenderer";
 import type { SuggestionDecisionStatus } from "../Conversation/hooks/useSuggestionDecisions";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import type { SecondaryActionConfigWithHandler } from "../LlmForms";
+import { useProjectAccess } from "../ProjectAccess";
 
 /**
  * Union type for content items - supports both ADR sections and Initiative fields
@@ -85,7 +86,7 @@ type ItemOperationDecisions = Record<number, DiffOperationDecision>;
 type DiffReviewDecisionMap = Record<string, ItemOperationDecisions>;
 
 const isDiffReviewDecisionMap = (
-  value: unknown
+  value: unknown,
 ): value is DiffReviewDecisionMap => {
   if (!value || typeof value !== "object") {
     return false;
@@ -97,7 +98,7 @@ const isDiffReviewDecisionMap = (
     }
 
     return Object.values(itemDecisions).every(
-      (decision) => decision === "accepted" || decision === "rejected"
+      (decision) => decision === "accepted" || decision === "rejected",
     );
   });
 };
@@ -106,7 +107,7 @@ const isDiffReviewDecisionMap = (
  * Type guard to check if payload is AdrContentApplyPayload
  */
 const isAdrContentPayload = (
-  payload: unknown
+  payload: unknown,
 ): payload is AdrContentApplyPayload => {
   return (
     payload !== null &&
@@ -121,7 +122,7 @@ const isAdrContentPayload = (
  * Type guard to check if payload is InitiativeContentApplyPayload
  */
 const isInitiativeContentPayload = (
-  payload: unknown
+  payload: unknown,
 ): payload is InitiativeContentApplyPayload => {
   return (
     payload !== null &&
@@ -137,7 +138,7 @@ const isInitiativeContentPayload = (
  * Type guard to check if payload is a content apply payload (ADR or Initiative)
  */
 const isContentApplyPayload = (
-  payload: unknown
+  payload: unknown,
 ): payload is
   | AdrContentApplyPayload
   | InitiativeContentApplyPayload
@@ -145,7 +146,7 @@ const isContentApplyPayload = (
   return (
     isAdrContentPayload(payload as SecondaryActionPayload | null | undefined) ||
     isInitiativeContentPayload(
-      payload as SecondaryActionPayload | null | undefined
+      payload as SecondaryActionPayload | null | undefined,
     ) ||
     isTaskContentApplyPayload(payload)
   );
@@ -174,11 +175,12 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
   suggestionDecision,
   sx = {},
 }) => {
+  const { changeContent } = useProjectAccess();
   const theme = useTheme();
   const [isDismissed, setIsDismissed] = useState(false);
   const [showDiff, setShowDiff] = useLocalStorage(
     "suggested-content-show-diff",
-    defaultShowDiff
+    defaultShowDiff,
   );
   const [diffReviewDecisions, setDiffReviewDecisions] =
     useState<DiffReviewDecisionMap>({});
@@ -261,7 +263,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
 
     localStorage.setItem(
       diffReviewStorageKey,
-      JSON.stringify(diffReviewDecisions)
+      JSON.stringify(diffReviewDecisions),
     );
   }, [
     diffReviewDecisions,
@@ -310,7 +312,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
         return <li {...props}>{processedChildren}</li>;
       },
     }),
-    [theme.palette.primary.main]
+    [theme.palette.primary.main],
   );
 
   // Extract content items from payload - moved here to avoid conditional hook usage
@@ -366,13 +368,13 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
   const getItemDecisionKey = useCallback(
     (item: ContentItem, itemIndex: number): string =>
       `${item.key}:${itemIndex}`,
-    []
+    [],
   );
 
   const getAcceptedOperationIndices = useCallback(
     (
       operations: DiffOperation[],
-      itemDecisions: ItemOperationDecisions | undefined
+      itemDecisions: ItemOperationDecisions | undefined,
     ): Set<number> => {
       const acceptedIndices = new Set<number>();
 
@@ -389,7 +391,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
 
       return acceptedIndices;
     },
-    []
+    [],
   );
 
   const resolveReviewedItem = useCallback(
@@ -407,18 +409,18 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
         diffReviewDecisions[getItemDecisionKey(item, itemIndex)];
       const acceptedOperationIndices = getAcceptedOperationIndices(
         diffResult.operations,
-        itemDecisions
+        itemDecisions,
       );
 
       return {
         ...item,
         content: applyDiffOperations(
           diffResult.operations,
-          acceptedOperationIndices
+          acceptedOperationIndices,
         ),
       };
     },
-    [diffReviewDecisions, getAcceptedOperationIndices, getItemDecisionKey]
+    [diffReviewDecisions, getAcceptedOperationIndices, getItemDecisionKey],
   );
 
   const updateOperationDecision = useCallback(
@@ -426,7 +428,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
       item: ContentItem,
       itemIndex: number,
       operationIndex: number,
-      decision: DiffOperationDecision
+      decision: DiffOperationDecision,
     ): void => {
       const itemDecisionKey = getItemDecisionKey(item, itemIndex);
       setDiffReviewDecisions((currentDecisions) => ({
@@ -437,7 +439,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
         },
       }));
     },
-    [getItemDecisionKey]
+    [getItemDecisionKey],
   );
 
   const isAccepted = suggestionDecision?.accepted === true;
@@ -446,7 +448,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
 
   // Check if any items have oldValue for diff rendering
   const hasOldValues = visibleItems.some(
-    (item) => "oldValue" in item && !!item.oldValue
+    (item) => "oldValue" in item && !!item.oldValue,
   );
   const canShowDiff = enableDiff && hasOldValues && !hasDecision;
   const isInteractiveDiffReviewEnabled =
@@ -470,7 +472,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
   if (!isContentApplyPayload(payload)) {
     console.warn(
       "SuggestedContent: payload is not a content apply payload",
-      payload
+      payload,
     );
     return null;
   }
@@ -648,7 +650,7 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
                     item,
                     index,
                     operationIndex,
-                    decision
+                    decision,
                   );
                 }}
                 operationTestIdPrefix={`suggested-content-diff-operation-item-${index}`}
@@ -781,36 +783,38 @@ export const SuggestedContent: React.FC<SuggestedContentProps> = ({
               {isAccepted ? "Accepted" : "Rejected"}
             </Typography>
           ) : (
-            <ButtonGroup fullWidth variant="outlined" size="medium">
-              <Button
-                onClick={handleAccept}
-                sx={{
-                  backgroundColor: theme.palette.primary.main,
-                  color: theme.palette.primary.contrastText,
-                  "&:hover": {
-                    backgroundColor: theme.palette.primary.dark,
-                  },
-                }}
-                data-testid="suggested-content-accept-button"
-              >
-                Accept
-              </Button>
-              <Button
-                onClick={handleReject}
-                variant="outlined"
-                sx={{
-                  color: theme.palette.text.primary,
-                  borderColor: theme.palette.divider,
-                  "&:hover": {
-                    backgroundColor:
-                      theme.palette.mode === "dark" ? "grey.800" : "grey.100",
-                  },
-                }}
-                data-testid="suggested-content-reject-button"
-              >
-                Reject
-              </Button>
-            </ButtonGroup>
+            changeContent && (
+              <ButtonGroup fullWidth variant="outlined" size="medium">
+                <Button
+                  onClick={handleAccept}
+                  sx={{
+                    backgroundColor: theme.palette.primary.main,
+                    color: theme.palette.primary.contrastText,
+                    "&:hover": {
+                      backgroundColor: theme.palette.primary.dark,
+                    },
+                  }}
+                  data-testid="suggested-content-accept-button"
+                >
+                  Accept
+                </Button>
+                <Button
+                  onClick={handleReject}
+                  variant="outlined"
+                  sx={{
+                    color: theme.palette.text.primary,
+                    borderColor: theme.palette.divider,
+                    "&:hover": {
+                      backgroundColor:
+                        theme.palette.mode === "dark" ? "grey.800" : "grey.100",
+                    },
+                  }}
+                  data-testid="suggested-content-reject-button"
+                >
+                  Reject
+                </Button>
+              </ButtonGroup>
+            )
           )}
         </Box>
       )}

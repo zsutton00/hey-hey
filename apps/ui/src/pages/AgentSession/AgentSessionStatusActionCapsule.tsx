@@ -14,6 +14,7 @@ import ReadyIcon from "@mui/icons-material/CheckCircleOutline";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import type { ElementType } from "react";
 import { useCallback, useMemo, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface AgentSessionStatusActionCapsuleProps {
   organizationId: string;
@@ -64,6 +65,7 @@ export const AgentSessionStatusActionCapsule: React.FC<
   taskData,
   onStatusUpdated,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [isUpdating, setIsUpdating] = useState(false);
   const statusAction = useMemo(
     () => resolveStatusAction(agentSession.status),
@@ -180,7 +182,7 @@ export const AgentSessionStatusActionCapsule: React.FC<
     handleCompleteSessionOnly,
   ]);
 
-  if (!statusAction) {
+  if (!statusAction || !startAgentSessions) {
     return null;
   }
 

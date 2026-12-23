@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 import React from "react";
 import type { SecondaryActionRenderContext } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 type ImplementationReadinessSecondaryActionProps = Pick<
   SecondaryActionRenderContext,
@@ -27,8 +28,13 @@ const confirmationCopy = {
 export const ImplementationReadinessSecondaryAction: React.FC<
   ImplementationReadinessSecondaryActionProps
 > = ({ action, context, formValues, onExecute, kind }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [confirmationOpen, setConfirmationOpen, confirmationOpenOwnerKey] =
     useModalState(false);
+
+  if (!startAgentSessions) {
+    return null;
+  }
 
   if (kind === "clarify") {
     return (

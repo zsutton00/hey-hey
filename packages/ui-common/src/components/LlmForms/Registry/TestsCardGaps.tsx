@@ -19,6 +19,7 @@ import type {
   TestsCardChoices,
   TestsCardSubmitted,
 } from "./useTestsCardChoices";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const MAX_GUIDANCE_LENGTH = 4000;
 
@@ -88,6 +89,7 @@ export function GapRow({
   choices: TestsCardChoices;
   mentionConfig: MarkdownRendererMentionConfig;
 }) {
+  const { changeContent } = useProjectAccess();
   const submitted = choices.submittedOf(requirementKey);
   const error = choices.errorOf(requirementKey);
 
@@ -121,56 +123,58 @@ export function GapRow({
           {SUBMITTED_LABEL[submitted]}
         </Typography>
       ) : (
-        <Box sx={{ mt: 0.5 }}>
-          <ConversationCardSection label="Choose one">
-            <FormControl
-              component="fieldset"
-              disabled={choices.submitting}
-              sx={{ width: "100%" }}
-            >
-              <RadioGroup
-                aria-label={statement ?? "Untested requirement"}
-                value={choices.choiceOf(requirementKey) ?? ""}
-                onChange={(event) =>
-                  choices.choose(
-                    requirementKey,
-                    event.target.value as TestsCardChoice,
-                  )
-                }
-                sx={(theme) => ({
-                  gap: 0.75,
-                  "& .MuiFormControlLabel-root, & .MuiFormControlLabel-root:hover":
-                    {
-                      py: 0.25,
-                      bgcolor: theme.palette.conversationSurface.reply,
-                      border: `1px solid ${theme.palette.conversationSurface.reply}`,
-                    },
-                  "& .MuiFormControlLabel-root:has(.Mui-checked)": {
-                    borderColor: "var(--card-main)",
-                  },
-                  "& .MuiRadio-root.Mui-checked:not(.Mui-disabled)": {
-                    color: "var(--card-main)",
-                  },
-                })}
+        changeContent && (
+          <Box sx={{ mt: 0.5 }}>
+            <ConversationCardSection label="Choose one">
+              <FormControl
+                component="fieldset"
+                disabled={choices.submitting}
+                sx={{ width: "100%" }}
               >
-                <ConversationCardChoiceOption
-                  alignTop={false}
-                  data-testid="tests-card-add-test"
-                  disabled={choices.submitting || !statement}
-                  label={<Typography variant="body2">Add a Test</Typography>}
-                  value={"add-test" satisfies TestsCardChoice}
-                />
-                <ConversationCardChoiceOption
-                  alignTop={false}
-                  data-testid="tests-card-not-wanted"
-                  disabled={choices.submitting || !statement}
-                  label={<Typography variant="body2">Not wanted</Typography>}
-                  value={"not-wanted" satisfies TestsCardChoice}
-                />
-              </RadioGroup>
-            </FormControl>
-          </ConversationCardSection>
-        </Box>
+                <RadioGroup
+                  aria-label={statement ?? "Untested requirement"}
+                  value={choices.choiceOf(requirementKey) ?? ""}
+                  onChange={(event) =>
+                    choices.choose(
+                      requirementKey,
+                      event.target.value as TestsCardChoice,
+                    )
+                  }
+                  sx={(theme) => ({
+                    gap: 0.75,
+                    "& .MuiFormControlLabel-root, & .MuiFormControlLabel-root:hover":
+                      {
+                        py: 0.25,
+                        bgcolor: theme.palette.conversationSurface.reply,
+                        border: `1px solid ${theme.palette.conversationSurface.reply}`,
+                      },
+                    "& .MuiFormControlLabel-root:has(.Mui-checked)": {
+                      borderColor: "var(--card-main)",
+                    },
+                    "& .MuiRadio-root.Mui-checked:not(.Mui-disabled)": {
+                      color: "var(--card-main)",
+                    },
+                  })}
+                >
+                  <ConversationCardChoiceOption
+                    alignTop={false}
+                    data-testid="tests-card-add-test"
+                    disabled={choices.submitting || !statement}
+                    label={<Typography variant="body2">Add a Test</Typography>}
+                    value={"add-test" satisfies TestsCardChoice}
+                  />
+                  <ConversationCardChoiceOption
+                    alignTop={false}
+                    data-testid="tests-card-not-wanted"
+                    disabled={choices.submitting || !statement}
+                    label={<Typography variant="body2">Not wanted</Typography>}
+                    value={"not-wanted" satisfies TestsCardChoice}
+                  />
+                </RadioGroup>
+              </FormControl>
+            </ConversationCardSection>
+          </Box>
+        )
       )}
       {error ? (
         <Alert severity="error" data-testid="tests-card-gap-error">

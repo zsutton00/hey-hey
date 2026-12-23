@@ -21,6 +21,7 @@ import { DesignDocReadView } from "../shared/DesignDocReadView";
 import { RuntimeModelSelector } from "./RuntimeModelSelector";
 import type { ModelSelectorMachineSelectionProps } from "./ModelSelector";
 import type { PlanFromDesignDocSeed } from "./usePlanFromDesignDocSeed";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface PlanFromDesignDocPreStartProps {
   organizationId: string;
@@ -126,6 +127,7 @@ export const PlanFromDesignDocPreStart: React.FC<
   planCombinationAggressiveness,
   onPlanCombinationAggressivenessChange,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const worktreeBranchMissing = isWorktreeBranchMissing(
     worktreeEnabled,
     worktreeBranch,
@@ -155,109 +157,114 @@ export const PlanFromDesignDocPreStart: React.FC<
           />
         )
       )}
-      <Paper
-        variant="outlined"
-        sx={{ p: 2, borderRadius: 1 }}
-        data-testid="plan-generation-settings-card"
-      >
-        <Stack spacing={2.5}>
-          <Stack spacing={1}>
-            <Typography variant="subtitle2" color="text.secondary">
-              Model
-            </Typography>
-            <RuntimeModelSelector
-              catalogSource={catalogSource}
-              provider={provider}
-              model={model}
-              reasoningEffort={reasoningEffort}
-              fastMode={fastMode}
-              onProviderChange={onProviderChange}
-              onModelChange={onModelChange}
-              onReasoningEffortChange={onReasoningEffortChange}
-              onFastModeChange={onFastModeChange}
-              machineSelection={machineSelection}
-              disabled={isStarting}
-              testIdPrefix="plan-model-selector"
-            />
-          </Stack>
-          <Stack spacing={1}>
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={worktreeEnabled}
+      {startAgentSessions && (
+        <Paper
+          variant="outlined"
+          sx={{ p: 2, borderRadius: 1 }}
+          data-testid="plan-generation-settings-card"
+        >
+          <Stack spacing={2.5}>
+            <Stack spacing={1}>
+              <Typography variant="subtitle2" color="text.secondary">
+                Model
+              </Typography>
+              <RuntimeModelSelector
+                catalogSource={catalogSource}
+                provider={provider}
+                model={model}
+                reasoningEffort={reasoningEffort}
+                fastMode={fastMode}
+                onProviderChange={onProviderChange}
+                onModelChange={onModelChange}
+                onReasoningEffortChange={onReasoningEffortChange}
+                onFastModeChange={onFastModeChange}
+                machineSelection={machineSelection}
+                disabled={isStarting}
+                testIdPrefix="plan-model-selector"
+              />
+            </Stack>
+            <Stack spacing={1}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={worktreeEnabled}
+                    onChange={(event) =>
+                      onWorktreeEnabledChange(event.target.checked)
+                    }
+                    disabled={isStarting}
+                    data-testid="plan-worktree-toggle"
+                  />
+                }
+                label={
+                  <Typography variant="body2">
+                    Use a worktree for this plan
+                  </Typography>
+                }
+              />
+              {worktreeEnabled ? (
+                <TextField
+                  label="Branch name"
+                  value={worktreeBranch}
                   onChange={(event) =>
-                    onWorktreeEnabledChange(event.target.checked)
+                    onWorktreeBranchChange(event.target.value)
                   }
                   disabled={isStarting}
-                  data-testid="plan-worktree-toggle"
+                  error={worktreeBranchMissing}
+                  helperText={
+                    worktreeBranchMissing
+                      ? "Branch name is required to use a worktree."
+                      : undefined
+                  }
+                  fullWidth
+                  size="small"
+                  data-testid="plan-worktree-branch"
                 />
-              }
-              label={
-                <Typography variant="body2">
-                  Use a worktree for this plan
-                </Typography>
-              }
-            />
-            {worktreeEnabled ? (
-              <TextField
-                label="Branch name"
-                value={worktreeBranch}
-                onChange={(event) => onWorktreeBranchChange(event.target.value)}
-                disabled={isStarting}
-                error={worktreeBranchMissing}
-                helperText={
-                  worktreeBranchMissing
-                    ? "Branch name is required to use a worktree."
-                    : undefined
-                }
-                fullWidth
-                size="small"
-                data-testid="plan-worktree-branch"
-              />
-            ) : null}
-          </Stack>
-          <Stack spacing={1}>
-            <Stack spacing={0.5}>
-              <Typography variant="subtitle2" color="text.secondary">
-                Step consolidation
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Controls how much the final review pass may combine drafted
-                implementation steps before the plan is created. Low keeps steps
-                separate except for clear duplicates, medium combines small
-                adjacent steps with the same outcome, and high allows broader
-                consolidation while keeping each step executable and verifiable.
-              </Typography>
+              ) : null}
             </Stack>
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={planCombinationAggressiveness}
-              onChange={(_event, value: unknown) => {
-                if (isPlanCombinationAggressiveness(value)) {
-                  onPlanCombinationAggressivenessChange(value);
-                }
-              }}
-              disabled={isStarting}
-              data-testid="plan-combination-aggressiveness-selector"
-              aria-label="Step consolidation"
-            >
-              {PLAN_COMBINATION_AGGRESSIVENESS_OPTIONS.map((option) => (
-                <ToggleButton
-                  key={option.value}
-                  value={option.value}
-                  data-testid={`plan-combination-aggressiveness-${option.value}`}
-                  aria-label={`${option.label} step consolidation`}
-                >
-                  {option.label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
+            <Stack spacing={1}>
+              <Stack spacing={0.5}>
+                <Typography variant="subtitle2" color="text.secondary">
+                  Step consolidation
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Controls how much the final review pass may combine drafted
+                  implementation steps before the plan is created. Low keeps
+                  steps separate except for clear duplicates, medium combines
+                  small adjacent steps with the same outcome, and high allows
+                  broader consolidation while keeping each step executable and
+                  verifiable.
+                </Typography>
+              </Stack>
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                value={planCombinationAggressiveness}
+                onChange={(_event, value: unknown) => {
+                  if (isPlanCombinationAggressiveness(value)) {
+                    onPlanCombinationAggressivenessChange(value);
+                  }
+                }}
+                disabled={isStarting}
+                data-testid="plan-combination-aggressiveness-selector"
+                aria-label="Step consolidation"
+              >
+                {PLAN_COMBINATION_AGGRESSIVENESS_OPTIONS.map((option) => (
+                  <ToggleButton
+                    key={option.value}
+                    value={option.value}
+                    data-testid={`plan-combination-aggressiveness-${option.value}`}
+                    aria-label={`${option.label} step consolidation`}
+                  >
+                    {option.label}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </Stack>
           </Stack>
-        </Stack>
-      </Paper>
+        </Paper>
+      )}
       <Stack direction="row" spacing={2} alignItems="center">
-        {onEditDesignDoc && (
+        {changeContent && onEditDesignDoc && (
           <Button
             variant="outlined"
             onClick={onEditDesignDoc}
@@ -267,26 +274,28 @@ export const PlanFromDesignDocPreStart: React.FC<
             Edit design doc
           </Button>
         )}
-        <Button
-          variant="contained"
-          onClick={onStartGenerating}
-          disabled={
-            isLoadingSeed ||
-            isStarting ||
-            !isBridgeSelected ||
-            provider === null ||
-            model === null ||
-            worktreeBranchMissing
-          }
-          data-testid="plan-from-design-doc-start-generating"
-          startIcon={
-            isStarting ? (
-              <CircularProgress size={16} color="inherit" />
-            ) : undefined
-          }
-        >
-          Start generating
-        </Button>
+        {startAgentSessions && (
+          <Button
+            variant="contained"
+            onClick={onStartGenerating}
+            disabled={
+              isLoadingSeed ||
+              isStarting ||
+              !isBridgeSelected ||
+              provider === null ||
+              model === null ||
+              worktreeBranchMissing
+            }
+            data-testid="plan-from-design-doc-start-generating"
+            startIcon={
+              isStarting ? (
+                <CircularProgress size={16} color="inherit" />
+              ) : undefined
+            }
+          >
+            Start generating
+          </Button>
+        )}
       </Stack>
     </Stack>
   );

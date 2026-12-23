@@ -49,6 +49,7 @@ import { StartedSessionMenuItem } from "../FollowOnSession/StartedSessions";
 import type { FollowUpDiscussion } from "./useFollowUpDiscussions";
 import type { RunProposal, RunProposals } from "./useRunProposals";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
+import { useProjectAccess } from "../ProjectAccess";
 
 type ResolutionTarget = { id: string } | { ids: readonly string[] };
 export type FollowUpResolutionInput = ResolutionTarget &
@@ -355,6 +356,7 @@ function FollowUpCard({
   resolver: string | null;
   resolverLoading: boolean;
 }) {
+  const { startAgentSessions } = useProjectAccess();
   const pathService = usePathService();
   const open = followUp.state === TaskMonitorFollowUpState.Open;
   const sourceTaskIds = followUpSourceTaskIds(followUp);
@@ -403,20 +405,24 @@ function FollowUpCard({
         flexWrap="wrap"
         alignItems="flex-start"
       >
-        <Checkbox
-          size="small"
-          checked={selected}
-          disabled={disabled || !isSelectableFollowUp(followUp)}
-          onChange={(_, checked) => onSelect(checked)}
-          slotProps={{ input: { "aria-label": `Select ${followUp.summary}` } }}
-          sx={{
-            p: 0.25,
-            ...(selected
-              ? { "&.Mui-checked": { color: "primary.contrastText" } }
-              : {}),
-          }}
-          data-testid="task-monitor-follow-up-checkbox"
-        />
+        {startAgentSessions && (
+          <Checkbox
+            size="small"
+            checked={selected}
+            disabled={disabled || !isSelectableFollowUp(followUp)}
+            onChange={(_, checked) => onSelect(checked)}
+            slotProps={{
+              input: { "aria-label": `Select ${followUp.summary}` },
+            }}
+            sx={{
+              p: 0.25,
+              ...(selected
+                ? { "&.Mui-checked": { color: "primary.contrastText" } }
+                : {}),
+            }}
+            data-testid="task-monitor-follow-up-checkbox"
+          />
+        )}
         <Chip
           size="small"
           color={KIND_COLORS[followUp.kind]}
@@ -612,6 +618,7 @@ export function TaskMonitorFollowUpsPane({
   runProposals,
   onReview,
 }: TaskMonitorFollowUpsPaneProps) {
+  const { startAgentSessions } = useProjectAccess();
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [dismissTarget, setDismissTarget] = useState<ResolutionTarget | null>(
     null,
@@ -707,6 +714,10 @@ export function TaskMonitorFollowUpsPane({
     items: readonly TaskMonitorFollowUp[],
     target: ResolutionTarget,
   ): SelectionAction[] {
+    if (!startAgentSessions) {
+      return [];
+    }
+
     const actions = WINDOW_ACTIONS.map((label): SelectionAction => {
       const openWindow = windowActions[label];
       return {
@@ -802,18 +813,20 @@ export function TaskMonitorFollowUpsPane({
           Nothing is left open.
         </Typography>
       )}
-      <SelectionBar
-        selectedCount={selected.length}
-        selectableCount={eligible.length}
-        onToggleAll={() =>
-          setSelectedIds(
-            selected.length === eligible.length
-              ? []
-              : eligible.map(({ id }) => id),
-          )
-        }
-        actions={actionsFor(selected, { ids: selected.map(({ id }) => id) })}
-      />
+      {startAgentSessions && (
+        <SelectionBar
+          selectedCount={selected.length}
+          selectableCount={eligible.length}
+          onToggleAll={() =>
+            setSelectedIds(
+              selected.length === eligible.length
+                ? []
+                : eligible.map(({ id }) => id),
+            )
+          }
+          actions={actionsFor(selected, { ids: selected.map(({ id }) => id) })}
+        />
+      )}
       {groupList.map(({ key, title, items, proposed }) => (
         <Stack
           key={key}
@@ -832,17 +845,19 @@ export function TaskMonitorFollowUpsPane({
             );
             return card(
               item,
-              [
-                ...itemActions.filter(({ label }) => label !== "Discuss"),
-                {
-                  label: "Mark done",
-                  onClick: () =>
-                    void resolve({
-                      id: item.id,
-                      state: TaskMonitorFollowUpState.Done,
-                    }),
-                },
-              ],
+              !startAgentSessions
+                ? []
+                : [
+                    ...itemActions.filter(({ label }) => label !== "Discuss"),
+                    {
+                      label: "Mark done",
+                      onClick: () =>
+                        void resolve({
+                          id: item.id,
+                          state: TaskMonitorFollowUpState.Done,
+                        }),
+                    },
+                  ],
               discuss?.onClick,
             );
           })}

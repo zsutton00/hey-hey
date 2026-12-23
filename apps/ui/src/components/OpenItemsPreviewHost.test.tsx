@@ -33,6 +33,15 @@ import { OpenItemsPreviewHost } from "./OpenItemsPreviewHost";
 import { CanonicalEntityPreview } from "./CanonicalEntityPreview";
 import { usePreviewPresentation } from "../contexts/PreviewPresentationContext";
 
+vi.mock(
+  "@hey-hey/ui-common/components/ProjectAccess",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@hey-hey/ui-common/components/ProjectAccess")
+    >()),
+    ProjectAccessProvider: ({ children }: { children: ReactNode }) => children,
+  }),
+);
 vi.mock("./PreviewModal", () => ({
   PreviewModal: ({
     children,

@@ -1,12 +1,14 @@
 import type { PlanConfigurationV1 } from "../../api";
 import { Alert, LinearProgress } from "@mui/material";
 import React from "react";
+import { useTranslation } from "react-i18next";
 import type { AgentSessionDto, TaskResponseDto } from "../../api";
 import { usePlanFromDesignDocConversation } from "../../data/hooks/usePlanFromDesignDocConversation";
 import {
   DISABLED_CONVERSATION_SCROLL_POLICY,
   type ConversationScrollPolicy,
 } from "../Conversation/ConversationViewer";
+import { useProjectAccess } from "../ProjectAccess";
 import { PlanFromDesignDocChat } from "./PlanFromDesignDocChat";
 import { PlanGenerationSetup } from "./PlanGenerationSetup";
 import type { PlanGenerationLaunchHandoff } from "./usePlanGenerationDraft";
@@ -45,6 +47,8 @@ export const PlanGenerationChat: React.FC<PlanGenerationChatProps> = ({
   onSessionReady,
   resetLaunchHandoff,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
+  const { t } = useTranslation();
   const {
     conversation: planFromDesignDocConversation,
     isFetched: isPlanFromDesignDocFetched,
@@ -55,7 +59,7 @@ export const PlanGenerationChat: React.FC<PlanGenerationChatProps> = ({
   });
 
   const [preparingPlanId, setPreparingPlanId] = React.useState<string | null>(
-    null
+    null,
   );
   const [draftLaunchState, setDraftLaunch] = React.useState<{
     planId: string;
@@ -78,6 +82,17 @@ export const PlanGenerationChat: React.FC<PlanGenerationChatProps> = ({
 
   if (!isPlanFromDesignDocFetched || !hasMatchingResetConversation) {
     return <LinearProgress />;
+  }
+
+  if (!planFromDesignDocConversation && !startAgentSessions) {
+    return (
+      <Alert severity="info" data-testid="plan-draft-read-only">
+        {t(
+          "plans.draftReadOnly",
+          "This Plan is a draft. Its stages and tasks haven't been generated yet.",
+        )}
+      </Alert>
+    );
   }
 
   if (!planFromDesignDocConversation || preparing) {

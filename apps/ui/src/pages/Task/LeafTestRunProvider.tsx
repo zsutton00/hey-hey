@@ -6,6 +6,7 @@ import { LeafTestRunContext } from "./LeafTestRunContext";
 import { TestRunDialog } from "./TestRunDialog";
 import { TestScreenButton } from "./TestScreenButton";
 import { useLeafTestRun } from "./useLeafTestRun";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface LeafTestRunProviderProps {
   organizationId: string;
@@ -26,6 +27,7 @@ export function LeafTestRunProvider({
   preferredServiceIds,
   children,
 }: LeafTestRunProviderProps) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const hasCapsule = useOptionalActionsCapsule() !== null;
   const run = useLeafTestRun({
@@ -39,7 +41,7 @@ export function LeafTestRunProvider({
 
   return (
     <LeafTestRunContext.Provider value={run}>
-      {hasCapsule && (
+      {hasCapsule && startAgentSessions && (
         <TestScreenButton
           button={{
             key: `test-run:${task.id}`,

@@ -35,6 +35,7 @@ import {
 } from "../../AgentSession/runtime/hooks/useLatestTurnToolCalls";
 import { isInterstitialMessageData } from "../../LlmForms/Registry/InterstitialField";
 import { ToolCallDisplayStateProvider } from "../../LlmForms/Registry/LatestTurnToolCalls";
+import { useProjectAccess } from "../../ProjectAccess";
 import { useWorkflowStatus } from "../../../hooks/useWorkflowStatus";
 import type {
   ConversationMessage,
@@ -547,7 +548,7 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
   animationType = "minimal",
   renderNestedUserMessages = false,
   scrollPolicy,
-  readOnly = false,
+  readOnly: readOnlyRequested = false,
   hideAnalysisAction = false,
   hideProcessingPlaceholder = false,
   navigate,
@@ -565,6 +566,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
   goalPmConversationLink,
   onFocusComposer,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
+  const readOnly = readOnlyRequested || !startAgentSessions;
   const activeConversation = conversation;
   const activeConversationId = activeConversation?.id;
   const messageQuery = useConversationMessages(

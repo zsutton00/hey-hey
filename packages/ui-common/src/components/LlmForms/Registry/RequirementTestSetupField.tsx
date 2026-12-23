@@ -26,6 +26,7 @@ import { getErrorMessage } from "../../../utils/errorUtils";
 import { ConversationCard } from "../../Conversation/Card/ConversationCard";
 import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
 import type { FieldComponentProps, FieldConfig } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const choices = [
   {
@@ -63,6 +64,7 @@ function TestSetupCard({
   isSubmitted,
   conversationMessage,
 }: RequirementTestSetupFieldProps) {
+  const { startAgentSessions } = useProjectAccess();
   const headingId = useId();
   const { submit } = useSubmitControllerAuthorizedQuestionAnswer(
     context.organizationId,
@@ -234,7 +236,7 @@ function TestSetupCard({
       }
       kindLabel="Test setup"
       data-testid="requirement-test-setup"
-      footer={footer()}
+      footer={startAgentSessions ? footer() : undefined}
     >
       <Stack spacing={1.5} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
         {superseded ? (

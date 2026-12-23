@@ -12,6 +12,7 @@ import {
   buildDirectTriggerInput,
 } from "./runtime/hooks/directTriggerInput";
 import { useAgentSessionInteractionAccess } from "./operations/useAgentSessionInteractionAccess";
+import { useProjectAccess } from "../ProjectAccess";
 
 /**
  * The canonical text posted as `userMessage` by the workflow-name fallback
@@ -70,13 +71,20 @@ export const useAutoAdvanceFeatureSyncIterate = ({
   machineId,
   workflowName,
 }: UseAutoAdvanceFeatureSyncIterateOptions): ProposalsAcceptedHandler => {
+  const { startAgentSessions } = useProjectAccess();
   const interactionAccess = useAgentSessionInteractionAccess(machineId);
   return useCallback<ProposalsAcceptedHandler>(
     (payload) => {
       const { message, totalProposals, approvedCount, rejectedCount } = payload;
 
-      if (!runId || !conversationId || !interactionAccess.isDeviceEnabled)
+      if (
+        !startAgentSessions ||
+        !runId ||
+        !conversationId ||
+        !interactionAccess.isDeviceEnabled
+      ) {
         return;
+      }
 
       const messageData = message.data as QuestionsSystemMessageData;
       const uiElements: UIElement[] = Array.isArray(messageData.uiElements)

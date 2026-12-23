@@ -12,6 +12,12 @@ import {
 import { ProjectMaturity } from "../../api";
 import { useProject } from "../../data/hooks/useProject";
 import { useUpdateProject } from "../../data/hooks/useProjectMutations";
+import { useProjectCapabilities } from "../../hooks/auth/useProjectCapabilities";
+
+const MATURITY_LABELS: Record<ProjectMaturity, string> = {
+  [ProjectMaturity.TakingShape]: "Taking shape",
+  [ProjectMaturity.Established]: "Established",
+};
 
 export const ProjectTakingShapeSettings = ({
   organizationId,
@@ -20,6 +26,7 @@ export const ProjectTakingShapeSettings = ({
   organizationId: string;
   projectId: string;
 }) => {
+  const { manageSettings } = useProjectCapabilities(organizationId, projectId);
   const project = useProject(organizationId, projectId);
   const update = useUpdateProject(organizationId);
   const saving = useRef(false);
@@ -53,6 +60,10 @@ export const ProjectTakingShapeSettings = ({
         </Alert>
       ) : !project.data ? (
         <Typography>Loading project setting…</Typography>
+      ) : !manageSettings ? (
+        <Typography>
+          Maturity stage: {MATURITY_LABELS[project.data.maturity]}
+        </Typography>
       ) : (
         <FormControl disabled={pending}>
           <FormLabel id="project-maturity-label">Maturity stage</FormLabel>
@@ -62,16 +73,14 @@ export const ProjectTakingShapeSettings = ({
             onChange={(_, value) => void save(value as ProjectMaturity)}
             data-testid="project-maturity-selector"
           >
-            <FormControlLabel
-              value={ProjectMaturity.TakingShape}
-              control={<Radio />}
-              label="Taking shape"
-            />
-            <FormControlLabel
-              value={ProjectMaturity.Established}
-              control={<Radio />}
-              label="Established"
-            />
+            {Object.values(ProjectMaturity).map((maturity) => (
+              <FormControlLabel
+                key={maturity}
+                value={maturity}
+                control={<Radio />}
+                label={MATURITY_LABELS[maturity]}
+              />
+            ))}
           </RadioGroup>
         </FormControl>
       )}

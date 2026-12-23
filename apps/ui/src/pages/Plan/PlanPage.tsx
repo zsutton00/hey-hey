@@ -63,6 +63,7 @@ import {
   PLAN_TASK_MONITOR_CREATE_INTENT,
   type PlanTab,
 } from "./planSessionRoutes";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface PlanPageProps {
   organizationId: string;
@@ -85,6 +86,7 @@ export const PlanPage = ({
   automationContent,
   automationHeightMode = "auto",
 }: PlanPageProps) => {
+  const { changeContent } = useProjectAccess();
   const navigate = useNavigate();
   const navigateAfterArchive = useArchiveNavigation(projectId);
   const location = useLocation();
@@ -480,7 +482,7 @@ export const PlanPage = ({
                     configuration={aggregate.configuration}
                   />
                 )}
-                {!preview && (
+                {!preview && changeContent && (
                   <Button color="error" onClick={() => setManageOpen(true)}>
                     Archive or delete Plan
                   </Button>

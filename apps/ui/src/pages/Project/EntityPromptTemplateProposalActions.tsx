@@ -6,6 +6,7 @@ import type {
 } from "@hey-hey/contracts/api";
 import React, { useEffect } from "react";
 import { proposalReviewPath } from "../Proposals/proposalReviewPath";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export type EntityPromptTemplatePendingOperation = "RETIRE" | "UPSERT";
 
@@ -45,6 +46,7 @@ const ProposalProjection: React.FC<ProposalProjectionProps> = ({
   onReviseRejected,
   onPendingOperationChange,
 }) => {
+  const { changeContent } = useProjectAccess();
   const projection = useEntityPromptTemplateProposal(proposal, {
     organizationId,
     projectId,
@@ -104,7 +106,7 @@ const ProposalProjection: React.FC<ProposalProjectionProps> = ({
       >
         View proposal
       </Button>
-      {isRejected && proposedContent && (
+      {changeContent && isRejected && proposedContent && (
         <Button
           variant="text"
           onClick={() => onReviseRejected(proposedContent)}

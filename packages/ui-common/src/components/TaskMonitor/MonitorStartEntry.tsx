@@ -9,6 +9,7 @@ import {
   useMonitorStart,
   type MonitorStartItem,
 } from "./useMonitorStart";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface MonitorStartEntryProps {
   organizationId: string;
@@ -88,11 +89,16 @@ function KindStartButton({
  * declared kind that takes this type of item as its source.
  */
 export function MonitorStartEntry(props: MonitorStartEntryProps) {
+  const { startAgentSessions } = useProjectAccess();
   const kinds = useItemMonitorKinds(
     props.organizationId,
     props.projectId,
     props.item.type,
   );
+
+  if (!startAgentSessions) {
+    return null;
+  }
 
   return (
     <>

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -10,6 +11,15 @@ vi.mock("@hey-hey/ui-common/hooks", async (original) => ({
   useUserIdentity: () => ({ currentOrgId: "org" }),
 }));
 vi.mock("../hooks", () => ({ useActiveProjectId: () => "project" }));
+vi.mock(
+  "@hey-hey/ui-common/components/ProjectAccess",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@hey-hey/ui-common/components/ProjectAccess")
+    >()),
+    ProjectAccessProvider: ({ children }: { children: ReactNode }) => children,
+  }),
+);
 vi.mock("@hey-hey/ui-common/components/AdvancedSearch", () => ({
   AdvancedSearch: ({ onSelect }: { onSelect: (value: []) => void }) => (
     <>

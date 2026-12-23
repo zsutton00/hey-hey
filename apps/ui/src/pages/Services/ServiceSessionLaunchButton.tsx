@@ -7,6 +7,7 @@ import { EntityType } from "@hey-hey/contracts/api";
 import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
 import { Button } from "@mui/material";
 import React, { useCallback, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface ServiceSessionLaunchButtonProps {
   organizationId: string;
@@ -18,6 +19,7 @@ export interface ServiceSessionLaunchButtonProps {
 export const ServiceSessionLaunchButton: React.FC<
   ServiceSessionLaunchButtonProps
 > = ({ organizationId, projectId, serviceId, serviceName }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [open, setOpen] = useState(false);
   const launcher = useEntityConversationLauncher({
     organizationId,
@@ -42,6 +44,10 @@ export const ServiceSessionLaunchButton: React.FC<
     },
     [launcher, serviceId, serviceName],
   );
+
+  if (!startAgentSessions) {
+    return null;
+  }
 
   return (
     <>

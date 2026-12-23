@@ -73,6 +73,8 @@ import {
 import { useAgentSessionMetadata } from "./useAgentSessionMetadata";
 import { resolveFileReferenceScope } from "../SmarterTextAreaCard/fileReferences/types";
 import type { ConversationScrollPolicy } from "../Conversation/ConversationViewer";
+import { useProjectAccess } from "../ProjectAccess";
+import { ChatSessionPendingPlaceholder } from "./ChatSessionPendingPlaceholder";
 
 const LEGACY_RUN_WORK_ITEM_TYPES = new Set([
   "FEATURE",
@@ -244,6 +246,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
   goalPmConversationLink,
   onGoalPmRequestSubmitted,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [localConversationId, setLocalConversationId] = useState<string | null>(
     null,
   );
@@ -643,14 +646,19 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
 
   const convCreateFiredRef = useRef(false);
   useEffect(() => {
-    if (!entityId || conversationId !== null || convCreateFiredRef.current)
+    if (
+      !startAgentSessions ||
+      !entityId ||
+      conversationId !== null ||
+      convCreateFiredRef.current
+    )
       return;
     convCreateFiredRef.current = true;
     void ensureConversation().catch((err) => {
       log.error("general", "Entity conversation create failed", { error: err });
       convCreateFiredRef.current = false;
     });
-  }, [entityId, conversationId, ensureConversation]);
+  }, [startAgentSessions, entityId, conversationId, ensureConversation]);
 
   // --- Idempotently seed the opening greeting once the conversation exists ---
   // Seed only when the conversation has no messages yet, so reopening an
@@ -678,7 +686,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
   >(null);
 
   useEffect(() => {
-    if (!conversationId) return;
+    if (!startAgentSessions || !conversationId) return;
     if (!isGoalContextReady) return;
     if (!latestIsFetched || latestMessageError) {
       return;
@@ -747,6 +755,7 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
     sendUserMessage,
     onBeforeLocalExecution,
     runtimeSelection,
+    startAgentSessions,
   ]);
 
   if (initialDeliveryError) {
@@ -802,6 +811,14 @@ const EntityConversationActive: React.FC<EntityConversationActiveProps> = ({
   // The conversation is created eagerly on open; until it exists there is no
   // real conversation to render against. The window is brief (a single create
   // round-trip), so show a spinner rather than a synthetic placeholder tree.
+  if (!conversationId && !startAgentSessions) {
+    return (
+      <ChatSessionPendingPlaceholder
+        message={buildEntityGreetingText(entityName, entitySummary)}
+      />
+    );
+  }
+
   if (!conversationId) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>

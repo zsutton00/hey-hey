@@ -22,6 +22,7 @@ import {
 import { useCodingPlanConversation } from "./useCodingPlanConversation";
 import type { FieldComponentProps } from "./types";
 import { isSubmittedCodingPlanApproval } from "./codingPlanApprovalEvidence";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export function CodingPlanApprovalField({
   config,
@@ -29,6 +30,7 @@ export function CodingPlanApprovalField({
   disabled,
   value,
 }: FieldComponentProps) {
+  const { startAgentSessions } = useProjectAccess();
   const planning = config.payload as CodingPlanVersion;
   const conversation = useCodingPlanConversation(context);
   const submitted =
@@ -157,7 +159,11 @@ export function CodingPlanApprovalField({
         )}
       </Paper>
       <StartupServiceScopeSection review={scope} />
-      {approved || context.codingPlanVersionMessageId === context.messageId ? (
+      {!startAgentSessions &&
+      (approved || context.codingPlanVersionMessageId === context.messageId) ? (
+        approved && <Alert severity="success">Approved</Alert>
+      ) : approved ||
+        context.codingPlanVersionMessageId === context.messageId ? (
         <>
           <RuntimeModelSelector
             testIdPrefix="coding-plan-approval"

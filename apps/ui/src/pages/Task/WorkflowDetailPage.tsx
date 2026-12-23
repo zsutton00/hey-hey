@@ -58,6 +58,7 @@ import {
   isWorkflowTask,
 } from "../../utils/workflowStepEdges";
 import { useFeatureAncestors } from "../../components/useFeatureAncestors";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export const WorkflowDetailPage: React.FC<{
   workItemTypeDefinition?: WorkItemTypeDefinitionDto;
@@ -453,6 +454,7 @@ const WorkflowDetailAuthoringHost: React.FC<
   workflow,
   ...viewProps
 }) => {
+  const { changeContent } = useProjectAccess();
   const [isEditing, setIsEditing] = useState(false);
   const [isNavigationPromptOpen, setIsNavigationPromptOpen] = useState(false);
   const stableInputRef = useRef(graphInput);
@@ -541,7 +543,7 @@ const WorkflowDetailAuthoringHost: React.FC<
       graphProjection={graphDraft.projected}
       graphDraft={graphDraft}
       childTypeDefinition={childTypeDefinition}
-      canEditGraph={canAuthorGraph(graphCapability)}
+      canEditGraph={changeContent && canAuthorGraph(graphCapability)}
       isEditingGraph={isEditing}
       onEditGraph={() => setIsEditing(true)}
       onDiscardGraph={discard}

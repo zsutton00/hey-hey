@@ -77,6 +77,7 @@ import {
   adaptFeatureRequirementsSection,
   isCanonicalFeatureRequirementsDefinition,
 } from "../../utils/featureRequirementsSection";
+import { useProjectAccess } from "../ProjectAccess";
 
 type PatchState = "idle" | "patching" | "done" | "failed";
 
@@ -287,6 +288,7 @@ export const TaskCreateRenderer: React.FC<{
 
   // Keep the spinner on while the proposal PATCH (parent override) or the
   // post-apply tag PATCH is still in flight.
+  const { takePartInApproval } = useProjectAccess();
   const effectiveStatus: ProposalItemStatus =
     proposalPatchState === "patching"
       ? { state: "applying" }
@@ -605,6 +607,7 @@ export const TaskCreateRenderer: React.FC<{
         value={selectedParentTaskId}
         onChange={handleParentChange}
         disabled={
+          !takePartInApproval ||
           disabled ||
           effectiveStatus.state === "applying" ||
           effectiveStatus.state === "applied"
@@ -627,6 +630,7 @@ export const TaskCreateRenderer: React.FC<{
               handleTagChange(event as unknown as SelectChangeEvent<FeatureTag>)
             }
             disabled={
+              !takePartInApproval ||
               disabled ||
               status.state === "applying" ||
               status.state === "applied"

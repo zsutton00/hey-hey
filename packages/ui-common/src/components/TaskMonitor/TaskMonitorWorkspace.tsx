@@ -114,6 +114,7 @@ import { useTaskMonitorDockMotion } from "./useTaskMonitorDockMotion";
 import type { TaskMonitorProjectedNode } from "./useTaskMonitorProjection";
 import { useTaskMonitorConversationFormResolver } from "./useTaskMonitorConversationFormResolver";
 import { useTaskMonitorCoordinatorConversation } from "./useTaskMonitorSessionReports";
+import { useProjectAccess } from "../ProjectAccess";
 
 /** Side-by-side panes need this width; below it one pane shows at a time. */
 const SIDE_BY_SIDE_BREAKPOINT = "lg";
@@ -401,6 +402,7 @@ export const TaskMonitorWorkspace = ({
   onResolveFollowUp,
   onLinkFollowUps,
 }: TaskMonitorWorkspaceProps) => {
+  const { startAgentSessions } = useProjectAccess();
   const theme = useTheme();
   const compactLayout = useMediaQuery(
     theme.breakpoints.down(SIDE_BY_SIDE_BREAKPOINT),
@@ -536,7 +538,11 @@ export const TaskMonitorWorkspace = ({
         ? null
         : "Updates from the monitor's machine are unavailable, so its controls are off until they return.";
   const setup = status.kind === "setup";
-  const editableSetup = setup && !status.starting;
+  const settingUp = setup && !status.starting;
+  const editableSetup = settingUp && startAgentSessions;
+  const showMachineSection = startAgentSessions
+    ? showMachine || showWorktree
+    : settingUp && showWorktree;
   const results = status.kind === "completed" || status.kind === "halted";
   const isOpen = (pane: TaskMonitorPane): boolean =>
     state.panes.find((button) => button.pane === pane)?.open ?? false;
@@ -771,6 +777,7 @@ export const TaskMonitorWorkspace = ({
     executionState.status === "retained" ? executionState : null;
   const snapshot = retainedMonitor?.state.projection;
   const currentExecution = isCurrentExecution(executionState);
+  const nodeActions = startAgentSessions ? (snapshot?.nodeActions ?? []) : [];
 
   const selectNode = (taskId: string) => {
     setChoices((previous) => ({
@@ -785,13 +792,17 @@ export const TaskMonitorWorkspace = ({
     organizationId,
     machineId: selectedMachineId,
     monitorKindKey: definition.kind,
-    editable: !monitorFinished,
+    editable: startAgentSessions && !monitorFinished,
     isSavingLaunchConfiguration,
     onSaveLaunchConfiguration,
     services: taskServices,
   };
   const applyToUnstarted =
-    monitorKind && showRunRuntime && unstartedNodes[0] && !monitorFinished ? (
+    startAgentSessions &&
+    monitorKind &&
+    showRunRuntime &&
+    unstartedNodes[0] &&
+    !monitorFinished ? (
       <TaskMonitorApplyToUnstartedTasks
         seed={
           (
@@ -858,13 +869,14 @@ export const TaskMonitorWorkspace = ({
             </Typography>
           </TaskMonitorSettingsSection>
         )}
-        {(showMachine || showWorktree) && (
+        {showMachineSection && (
           <TaskMonitorSettingsSection
             title="Machine"
             explanation="Where the task sessions run."
             testId="task-monitor-machine-section"
           >
-            {showMachine &&
+            {startAgentSessions &&
+              showMachine &&
               (machines.length > 0 ? (
                 <Stack spacing={0.5} data-testid="task-monitor-session-machine">
                   <Typography variant="overline" color="text.secondary">
@@ -885,10 +897,11 @@ export const TaskMonitorWorkspace = ({
                   before controlling the Task Monitor.
                 </Alert>
               ))}
-            {editableSetup && showWorktree ? (
+            {settingUp && showWorktree ? (
               <TaskMonitorWorktreeBranchSetting
                 words={words}
                 worktreeBranch={worktreeBranch}
+                locked={!editableSetup}
                 onChangeWorktreeBranch={(branch) => {
                   const { worktree: _previous, ...launchPolicy } =
                     definition.launchPolicy;
@@ -1054,7 +1067,7 @@ export const TaskMonitorWorkspace = ({
       stoppingRun={isStoppingCoordinator}
       scrollable
     />
-  ) : editableSetup ? null : setup ? (
+  ) : settingUp ? null : setup ? (
     <Alert severity="info" sx={{ m: 2 }}>
       Starting the Task Monitor. The coordinator conversation will appear here
       shortly.
@@ -1118,7 +1131,7 @@ export const TaskMonitorWorkspace = ({
         <TaskMonitorCapsuleButtons
           monitorId={monitorId}
           name={monitorName}
-          lifecycle={state.lifecycle}
+          lifecycle={startAgentSessions ? state.lifecycle : null}
           capsule={state.capsule}
           onCommand={runCommand}
           onOpenMonitor={openMonitor}
@@ -1291,7 +1304,8 @@ export const TaskMonitorWorkspace = ({
                 flexDirection: "column",
               }}
             >
-              {monitorKind &&
+              {startAgentSessions &&
+                monitorKind &&
                 !monitorFinished &&
                 (setup ||
                   (monitorKind.allowAddingAfterStart &&
@@ -1308,7 +1322,7 @@ export const TaskMonitorWorkspace = ({
                   />
                 )}
               {(definition.executionPlan.some((node) => node.outcome) ||
-                (snapshot?.nodeActions?.length ?? 0) > 0) && (
+                nodeActions.length > 0) && (
                 <TaskMonitorNodeOutcomes
                   display={display}
                   organizationId={organizationId}
@@ -1321,9 +1335,7 @@ export const TaskMonitorWorkspace = ({
                   }
                   definition={definition}
                   nodes={nodes}
-                  actions={
-                    currentExecution ? (snapshot?.nodeActions ?? []) : []
-                  }
+                  actions={currentExecution ? nodeActions : []}
                   doneWithFailures={
                     snapshot?.execution.lifecycle === "DONE_WITH_FAILURES"
                   }

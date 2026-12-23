@@ -31,6 +31,7 @@ import { MentionEditorContext } from "../SmarterTextAreaCard/EditorContext";
 import { getInputBorderSx } from "../../contexts/ThemeContext";
 import { useMentionEntitySearch } from "../../data/hooks/useMentionEntitySearch";
 import { useProjectIds } from "../../hooks/useEditorContext";
+import { useProjectAccess } from "../ProjectAccess";
 
 interface ChatSessionPendingPlaceholderProps {
   message: string;
@@ -132,6 +133,7 @@ const InternalEditor: React.FC<InternalEditorProps> = ({
 export const ChatSessionPendingPlaceholder: React.FC<
   ChatSessionPendingPlaceholderProps
 > = ({ message, onSubmit, isLoading = false }) => {
+  const { startAgentSessions } = useProjectAccess();
   const theme = useTheme();
   const navigate = useNavigate();
   const editorContextData = useProjectIds();
@@ -171,7 +173,9 @@ export const ChatSessionPendingPlaceholder: React.FC<
     <Box>
       <SystemMessage
         type="session-pending"
-        text={message}
+        text={
+          startAgentSessions ? message : "This conversation hasn't started yet."
+        }
         animationType="minimal"
       />
       {isBusy && (
@@ -179,7 +183,7 @@ export const ChatSessionPendingPlaceholder: React.FC<
           <LinearProgress />
         </Box>
       )}
-      {onSubmit && (
+      {startAgentSessions && onSubmit && (
         <MentionEditorContext.Provider value={contextValue}>
           <Box
             sx={{

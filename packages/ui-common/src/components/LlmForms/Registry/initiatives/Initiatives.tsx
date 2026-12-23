@@ -28,6 +28,7 @@ import {
   NewInitiativeModal,
   type NewInitiativeFormData,
 } from "./NewInitiativeModal";
+import { useProjectAccess } from "../../../ProjectAccess";
 
 interface InitiativesMessageProps {
   data: GenerationSystemMessageData;
@@ -65,6 +66,7 @@ export const Initiatives: React.FC<InitiativesMessageProps> = ({
   conversationId,
   onInitiativeCreated,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
 
   // Modal state management
@@ -163,20 +165,22 @@ export const Initiatives: React.FC<InitiativesMessageProps> = ({
           )}
           {/* New Initiative Button */}
           <Box sx={{ mb: 2, display: "flex", justifyContent: "flex-start" }}>
-            <Button
-              startIcon={<AddIcon />}
-              onClick={handleNewInitiativeClick}
-              color="actionable"
-              variant="contained"
-              size="small"
-              sx={{
-                padding: "0 24px",
-                height: 40,
-              }}
-              disabled={isCreatingInitiative}
-            >
-              {t(KEYS.initiatives.create)}
-            </Button>
+            {changeContent && (
+              <Button
+                startIcon={<AddIcon />}
+                onClick={handleNewInitiativeClick}
+                color="actionable"
+                variant="contained"
+                size="small"
+                sx={{
+                  padding: "0 24px",
+                  height: 40,
+                }}
+                disabled={isCreatingInitiative}
+              >
+                {t(KEYS.initiatives.create)}
+              </Button>
+            )}
           </Box>
         </Box>
 

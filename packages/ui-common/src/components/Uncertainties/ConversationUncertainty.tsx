@@ -9,6 +9,7 @@ import {
   type UncertaintyDiscussSubject,
 } from "./uncertaintyDiscussContext";
 import { UncertaintyItem } from "./UncertaintyItem";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ConversationUncertaintyProps {
   uncertainty: UncertaintyDiscussSubject;
@@ -37,6 +38,7 @@ export const ConversationUncertainty: React.FC<
   showAnswerBand,
   children,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const modal = useModal();
   const paths = usePathService();
   const conversation = useOptionalConversationContext();
@@ -55,7 +57,7 @@ export const ConversationUncertainty: React.FC<
   const agentSessionId = conversation?.agentSessionId;
 
   const onDiscuss =
-    conversation && agentSessionId && modal
+    startAgentSessions && conversation && agentSessionId && modal
       ? () =>
           modal.openModal({
             type: "discuss",

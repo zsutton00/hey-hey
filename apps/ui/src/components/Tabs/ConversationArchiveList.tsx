@@ -22,6 +22,7 @@ import { useUserIdentity } from "@hey-hey/ui-common/hooks";
 import { TERMS } from "@hey-hey/ui-common/i18n";
 import { useTranslation } from "react-i18next";
 import React, { useCallback, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface ConversationArchiveListProps {
   organizationId: string;
@@ -47,6 +48,7 @@ export const ConversationArchiveList: React.FC<
   isLoading,
   markStale,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const currentUserId = useUserIdentity()?.userId;
   const [conversationToArchive, setConversationToArchive] =
@@ -108,7 +110,9 @@ export const ConversationArchiveList: React.FC<
           );
           const title = itemProps.title;
           const canArchive = Boolean(
-            currentUserId && conversation.createdBy === currentUserId,
+            startAgentSessions &&
+            currentUserId &&
+            conversation.createdBy === currentUserId,
           );
 
           return (

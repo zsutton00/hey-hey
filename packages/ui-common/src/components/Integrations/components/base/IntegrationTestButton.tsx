@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Typography, Alert } from "@mui/material";
 import AnimatedButton from "../../../../components/AnimatedButton";
+import { useProjectAccess } from "../../../ProjectAccess";
 
 interface TestResult {
   success: boolean;
@@ -24,7 +25,12 @@ export const IntegrationTestButton: React.FC<IntegrationTestButtonProps> = ({
   testButtonText = "Test Connection",
   testingText = "Testing Connection...",
 }) => {
+  const { changeContent } = useProjectAccess();
   const buttonLabel = isTestingConnection ? testingText : testButtonText;
+
+  if (!changeContent) {
+    return null;
+  }
 
   return (
     <Box>

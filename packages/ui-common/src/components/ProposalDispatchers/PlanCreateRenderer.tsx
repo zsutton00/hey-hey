@@ -19,6 +19,7 @@ import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
+import { useProjectAccess } from "../ProjectAccess";
 
 /**
  * Renders a plan-creation proposal: a `plan-from-design-doc` workflow
@@ -85,8 +86,12 @@ export const PlanCreateRenderer: React.FC<{
     { kind: "entity", entityType: proposal.targetEntityType },
   );
 
+  const { takePartInApproval } = useProjectAccess();
   const pickerDisabled =
-    disabled || status.state === "applying" || status.state === "applied";
+    !takePartInApproval ||
+    disabled ||
+    status.state === "applying" ||
+    status.state === "applied";
 
   const handleParentFeatureChange = useCallback(
     (featureId: string | null) => {

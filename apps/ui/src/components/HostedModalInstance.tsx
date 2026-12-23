@@ -2,6 +2,7 @@ import {
   HostedDiscussOwner,
   ReviewFindingSessionDialog,
 } from "@hey-hey/ui-common/components/InteractionComponent";
+import { ProjectAccessProvider } from "@hey-hey/ui-common/components/ProjectAccess";
 import {
   ProjectContext,
   OrganizationScope,
@@ -32,64 +33,72 @@ export function HostedModalInstance({
   return (
     <OrganizationScope organizationId={organizationId}>
       <ProjectContext.Provider value={{ organizationId, projectId, navigate }}>
-        <OpenItemsProvider
+        <ProjectAccessProvider
           organizationId={organizationId}
           projectId={projectId}
-          userId={user?.id ?? null}
         >
-          <OpenItemsPreviewHost
+          <OpenItemsProvider
             organizationId={organizationId}
             projectId={projectId}
+            userId={user?.id ?? null}
           >
-            {request.type === "discuss" ? (
-              <HostedDiscussOwner request={request} onClose={onClose} />
-            ) : request.type === "reviewFinding" ? (
-              <ReviewFindingSessionDialog request={request} onClose={onClose} />
-            ) : request.type === "triage" ? (
-              <OpenItemsTriageReview
-                organizationId={organizationId}
-                projectId={projectId}
-                open
-                onClosed={onClose}
-                ownerKey={instanceId}
-              />
-            ) : request.type === "commit" ? (
-              <CommitChangesModal
-                opening={request}
-                ownerKey={instanceId}
-                onClose={onClose}
-              />
-            ) : (
-              <OpenItemsPreviewInstance
-                organizationId={organizationId}
-                projectId={projectId}
-                previewTarget={
-                  "kind" in request.target
-                    ? createProjectCollectionPreviewRequest(
-                        request.target.collection,
-                      )
-                    : "presentation" in request.target
-                      ? {
-                          ...request.target,
-                          ...createOpenItemEntity(
-                            "task",
-                            request.target.entityId,
-                          ),
-                        }
-                      : {
-                          ...createOpenItemEntity(
-                            request.target.entityType,
-                            request.target.entityId,
-                          ),
-                          diagramElementIds: request.target.diagramElementIds,
-                        }
-                }
-                ownerKey={instanceId}
-                closePreview={onClose}
-              />
-            )}
-          </OpenItemsPreviewHost>
-        </OpenItemsProvider>
+            <OpenItemsPreviewHost
+              organizationId={organizationId}
+              projectId={projectId}
+            >
+              {request.type === "discuss" ? (
+                <HostedDiscussOwner request={request} onClose={onClose} />
+              ) : request.type === "reviewFinding" ? (
+                <ReviewFindingSessionDialog
+                  request={request}
+                  onClose={onClose}
+                />
+              ) : request.type === "triage" ? (
+                <OpenItemsTriageReview
+                  organizationId={organizationId}
+                  projectId={projectId}
+                  open
+                  onClosed={onClose}
+                  ownerKey={instanceId}
+                />
+              ) : request.type === "commit" ? (
+                <CommitChangesModal
+                  opening={request}
+                  ownerKey={instanceId}
+                  onClose={onClose}
+                />
+              ) : (
+                <OpenItemsPreviewInstance
+                  organizationId={organizationId}
+                  projectId={projectId}
+                  previewTarget={
+                    "kind" in request.target
+                      ? createProjectCollectionPreviewRequest(
+                          request.target.collection,
+                        )
+                      : "presentation" in request.target
+                        ? {
+                            ...request.target,
+                            ...createOpenItemEntity(
+                              "task",
+                              request.target.entityId,
+                            ),
+                          }
+                        : {
+                            ...createOpenItemEntity(
+                              request.target.entityType,
+                              request.target.entityId,
+                            ),
+                            diagramElementIds: request.target.diagramElementIds,
+                          }
+                  }
+                  ownerKey={instanceId}
+                  closePreview={onClose}
+                />
+              )}
+            </OpenItemsPreviewHost>
+          </OpenItemsProvider>
+        </ProjectAccessProvider>
       </ProjectContext.Provider>
     </OrganizationScope>
   );

@@ -23,6 +23,7 @@ import { readAuthoredBody } from "../Reports/viewer/projectReportBody";
 import { HtmlCssReportBodyThumbnail } from "../shared/HtmlCssReportBodyThumbnail";
 import { useRefElementWidth } from "../shared/useRefElementWidth";
 import { readProjectReportMetadata } from "./projectReportMetadata";
+import { useProjectAccess } from "../ProjectAccess";
 
 const FILTERS = {
   types: [ReportType.ProjectReport],
@@ -172,6 +173,7 @@ export const ProjectReportsOverview = ({
   organizationId: string;
   projectId: string;
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const navigate = useNavigate();
   const paths = usePathService();
   const latest = useProjectReports(organizationId, projectId, {
@@ -200,12 +202,14 @@ export const ProjectReportsOverview = ({
       dataTestId="project-reports-overview"
       inlineActionOnMobile
       action={
-        <Button
-          data-testid="project-report-create-route"
-          onClick={() => navigate(paths.createProjectReport(projectId))}
-        >
-          Create report
-        </Button>
+        startAgentSessions ? (
+          <Button
+            data-testid="project-report-create-route"
+            onClick={() => navigate(paths.createProjectReport(projectId))}
+          >
+            Create report
+          </Button>
+        ) : undefined
       }
     >
       <Stack spacing={1}>

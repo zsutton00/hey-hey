@@ -8,6 +8,7 @@ import type { TaskListItem } from "../Entity/adapters";
 import { EntityListItem, EntityGrid, taskAdapter } from "../Entity";
 import { InteractionComponent } from "../InteractionComponent";
 import { TaskListItemExpandable } from "./TaskListItemExpandable";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface TaskGridProps<TTask extends TaskListItem = TaskListItem> {
   tasks: TTask[];
@@ -40,6 +41,7 @@ export const TaskList = <TTask extends TaskListItem>({
   expandedTaskIds,
   onToggleTaskExpand,
 }: TaskGridProps<TTask>) => {
+  const { changeContent } = useProjectAccess();
   const pathService = usePathService();
   const taskType = useWorkItemTypeByKey(organizationId, projectId, "STANDARD");
   const createAction = {
@@ -51,6 +53,11 @@ export const TaskList = <TTask extends TaskListItem>({
       definition: taskType.workItemTypeDefinition,
     },
   };
+
+  const canDelete = changeContent && !readOnly;
+  const defaultEmptyMessage = changeContent
+    ? "Create your first task to get started"
+    : "No tasks yet";
 
   const tasksLookup = useMemo(
     () => Object.fromEntries(tasks.map((t) => [t.id, { name: t.name }])),
@@ -91,7 +98,7 @@ export const TaskList = <TTask extends TaskListItem>({
                   onToggleTaskExpand?.(task.id, expanded)
                 }
                 onDelete={
-                  onDelete && !readOnly
+                  canDelete && onDelete
                     ? () => {
                         onDelete(task);
                       }
@@ -101,8 +108,8 @@ export const TaskList = <TTask extends TaskListItem>({
             </InteractionComponent>
           )}
           keyExtractor={(task) => task.id}
-          emptyMessage={emptyMessage || "Create your first task to get started"}
-          showCreateButton={showCreateButton}
+          emptyMessage={emptyMessage || defaultEmptyMessage}
+          showCreateButton={showCreateButton && changeContent}
           onCreateItem={onCreateTask}
           createAction={createAction}
         />
@@ -143,7 +150,7 @@ export const TaskList = <TTask extends TaskListItem>({
               <EntityListItem
                 {...props}
                 onDelete={
-                  onDelete && !readOnly
+                  canDelete && onDelete
                     ? () => {
                         onDelete(task);
                       }
@@ -154,8 +161,8 @@ export const TaskList = <TTask extends TaskListItem>({
           );
         }}
         keyExtractor={(task) => task.id}
-        emptyMessage={emptyMessage || "Create your first task to get started"}
-        showCreateButton={showCreateButton}
+        emptyMessage={emptyMessage || defaultEmptyMessage}
+        showCreateButton={showCreateButton && changeContent}
         onCreateItem={onCreateTask}
         createAction={createAction}
       />

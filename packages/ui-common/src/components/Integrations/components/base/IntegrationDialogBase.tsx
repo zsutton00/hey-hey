@@ -16,6 +16,7 @@ import HelpIcon from "@mui/icons-material/Help";
 import CloseIcon from "@mui/icons-material/Close";
 import type { IntegrationType } from "../../../../api";
 import AnimatedButton from "../../../../components/AnimatedButton";
+import { useProjectAccess } from "../../../ProjectAccess";
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -63,6 +64,7 @@ export const IntegrationDialogBase: React.FC<IntegrationDialogBaseProps> = ({
   helpContent,
   showActions = true,
 }) => {
+  const { changeContent } = useProjectAccess();
   const [activeTab, setActiveTab] = useState(0);
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
@@ -176,16 +178,18 @@ export const IntegrationDialogBase: React.FC<IntegrationDialogBaseProps> = ({
       {showActions && activeTab === 0 && (
         <DialogActions>
           <Button onClick={onClose} disabled={isCreating}>
-            Cancel
+            {changeContent ? "Cancel" : "Close"}
           </Button>
-          <AnimatedButton
-            onClick={onSubmit}
-            disabled={!isFormValid || isCreating}
-            loading={isCreating}
-            variant="contained"
-          >
-            {buttonLabel}
-          </AnimatedButton>
+          {changeContent && (
+            <AnimatedButton
+              onClick={onSubmit}
+              disabled={!isFormValid || isCreating}
+              loading={isCreating}
+              variant="contained"
+            >
+              {buttonLabel}
+            </AnimatedButton>
+          )}
         </DialogActions>
       )}
     </Dialog>
