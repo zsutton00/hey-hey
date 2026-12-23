@@ -58,10 +58,10 @@ export function readPreparedTest(payload: unknown) {
 
 const describeNeeds = (needs: TestRunServiceNeeds | null): string => {
   if (needs === null) {
-    return 'Hey Hey could not read which Services this Test checks. Work them out with `get_context` on the items it cites and the tasks that fulfil them, then read what tests them with `get_edges`.';
+    return "Hey Hey could not read which Services this Test checks. Work out what the Test checks from its steps, the items it cites (`get_context`) and the project's Services (`list_services`), then read what tests them with `get_edges`.";
   }
   if (needs.underTest.length === 0) {
-    return 'Neither the Test nor the tasks that fulfil the requirements it cites name a Service. Work out what the Test checks with `get_context` on the items it cites, then read what tests them with `get_edges`.';
+    return "Neither the Test nor the tasks that fulfil the requirements it cites name a Service. Work out what the Test checks from its steps, the items it cites (`get_context`) and the project's Services (`list_services`), then read what tests them with `get_edges`.";
   }
 
   const relationships = needs.testedBy.map(
@@ -212,6 +212,7 @@ export const testRunnerHandler = {
   runnerKind: 'provider_session',
   launchEntity: 'none',
   service: 'optional',
+  additionalAllowedTools: ['list_services'],
   implementationReadiness: 'none',
   providerSessionCountsForContext: true,
   leanRuntimeProfile: {
@@ -403,10 +404,10 @@ Run this one Test and verify its written expected outcome with the test runner t
 
 ## Where the Test runs
 
-1. Work out which Services the Test checks. Start from the Services below and match them to the Test's steps, expected outcome and cited items. Not every Service listed is necessarily checked, and the Test may check one that is not listed.
+1. Work out which Services the Test checks. Start from the Services below and match them to the Test's steps, expected outcome and cited items. Not every Service listed is necessarily checked, and the Test may check one that is not listed; \`list_services\` names the project's Services. When you cannot tell which Service it checks, ask with \`ask_test_runner_question\`, one option per candidate Service, then finish your turn without recording a result.
 2. The tested-by relationships recorded for the listed Services are below. Each names a Service that holds tests for another, possibly the same Service, and its description says what those tests are and how they run, including the runner (Playwright, Cypress, Vitest or any other). For a Service the Test checks that is not listed, read what tests it with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call).
 3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Asking shows the question and ends your turn: finish your turn without recording a result. The person's answer arrives as your next message; continue the run from there with the setup they chose.
-4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration, authentication and fixtures. Do not search or use other repositories. The run is given only the Services it is expected to need; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. If it is still not admitted and no check has run, submit \`setupNeeded\` naming it.
+4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration and authentication, and build on its existing fixtures and helpers. Do not search other repositories for a test setup, and do not run or write in them. The run is given only the Services it is expected to need, which may be none; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. Reading the code under test needs no access, so do not request it for that. If the testing Service is still not admitted and no check has run, submit \`setupNeeded\` naming it.
 
 The listed Services' recorded testing choices are below; for a Service that is not listed, the same \`get_edges\` read returns \`testingByService\`: a Service's recorded testing choice, in the person's words, with the date and who recorded it (\`not_wanted\`, wholly or for the parts its scope names; or \`not_yet\`; \`unreadable\` means unknown). A choice only stops setup offers the person did not ask for. This Test was run on purpose, so a recorded choice does not change what you do when nothing tests a Service the Test checks: show the setup card as below, and say in the card's context that the person recorded "not yet" or "not wanted" and when, so they can answer quickly. Use the wording and date with judgement; it is not a rule.
 
@@ -420,7 +421,7 @@ Sign-in belongs to the project's own setup: if it does not sign in on its own, t
 
 After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are, the runner, where they target by default and how to point them elsewhere, and a run command to run from the root of the testing Service's own checkout, with no absolute paths, usernames or other details of this machine. Once that TEST_REPORT is saved with a pass or a fail, recording the setup is your job: call \`record_test_setup\` with the card's requestId (\`setupRequestId\` below) as your last action. It names the run that proved the setup and shows the result on the card, so do not describe the card. If it reports a failure, tell the person in one sentence why it failed. The card offers Try again, which records without running the Test again, so never ask them to run the Test again. Do not record after a Setup needed result.
 
-When the chosen relationship cannot be used before any check runs, for example its runner is not installed, the application is not reachable or sign-in fails, the result is Setup needed, not a failure. Do not record any check. Call \`create_report\` with failureReason null, an empty evidence array and \`setupNeeded\` naming the testing Service, its description and the specific safe cause, so the person can fix the setup or correct the relationship. Once any check has run, the result is a pass or a failure: use failureReason instead.
+Setup needed means the testing setup itself is missing or cannot be used: nothing tests the Service, the person says setup is still needed, access is refused, the runner is not installed, the application is not reachable, sign-in fails, or the environment cannot run the Test. A missing script, helper or fixture is never one of these: writing it is this run's work. When one of these applies before any check runs, the result is Setup needed, not a failure. Do not record any check. Call \`create_report\` with failureReason null, an empty evidence array and \`setupNeeded\` naming the testing Service, its description and the specific safe cause, so the person can fix the setup or correct the relationship. Once any check has run, the result is a pass or a failure: use failureReason instead.
 
 ${describeNeeds(needs)}
 
@@ -430,7 +431,7 @@ ${codingWorktreeAttachGuidance}
 
 ${
   newScript
-    ? `Write a permanent test script in the testing Service's normal test location, following the runner's conventions and the existing tests there, from the captured assumptions, steps and expected outcome. Execute it once and inspect the output. Commit only the script on the run branch, including when its assertion fails. Include these Git trailers:
+    ? `Write a permanent test script in the testing Service's normal test location, following the runner's conventions and the existing tests there, from the captured assumptions, steps and expected outcome. When no existing spec or helper performs a step the way the Test words it, implement that step in the new script. Execute it once and inspect the output. Commit only the script on the run branch, including when its assertion fails. Include these Git trailers:
 Hey-Hey-Test: ${progress.test.testId}
 Hey-Hey-Test-Version: ${progress.test.testVersion}
 Hey-Hey-Script: <repository-relative path>
@@ -441,17 +442,17 @@ Verify that the committed tree contains the script at that path. Include the pat
 
 Use the runner only to execute the selected script. If committing or verifying fails, record the cause in failureReason. Preserve the Test and application code.
 
-Apply the run guidance when supplied. With no guidance, use the testing Service's existing setup as it is. Keep credentials and sensitive URL parameters out of reports and evidence links.
+Apply the run guidance when supplied. With no guidance, take the environment, sign-in and way of running from the testing Service's existing setup as it is. Keep credentials and sensitive URL parameters out of reports and evidence links.
 
 ## Assumptions
 
-When the Test captured below has \`assumptions\`, make sure each one is true before the first step, using the project's own setup and fixtures. A new script sets them up itself. They are not steps: never add them to the checklist. When one cannot be made true before any check runs, the result is Setup needed, naming that assumption.
+When the Test captured below has \`assumptions\`, make sure each one is true before the first step, using the project's own setup and fixtures. A new script does whatever work that takes. They are not steps: never add them to the checklist. When the environment cannot provide one before any check runs, the result is Setup needed, naming that assumption.
 
 ## Recording results
 
 Before executing the script, call register_test_checklist. Split the written steps into individual actions and copy the text verbatim into the array, without dropping Markdown markers or any written text. The host checks that the entries join back to the full steps, assigns IDs and appends the complete expected outcome as a separate assertion. If a checklist is already registered, reuse its IDs and continue from the recorded results.
 
-Only run from the admitted repositories listed below. If the list is empty, report that no project repository is available on this machine. If the Test has no written steps or expected outcome, report a failure naming the missing input. If execution fails, identify the step and the cause. Call record_test_check as each check finishes. Use PASSED only for executed checks observed to pass, including the separate expected-outcome check after verifying the entire written outcome. Never record a pass for a check you could not execute. Record the actual target you observed. Use a null target if none was reached. Include accessible links to available screenshots, traces or other evidence.
+Only run from admitted repositories: those listed below and any approved later. Write nothing until you have one. If the Test has no written steps or expected outcome, report a failure naming the missing input. If execution fails, identify the step and the cause. Call record_test_check as each check finishes. Use PASSED only for executed checks observed to pass, including the separate expected-outcome check after verifying the entire written outcome. Never record a pass for a check you could not execute. Record the actual target you observed. Use a null target if none was reached. Include accessible links to available screenshots, traces or other evidence.
 
 Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, except after a pass or a fail of a setup chosen on the card, where \`record_test_setup\` comes after it as described above and is your last action. Supply payload fields target, failureReason and evidence, setupNeeded only for a setup that cannot be used as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
 

@@ -29,9 +29,9 @@ export class TaskMonitorNodeServices {
   ) {}
 
   /**
-   * The same Services a single run of the item gets: every active project Service bound on this
-   * machine, with the item's own linked ones first so one of them is the launch Service. A Test
-   * run gets only the Services it is expected to need when they can be worked out.
+   * The same Services a single run of the item gets. A Test run gets only the Services it is
+   * known to need, which may be none. Other modes get every active project Service bound on this
+   * machine, with the item's own linked ones first so one of them is the launch Service.
    */
   public async resolve({
     organizationId,
@@ -70,15 +70,19 @@ export class TaskMonitorNodeServices {
       { organizationId, projectId, testId: nodeId },
       linkedServiceIds,
     );
-    const selection = selectTestRunServices(needs, bound, linkedServiceIds);
+    const serviceIds = selectTestRunServices(needs, bound, linkedServiceIds);
+    const needed = needs
+      ? [...needs.testedBy.map(({ testerId }) => testerId), ...needs.underTest]
+      : linkedServiceIds;
     this.dependencies.logger.info('task_monitor.node.services.test_run', {
       projectId,
       nodeId,
-      narrowed: selection.narrowed,
-      serviceIds: selection.serviceIds,
+      needsUnreadable: needs === null,
+      serviceIds,
+      unboundServiceIds: [...new Set(needed)].filter((serviceId) => !bound.includes(serviceId)),
       boundServiceCount: bound.length,
     });
-    return selection.serviceIds;
+    return serviceIds;
   }
 
   private async readTestNeeds(

@@ -127,7 +127,7 @@ const readNeeds = async (
  * Reads, when a Test run starts, which Services the Test checks and what tests
  * them: the Services of the Test and of the tasks that fulfil the requirements
  * it cites, and their recorded tested-by relationships. Resolves to null when
- * they cannot be read; the run then goes ahead without the narrower scope.
+ * they cannot be read; the run then gets only the Services linked to the Test.
  */
 export function useTestRunServiceNeedsReader() {
   const client = useApolloClient();
