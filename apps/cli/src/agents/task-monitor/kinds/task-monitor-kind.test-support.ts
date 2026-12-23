@@ -21,10 +21,16 @@ const dollarQuotedJson = <T = Record<string, unknown>>(file: string, tag: string
  * migration order: the Task kind, then its policies for any key the kind does not declare.
  */
 export const shippedTaskMonitorKind = (): WorkItemTypeMonitorKind => {
+  const declared = dollarQuotedJson<{ allowedLaunchMethods: string[] }>(
+    'V2026.11.13.064226__publish_task_monitor_task_kind.sql',
+    'kind',
+  );
   const published = {
     ...dollarQuotedJson('V2026.11.16.102036__publish_monitor_acceptance_effects.sql', 'acceptance'),
     ...dollarQuotedJson('V2026.11.15.224545__publish_task_monitor_kind_policies.sql', 'policies'),
-    ...dollarQuotedJson('V2026.11.13.064226__publish_task_monitor_task_kind.sql', 'kind'),
+    ...declared,
+    // A later migration removes Plan and publishes no literal of its own.
+    allowedLaunchMethods: declared.allowedLaunchMethods.filter((method) => method !== 'plan'),
     setupSettings: dollarQuotedJson<unknown[]>(
       'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
       'settings',
