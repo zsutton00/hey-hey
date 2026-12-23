@@ -70,7 +70,6 @@ import {
 import type { FieldComponentProps, FieldConfig } from "./types";
 import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
 import { useTestsCardChoices } from "./useTestsCardChoices";
-import { useProjectAccess } from "../../ProjectAccess";
 
 interface TestsCardFieldProps extends Omit<FieldComponentProps, "config"> {
   config: FieldConfig & { payload: TestsCardPayload };
@@ -159,7 +158,6 @@ function TestsCard({
   payload: TestsCardPayload;
   context: TestsCardFieldProps["context"];
 }) {
-  const { changeContent, startAgentSessions } = useProjectAccess();
   const { organizationId, projectId } = context;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -603,12 +601,8 @@ function TestsCard({
         : `${gapCount} ${has} no Test. Choose the ones you want tested.`;
 
   // Choosing what to test comes first; running takes over once there are Tests to run.
-  const canRunAll =
-    startAgentSessions &&
-    runnable.length > 0 &&
-    (hasOwnTests || gaps.length === 0);
-  const canAnswerGaps = changeContent && choices.hasOpen;
-  const submitIsPrimary = canAnswerGaps && !canRunAll;
+  const canRunAll = runnable.length > 0 && (hasOwnTests || gaps.length === 0);
+  const submitIsPrimary = choices.hasOpen && !canRunAll;
   const alerts = [
     sendError ? (
       <Alert key="send" severity="error" data-testid="tests-card-send-error">
@@ -799,8 +793,8 @@ function TestsCard({
           </Stack>
         </ConversationCardSection>
       ) : null}
-      {canAnswerGaps ? <GuidanceField choices={choices} /> : null}
-      {canAnswerGaps && !submitIsPrimary ? (
+      {choices.hasOpen ? <GuidanceField choices={choices} /> : null}
+      {choices.hasOpen && !submitIsPrimary ? (
         <SubmitChoices choices={choices} primary={false} />
       ) : null}
 
@@ -919,7 +913,6 @@ function TestSection({
   onSendBack: (failure: TestFailure) => void;
   onLogBug: (failure: TestFailure) => void;
 }) {
-  const { startAgentSessions, takePartInApproval } = useProjectAccess();
   const kindLabel = KIND_LABEL[view.entry.kind];
 
   if (view.state === "loading") {
@@ -966,33 +959,31 @@ function TestSection({
           <Chip size="small" variant="outlined" label={kindLabel} />
         ) : null}
         {proposal && view.decision === "waiting" ? (
-          takePartInApproval && (
-            <>
-              <Button
-                size="small"
-                variant="outlined"
-                data-testid="tests-card-approve"
-                disabled={deciding}
-                onClick={() => onDecide(proposal, true)}
-                sx={{
-                  borderColor: "var(--card-main)",
-                  color: "var(--card-main)",
-                }}
-              >
-                Approve
-              </Button>
-              <Button
-                size="small"
-                variant="text"
-                data-testid="tests-card-reject"
-                disabled={deciding}
-                onClick={() => onDecide(proposal, false)}
-                sx={{ color: "text.secondary" }}
-              >
-                Reject
-              </Button>
-            </>
-          )
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              data-testid="tests-card-approve"
+              disabled={deciding}
+              onClick={() => onDecide(proposal, true)}
+              sx={{
+                borderColor: "var(--card-main)",
+                color: "var(--card-main)",
+              }}
+            >
+              Approve
+            </Button>
+            <Button
+              size="small"
+              variant="text"
+              data-testid="tests-card-reject"
+              disabled={deciding}
+              onClick={() => onDecide(proposal, false)}
+              sx={{ color: "text.secondary" }}
+            >
+              Reject
+            </Button>
+          </>
         ) : (
           <Typography
             variant="caption"
@@ -1002,7 +993,7 @@ function TestSection({
             {view.decision === "approved" ? "Approved" : "Rejected"}
           </Typography>
         )}
-        {startAgentSessions && view.decision === "approved" && view.testId ? (
+        {view.decision === "approved" && view.testId ? (
           <Button
             size="small"
             variant="outlined"
@@ -1086,7 +1077,6 @@ function FailureNextStep({
   onSendBack: (failure: TestFailure) => void;
   onLogBug: (failure: TestFailure) => void;
 }) {
-  const { startAgentSessions } = useProjectAccess();
   if (failure.sentBack === "READY_TO_CHECK_AGAIN") {
     return (
       <Typography
@@ -1108,10 +1098,6 @@ function FailureNextStep({
         Sent back to be fixed.
       </Typography>
     );
-  }
-
-  if (!startAgentSessions) {
-    return null;
   }
 
   return (

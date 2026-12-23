@@ -2,7 +2,6 @@ import { usePlatformAdminAccess } from "@hey-hey/ui-common/data";
 import { WebPathService } from "@hey-hey/ui-common";
 import type { ReasoningEffort } from "@hey-hey/ui-common/agent-sessions-runtime";
 import {
-  AgentSessionStatus,
   EntityType,
   WorkflowName,
   ValidationLaunchContextScopeEnum,
@@ -37,8 +36,6 @@ import { useAcknowledgeAgentSessionOutputAttentionOnOpen } from "../useAcknowled
 import { AgenticAgentSessionBreadcrumbs } from "./AgenticAgentSessionBreadcrumbs";
 import { buildAgentSessionPageComposition } from "./agentSessionPageComposition";
 import { useAgenticAgentSessionPageState } from "./useAgenticAgentSessionPageState";
-import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
-import { useTranslation } from "react-i18next";
 
 interface AgenticAgentSessionPageProps {
   routeFamily: "project" | "plan" | "task";
@@ -67,8 +64,6 @@ export const AgenticAgentSessionPage = ({
   agentSessionId: agentSessionIdOverride,
   preview = false,
 }: AgenticAgentSessionPageProps) => {
-  const { isReadOnly, startAgentSessions } = useProjectAccess();
-  const { t } = useTranslation();
   const { isPlatformAdmin } = usePlatformAdminAccess();
   const [routeActiveDebugTab, setRouteActiveDebugTab] = useQueryState(
     "debugTab",
@@ -141,12 +136,6 @@ export const AgenticAgentSessionPage = ({
     agentSessionId: agentSessionIdOverride,
     preview,
   });
-  // Only someone who can run sessions sets one up, so a reader sees that it is waiting.
-  const showNotStarted =
-    isReadOnly &&
-    (mode === "setup" ||
-      (mode === "active" &&
-        agentSession?.status === AgentSessionStatus.NotStarted));
   const layoutMainScrollOwner = useLayoutMainScrollOwner();
   const mainContentRef = layoutMainScrollOwner?.mainContentRef ?? null;
   const codingSessionScrollPolicy = useMemo<ConversationScrollPolicy>(
@@ -418,18 +407,7 @@ export const AgenticAgentSessionPage = ({
                 exit="exit"
                 style={{ width: "100%" }}
               >
-                {showNotStarted ? (
-                  <Alert
-                    severity="info"
-                    data-testid="agent-session-not-started"
-                  >
-                    {t(
-                      "agentSession.notStarted",
-                      "This session hasn't started yet.",
-                    )}
-                  </Alert>
-                ) : null}
-                {mode === "setup" && startAgentSessions ? (
+                {mode === "setup" ? (
                   <AgenticSetupSection
                     organizationId={organizationId}
                     projectId={projectId}
@@ -445,9 +423,7 @@ export const AgenticAgentSessionPage = ({
                   />
                 ) : null}
 
-                {startAgentSessions &&
-                startingValidation &&
-                validationTaskId ? (
+                {startingValidation && validationTaskId ? (
                   <StartValidationDialog
                     organizationId={organizationId}
                     projectId={projectId}
@@ -481,7 +457,7 @@ export const AgenticAgentSessionPage = ({
                   />
                 ) : null}
 
-                {mode === "active" && !showNotStarted ? (
+                {mode === "active" ? (
                   provider &&
                   (serviceId ||
                     nodeDecisionWorkflowName === WorkflowName.FeatureSync) ? (

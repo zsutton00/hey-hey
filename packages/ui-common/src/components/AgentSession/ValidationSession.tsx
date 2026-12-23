@@ -21,7 +21,6 @@ import {
   buildValidationWalkthroughPayload,
   type ValidationTarget,
 } from "./useValidationLauncher";
-import { useProjectAccess } from "../ProjectAccess";
 
 export interface ValidationSessionProps {
   organizationId: string;
@@ -79,7 +78,6 @@ const UnstartedValidation = ({
   agentSession: AgentSessionDto;
   target: ValidationTarget;
 }) => {
-  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const [starting, setStarting] = useState(false);
 
@@ -96,15 +94,14 @@ const UnstartedValidation = ({
         <Typography variant="body2" color="text.secondary">
           {t("startValidation.notStartedDetail")}
         </Typography>
-        {startAgentSessions && (
-          <Button
-            variant="contained"
-            data-testid="validation-session-start"
-            onClick={() => setStarting(true)}
-          >
-            {t("startValidation.submit")}
-          </Button>
-        )}
+
+        <Button
+          variant="contained"
+          data-testid="validation-session-start"
+          onClick={() => setStarting(true)}
+        >
+          {t("startValidation.submit")}
+        </Button>
       </Stack>
       {starting ? (
         <StartValidationDialog
