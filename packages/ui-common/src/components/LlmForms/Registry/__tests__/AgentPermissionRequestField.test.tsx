@@ -1,5 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import type { AgentRequestPermissionPayload } from "../../../../api";
+import {
+  type AgentRequestPermissionPayload,
+  MessageStatus,
+} from "../../../../api";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentPermissionRequestField } from "../AgentPermissionRequestField";
@@ -47,8 +50,10 @@ const renderField = (overrides?: {
   agentSessionId?: string | undefined;
   availableDecisions?: AgentRequestPermissionPayload["permissionRequest"]["availableDecisions"];
   command?: { text: string; summary: string };
+  messageStatus?: MessageStatus;
 }) => {
   const context = {
+    messageStatus: overrides?.messageStatus,
     conversationId: "conversation-1",
     organizationId: "org-1",
     projectId: "project-1",
@@ -104,6 +109,19 @@ describe("AgentPermissionRequestField", () => {
 
     expect(screen.getByText(command.text)).toBeVisible();
     expect(screen.getByText(`Reason: ${command.summary}`)).toBeVisible();
+  });
+
+  it("offers no answer on a card that closed without one", () => {
+    renderField({ messageStatus: MessageStatus.Completed });
+
+    expect(
+      screen.getByTestId("permission-request-expired-request-1"),
+    ).toBeVisible();
+    for (const button of screen.getAllByRole("button", {
+      name: /^(Approve|Deny)$/,
+    })) {
+      expect(button).toBeDisabled();
+    }
   });
 
   it("does not repeat the command as the reason", () => {

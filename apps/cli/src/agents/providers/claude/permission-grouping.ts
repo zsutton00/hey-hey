@@ -20,6 +20,11 @@ const GROUPED_PERMISSION_TOOLS: Readonly<
   WebFetch: { descriptiveFields: ['url'], showInFull: true },
 };
 
+/** A network prompt belongs to a running command, which dies with the CLI process. */
+export function permissionEndsWithProcess(toolName: string): boolean {
+  return toolName === 'SandboxNetworkAccess';
+}
+
 export function isGroupedPermissionTool(toolName: string): boolean {
   return Object.hasOwn(GROUPED_PERMISSION_TOOLS, toolName);
 }

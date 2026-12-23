@@ -24,6 +24,7 @@ import {
   toPermissionRequestUiMarker,
   toPermissionRequestSummaryText,
 } from '../../agents/message-mapping';
+import { permissionEndsWithProcess } from '../../agents/providers/claude/permission-grouping';
 
 const permissionPayloadSchema = z.object({
   responseType: z.literal(AgentRequestPermissionPayloadResponseTypeEnum.AgentRequestPermissionV1),
@@ -189,7 +190,9 @@ export const handlePermission = async (
         },
         stamp: null,
       });
-      ctx.recordPermissionRequestMessage(parsed.permissionRequest.id, messageId, data);
+      ctx.recordPermissionRequestMessage(parsed.permissionRequest.id, messageId, data, {
+        endsWithProcess: permissionEndsWithProcess(parsed.permissionRequest.permissionType),
+      });
       ctx.observeProviderPhase('awaiting_approval');
       return;
     }
