@@ -7,15 +7,19 @@ import {
   ReportSortBy,
   ReportSortOrder,
   ReportType,
+  RequirementTestsOutcome,
   type RequirementTestsReportPayload,
 } from '@hey-hey/contracts/api/models';
 import { restrictedConfiguration } from '../../shared/api/read-restriction';
 import type { TestAuthoringDeps } from '../test-authoring/test-authoring-context';
 
 const MESSAGE_PAGE_SIZE = 100;
+const REPORT_PAGE_SIZE = 50;
 
-/** The part of a posted message that says which saved list a Tests card shows. */
+/** The part of a posted message that says which card it is and which saved list it shows. */
 const postedCard = z.object({
+  id: z.string(),
+  createdAt: z.string(),
   data: z
     .object({
       uiElements: z
@@ -24,6 +28,7 @@ const postedCard = z.object({
             type: z.string(),
             payload: z
               .object({
+                requestId: z.string().optional(),
                 reportId: z.string().optional(),
               })
               .optional(),
@@ -37,6 +42,14 @@ const postedCard = z.object({
 export interface SavedTestsList {
   reportId: string;
   payload: RequirementTestsReportPayload;
+  /** Whether the session saved a list of what its work delivers, not only drafting results. */
+  listedWork: boolean;
+}
+
+/** A Tests card in the conversation, and the saved list it shows. */
+export interface PostedTestsCard {
+  messageId: string;
+  reportId: string | null;
 }
 
 export interface TestsCardHistoryScope {
@@ -47,9 +60,9 @@ export interface TestsCardHistoryScope {
 }
 
 /**
- * What the platform holds about a session's Tests card: the newest list the session saved, and
- * whether a card showing it was already posted. Lets a Run that restarted show the card its
- * earlier process held without posting it twice.
+ * What the platform holds about a session's Tests card: the newest list the session saved, and the
+ * card already in the conversation. Lets a Run that restarted show the card its earlier process
+ * held, or update the one it posted, without posting it twice.
  */
 export class TestsCardHistory {
   private readonly reports: ReportsApi;
@@ -82,29 +95,41 @@ export class TestsCardHistory {
       entityId: agentSessionId,
       sortBy: ReportSortBy.CreatedAt,
       sortOrder: ReportSortOrder.Desc,
-      limit: 1,
+      limit: REPORT_PAGE_SIZE,
     });
-    const newest = response.data.data?.[0];
+    const saved = response.data.data ?? [];
+    const [newest] = saved;
     if (!newest) {
       return null;
     }
     if (newest.payload.reportType !== ReportType.RequirementTests) {
       throw new Error(`Report ${newest.id} is a ${newest.payload.reportType} report.`);
     }
-    return { reportId: newest.id, payload: newest.payload };
+    return {
+      reportId: newest.id,
+      payload: newest.payload,
+      // A failed pass may have been either; only a finished drafting result is certainly not a list.
+      listedWork: saved.some(
+        ({ payload }) =>
+          payload.reportType === ReportType.RequirementTests &&
+          payload.outcome !== RequirementTestsOutcome.Drafted,
+      ),
+    };
   }
 
-  /** Whether the conversation already has a Tests card showing this list. */
-  public async isShown(reportId: string): Promise<boolean> {
-    for await (const card of this.postedCards()) {
-      if (card.reportId === reportId) {
-        return true;
+  /** The newest copy of the session's card in the conversation, or null when none was posted. */
+  public async newestCard(requestId: string): Promise<PostedTestsCard | null> {
+    let newest: (PostedTestsCard & { createdAt: number }) | null = null;
+    for await (const { messageId, createdAt, payload } of this.postedCards()) {
+      const postedAt = Date.parse(createdAt);
+      if (payload.requestId === requestId && (!newest || postedAt > newest.createdAt)) {
+        newest = { messageId, reportId: payload.reportId ?? null, createdAt: postedAt };
       }
     }
-    return false;
+    return newest && { messageId: newest.messageId, reportId: newest.reportId };
   }
 
-  /** Every Tests card payload posted in the conversation. */
+  /** Every Tests card posted in the conversation. */
   private async *postedCards() {
     const { organizationId, projectId, conversationId } = this.scope;
     for (let page = 1; ; page += 1) {
@@ -120,9 +145,14 @@ export class TestsCardHistory {
       const messages = Array.isArray(data) ? data : (data?.messages ?? []);
       for (const message of messages) {
         const card = postedCard.safeParse(message);
-        for (const { type, payload } of card.data?.data?.uiElements ?? []) {
+        if (!card.success) {
+          continue;
+        }
+
+        const { id, createdAt, data } = card.data;
+        for (const { type, payload } of data?.uiElements ?? []) {
           if (type === ExtendedUIFieldType.TestsCard && payload) {
-            yield payload;
+            yield { messageId: id, createdAt, payload };
           }
         }
       }

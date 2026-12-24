@@ -6921,8 +6921,10 @@ TestsCardPayload:
     The Tests card a coding session shows when its work finishes, taken from the
     newest REQUIREMENT_TESTS report the session saved. It carries identities
     only: names, goals, approval state and results are read live, so the card
-    never shows a stale copy. A newer copy is posted when the list changes, and
-    readers show only the newest copy for a `requestId` in full.
+    never shows a stale copy. Drafting Tests updates the posted card in place
+    and never posts another: the drafted Tests are reviewed as proposals. A
+    later round of work that saves a new list posts its own copy, and readers
+    show only the newest copy for a `requestId` in full.
   required:
     [
       requestId,

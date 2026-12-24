@@ -6,10 +6,12 @@ import {
   type UIElement,
 } from "../../api";
 
-export type ReportAttachmentPresentation = "inline" | "modal" | "interactive";
+/** `hidden` attachments are records: a reply never draws them, but their own page and links do. */
+export type ReportAttachmentPresentation =
+  "inline" | "modal" | "interactive" | "hidden";
 
 interface DisplayReportConfig {
-  presentation: "inline" | "modal";
+  presentation: "inline" | "modal" | "hidden";
 }
 
 interface ReportAttachmentHostPolicy {
@@ -66,6 +68,8 @@ export const REPORT_CONFIG: Partial<Record<ReportType, ReportConfig>> = {
       excludeInterstitial: true,
     },
   },
+  // The Tests card and the Test proposals show what this report records.
+  [ReportType.RequirementTests]: { presentation: "hidden" },
 };
 
 export interface InteractiveReportAttachment {
@@ -75,6 +79,16 @@ export interface InteractiveReportAttachment {
 
 export const getReportConfig = (reportType: ReportType): ReportConfig =>
   REPORT_CONFIG[reportType] ?? DEFAULT_REPORT_CONFIG;
+
+/** The attached reports a message may draw. */
+export const visibleReportAttachments = <
+  T extends Pick<ReportDto, "reportType">,
+>(
+  reports: readonly T[] | undefined,
+): T[] =>
+  (reports ?? []).filter(
+    ({ reportType }) => getReportConfig(reportType).presentation !== "hidden",
+  );
 
 /**
  * Feature Sync decisions always belong to the response attachment surface.

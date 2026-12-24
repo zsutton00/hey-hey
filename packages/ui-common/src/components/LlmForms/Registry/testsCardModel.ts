@@ -49,7 +49,10 @@ export const isCoveringTest = (
 ): boolean =>
   proposalId ? entry.proposalId === proposalId : liveTestId === testId;
 
-/** Every Test on the card: the session's own first, then the others that check its work. */
+/**
+ * Every Test on the card: the session's own first, then the others that check its work. An existing
+ * Test this session proposed a change to is both: the proposal, and the Test as it is now.
+ */
 export const testsCardEntries = ({
   testsAdded,
   testsUpdated,
@@ -68,23 +71,23 @@ export const testsCardEntries = ({
       testId,
     })),
   ];
-  const entries = [...own];
+  const existing: TestsCardEntry[] = [];
   const covering = [...requirementsWithTests, ...mockupsWithTests].flatMap(
     ({ tests }) => tests,
   );
   for (const { proposalId, testId } of covering) {
-    const known = entries.some((entry) =>
-      proposalId ? entry.proposalId === proposalId : entry.testId === testId,
-    );
+    const known = proposalId
+      ? [...own, ...existing].some((entry) => entry.proposalId === proposalId)
+      : existing.some((entry) => entry.testId === testId);
     if (!known) {
-      entries.push({
+      existing.push({
         proposalId: proposalId ?? null,
         kind: "existing",
         testId: testId ?? null,
       });
     }
   }
-  return entries;
+  return [...own, ...existing];
 };
 
 interface SectionInput {
@@ -94,6 +97,12 @@ interface SectionInput {
 
 /** Where a Test stands with the person, read from its proposal. */
 export type TestsCardDecision = "waiting" | "approved" | "rejected";
+
+export const DECISION_LABEL: Record<TestsCardDecision, string> = {
+  approved: "Approved",
+  waiting: "Waiting for approval",
+  rejected: "Rejected",
+};
 
 export type TestsCardView =
   | { state: "loading"; entry: TestsCardEntry }

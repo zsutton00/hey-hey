@@ -26,10 +26,12 @@ import { TestRequirementCitationsSection } from "../../shared/TestRequirementCit
 import {
   GapRow,
   GuidanceField,
+  ListedItem,
   SubmitChoices,
   type GapItem,
 } from "./TestsCardGaps";
 import {
+  DECISION_LABEL,
   gapKey,
   isCoveringTest,
   liveTestIdOf,
@@ -60,12 +62,6 @@ const KIND_LABEL: Record<TestsCardEntryKind, string | null> = {
   existing: null,
 };
 
-const DECISION_LABEL = {
-  approved: "Approved",
-  waiting: "Waiting for approval",
-  rejected: "Rejected",
-};
-
 const entryKey = ({ proposalId, testId }: TestsCardEntry): string =>
   proposalId ?? testId ?? "";
 
@@ -78,8 +74,8 @@ const testMention = (
     : `@[task:${view.testId}|${view.name}]`;
 
 /**
- * The Tests that check what a coding session delivered, and the choice to test or leave each
- * requirement and Mockup that has none. Everything but identities is read live, so a decision
+ * The Tests that already checked what a coding session delivered, and each requirement and Mockup
+ * that had none: the Test this session proposed for it, or the choice to test or leave it. Everything but identities is read live, so a decision
  * made anywhere shows here.
  */
 export function TestsCardField({
@@ -161,15 +157,29 @@ function TestsCard({
     );
     return { entry, liveId, view };
   });
+  const isRejected = (view: TestsCardView) =>
+    view.state === "ready" && view.decision === "rejected";
+  // Cards posted before coverage was recorded cannot say which item a proposal is for, so they
+  // show every Test in full.
+  const recordsCoverage = payload.requirementsWithTests !== undefined;
   // Once approved, a Test this session proposed can also be named as an existing one.
-  const views = cards
-    .filter(
-      ({ entry, liveId }, index) =>
-        entry.kind !== "existing" ||
+  const existingCards = cards.filter(({ entry }) => entry.kind === "existing");
+  const ownCards = cards.filter(({ entry }) => entry.kind !== "existing");
+  const isOwn = (liveId: string) =>
+    ownCards.some(
+      (card) =>
+        card.liveId === liveId &&
+        (card.entry.kind === "new" || !recordsCoverage),
+    );
+  const views = [
+    ...(recordsCoverage ? [] : ownCards),
+    ...existingCards.filter(
+      ({ liveId }, index) =>
         liveId === null ||
-        cards.findIndex((card) => card.liveId === liveId) === index,
-    )
-    .map(({ view }) => view);
+        (!isOwn(liveId) &&
+          existingCards.findIndex((card) => card.liveId === liveId) === index),
+    ),
+  ].map(({ view }) => view);
 
   const featureIds = useMemo(
     () => [
@@ -224,29 +234,45 @@ function TestsCard({
     };
   };
 
-  /** The Tests on the card that still check an item. */
-  const coveringCount = (tests: readonly RequirementTestsCoveringTest[]) =>
-    tests.filter((test) => {
-      const view = cards.find(({ entry, liveId }) =>
+  /** Whether a Test on the card still checks an item, and the ones this session proposed for it. */
+  const coverageOf = (tests: readonly RequirementTestsCoveringTest[]) => {
+    const covering = tests.map((test) => ({
+      test,
+      cards: cards.filter(({ entry, liveId }) =>
         isCoveringTest(test, entry, liveId),
-      )?.view;
+      ),
+    }));
+    const proposed = new Set(
+      covering.flatMap((match) =>
+        match.cards.filter(({ entry }) => entry.kind !== "existing"),
+      ),
+    );
+    return {
       // A proposed Test the person has since rejected no longer checks anything. An existing
       // one still does, even when they reject this session's change to it.
-      const rejected =
-        Boolean(test.proposalId) &&
-        view?.state === "ready" &&
-        view.decision === "rejected";
-      return view !== undefined && !rejected;
-    }).length;
+      covered: covering.some(
+        (match) =>
+          match.cards.length > 0 &&
+          !(
+            match.test.proposalId &&
+            match.cards.every(({ view }) => isRejected(view))
+          ),
+      ),
+      proposedTests: [...proposed].map(({ view }) => view),
+    };
+  };
 
-  const listed: (TestsCardGap & { covered: boolean })[] = [
+  const listed: (TestsCardGap & {
+    covered: boolean;
+    proposedTests: TestsCardView[];
+  })[] = [
     ...(payload.requirementsWithTests ?? []).map(
       ({ featureId, requirementId, tests, plan }) => ({
         kind: "requirement" as const,
         featureId,
         itemId: requirementId,
         plan,
-        covered: coveringCount(tests) > 0,
+        ...coverageOf(tests),
       }),
     ),
     ...payload.requirementsWithoutTests.map(
@@ -257,6 +283,7 @@ function TestsCard({
         reason,
         plan,
         covered: false,
+        proposedTests: [],
       }),
     ),
     ...(payload.mockupsWithTests ?? []).map(
@@ -265,7 +292,7 @@ function TestsCard({
         featureId,
         itemId: mockupId,
         plan,
-        covered: coveringCount(tests) > 0,
+        ...coverageOf(tests),
       }),
     ),
     ...(payload.mockupsWithoutTests ?? []).map(
@@ -276,6 +303,7 @@ function TestsCard({
         reason,
         plan,
         covered: false,
+        proposedTests: [],
       }),
     ),
   ];
@@ -285,6 +313,12 @@ function TestsCard({
       ? requirementOf(featureId, itemId).record?.testsNotWanted
       : mockupOf(itemId)?.testsNotWanted;
   const gaps = listed.filter((item) => !item.covered && !notWanted(item));
+  // Items this session proposed a Test for. The proposal is reviewed as a proposal, not here.
+  const proposedItems = recordsCoverage
+    ? listed.filter(
+        ({ covered, proposedTests }) => covered && proposedTests.length > 0,
+      )
+    : [];
   const choices = useTestsCardChoices(
     payload,
     context,
@@ -307,9 +341,18 @@ function TestsCard({
   const [running, setRunning] = useState<{ testId: string; name: string }>();
   const runningItem = running ? liveReads[running.testId] : undefined;
 
-  const testCount = views.length;
-  const hasOwnTests =
-    payload.testsAdded.length + payload.testsUpdated.length > 0;
+  const proposedViews = proposedItems.flatMap(
+    ({ proposedTests }) => proposedTests,
+  );
+  // A changed Test and the proposal that changes it are one Test.
+  const testCount = new Set(
+    [...views, ...proposedViews]
+      .filter((view) => !isRejected(view))
+      .map(({ entry }) => entry.testId ?? entry.proposalId),
+  ).size;
+  const hasOwnTests = [...views, ...proposedViews].some(
+    (view) => view.entry.kind !== "existing" && !isRejected(view),
+  );
   const testsLead = `${plural(testCount, "Test")} check${testCount === 1 ? "s" : ""} this work.`;
   const gapCount = plural(gaps.length, "item");
   const has = gaps.length === 1 ? "has" : "have";
@@ -372,6 +415,31 @@ function TestsCard({
         />
       ))}
 
+      {proposedItems.length > 0 ? (
+        <ConversationCardSection label="Test proposed">
+          <Stack spacing={2.5}>
+            {proposedItems.map((listedItem) => (
+              <Stack
+                key={gapKey(listedItem)}
+                spacing={1}
+                data-testid="tests-card-proposed-item"
+                data-requirement={gapKey(listedItem)}
+              >
+                <ListedItem
+                  featureId={listedItem.featureId}
+                  featureName={features.get(listedItem.featureId)?.data?.name}
+                  item={gapItemOf(listedItem)}
+                  proposedTests={listedItem.proposedTests}
+                  organizationId={organizationId}
+                  projectId={projectId}
+                  mentionConfig={mentionConfig}
+                />
+              </Stack>
+            ))}
+          </Stack>
+        </ConversationCardSection>
+      ) : null}
+
       {gaps.length > 0 ? (
         <ConversationCardSection label="No Test yet">
           <Stack spacing={2.5}>
@@ -382,6 +450,7 @@ function TestsCard({
                 featureId={gap.featureId}
                 featureName={features.get(gap.featureId)?.data?.name}
                 item={gapItemOf(gap)}
+                proposedTests={gap.proposedTests}
                 reason={gap.reason}
                 plan={gap.plan}
                 choices={choices}

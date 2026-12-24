@@ -8,6 +8,7 @@ export {
   REPORT_CONFIG,
   getReportConfig,
   resolveInteractiveReportResponseUiElement,
+  visibleReportAttachments,
   type InteractiveReportAttachment,
   type ReportAttachmentPresentation,
   type ReportConfig,
