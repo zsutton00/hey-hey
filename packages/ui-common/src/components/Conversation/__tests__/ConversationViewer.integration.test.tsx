@@ -7,6 +7,7 @@ import {
   flattenFixtureMessages,
 } from "../../../test/conversationFixtures";
 import { http, HttpResponse } from "msw";
+import { initializeBrowserApiRuntime } from "../../../clients/client";
 import { conversationThreadHandlers } from "../../../test/conversationGraphQLHandlers";
 import { projectCapabilitiesForRole } from "../../../hooks/auth/useProjectCapabilities";
 import { ProjectAccessContext } from "../../ProjectAccess/ProjectAccessContext";
@@ -183,6 +184,10 @@ vi.mock("../../../clients", () => ({
 // Mock hooks
 vi.mock("../../../hooks/useUserIdentity", () => ({
   useUserIdentity: () => ({ userId: "user-123" }),
+}));
+vi.mock("../../../contexts/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../contexts/AuthContext")>()),
+  useAuth: () => ({ user: { id: "user-123" } }),
 }));
 vi.mock("../../../hooks/useWorkflowStatus", () => ({
   useWorkflowStatus: () => ({ status: "open", canSubmit: true }),
@@ -2765,6 +2770,105 @@ describe("proposal cards on cached older messages", () => {
       </MemoryRouter>,
       { wrapper: createTestWrapper() },
     );
+
+  it("answers a request for Tests with each proposed Test to approve or reject, and nothing standing in for them", async () => {
+    const conversationId = "drafted-tests-conversation";
+    const testType = {
+      projectId: project.id,
+      status: "ACTIVE",
+      definition: {
+        key: "TEST",
+        name: "Test",
+        role: "work-item",
+        sections: [{ key: "goal", title: "Goal", format: "MARKDOWN" }],
+        statuses: [],
+      },
+    };
+    initializeBrowserApiRuntime({ baseUrl: "http://localhost:3000/api/v1" });
+    globalThis.mswServer.use(
+      http.get("*/projects/:projectId/work-item-types", () =>
+        HttpResponse.json({ data: [testType] }),
+      ),
+      http.get("*/projects/:projectId/work-item-type-summaries", () =>
+        HttpResponse.json({ data: [testType] }),
+      ),
+      http.get("*/projects/:projectId/work-item-types/:key", () =>
+        HttpResponse.json({ data: testType }),
+      ),
+    );
+    const proposedTests = ["lockout-test", "unlock-test"].map(
+      (id): ProposalResponseDto => ({
+        ...pendingProposal(id),
+        action: "CREATE",
+        targetEntityType: EntityType.Task,
+        targetEntityId: "00000000-0000-0000-0000-000000000000",
+        title: `Proposed ${id}`,
+        updates: {
+          type: "TEST",
+          name: `Proposed ${id}`,
+          sections: [{ key: "goal", content: "Show the account locks." }],
+        },
+      }),
+    );
+    proposedTests.forEach((proposal) =>
+      servedProposals.set(proposal.id, proposal),
+    );
+    const record: ReportDto = {
+      id: "drafting-record",
+      organizationId: project.organizationId,
+      projectId: project.id,
+      reportType: ReportType.RequirementTests,
+      audience: ReportAudience.ProjectVisible,
+      title: "Drafting record",
+      payload: {
+        reportType: "REQUIREMENT_TESTS",
+        summary: "Two Tests were drafted.",
+        outcome: "DRAFTED",
+        testsAdded: proposedTests.map(({ id }) => ({ proposalId: id })),
+        testsUpdated: [],
+        requirementsWithoutTests: [],
+        unreadableFeatureIds: [],
+      },
+      version: 1,
+      schemaVersion: 1,
+      createdAt: "2026-09-01T00:00:00Z",
+      expiresAt: "2026-10-01T00:00:00Z",
+      entities: [],
+    };
+    const snapshot: ReportDto = {
+      ...record,
+      id: "other-report",
+      reportType: ReportType.Snapshot,
+      title: "Other report",
+      payload: {
+        reportType: "SNAPSHOT",
+        summary: "Another report still shows.",
+      },
+    };
+    servedThread = [
+      {
+        ...agentMessage(
+          conversationId,
+          "drafted-reply",
+          "2026-09-01T00:00:00Z",
+          proposedTests,
+        ),
+        reports: [record, snapshot],
+      },
+    ];
+    renderViewer(conversationId);
+
+    const reply = within(await screen.findByTestId("drafted-reply"));
+    await waitFor(() =>
+      expect(reply.getAllByTestId("proposal-approve")).toHaveLength(2),
+    );
+    expect(reply.getAllByRole("button", { name: /reject/i })).toHaveLength(2);
+    expect(
+      await reply.findByText("Another report still shows."),
+    ).toBeInTheDocument();
+    expect(reply.queryByTestId("report-viewer-drafting-record")).toBeNull();
+    expect(screen.queryByTestId("tests-card")).toBeNull();
+  });
 
   it("shows a rule change and another viewer's approval on a message the delta read skips", async () => {
     const conversationId = "live-older-conversation";

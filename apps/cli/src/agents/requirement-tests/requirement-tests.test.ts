@@ -10,8 +10,11 @@ import type {
 } from '@hey-hey/contracts/api/models';
 import { createTestMessagePoster, createTestRun } from '../../run/run.test-support';
 import type { MessagePoster } from '../../run/message-poster';
+import { handleAssistantComplete } from '../../run/handlers/assistant-complete';
+import { makeDeps, makeTestTurn } from '../../run/handlers/__test-utils';
 import { PendingQuestionStore } from '../../run/pending-question-store';
 import type { Run } from '../../run/run';
+import type { AssistantCompleteEvent } from '../../run/types';
 import type { RegisteredChildLaunchRequest } from '../../run/child-agent-launcher';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { PromptTypeRegistry } from '../prompt-type-registry';
@@ -23,6 +26,7 @@ import {
   requirementTestTools,
 } from './coding-session-tools';
 import { validateToolArgs } from '../submission-tools/argument-validation';
+import type { SettledTurn } from './tests-card';
 import {
   REQUIREMENT_TEST_DRAFTER_ID,
   buildRequirementTestDrafterPrompt,
@@ -160,6 +164,7 @@ interface Platform {
   savedLists?: { id: string; payload: RequirementTestsReportPayload }[];
   /** System messages already in the conversation. */
   messages?: object[];
+  messagesUnreadable?: boolean;
   /** Test results, served by id. */
   results?: { id: string; payload: object }[];
   /** Features that fail to load. */
@@ -217,14 +222,15 @@ const serve = (platform: Platform) =>
         : Response.json({ data: featureItem(platform, feature) });
     }
     if (url.pathname.endsWith('/reports')) {
-      const newest = (platform.savedLists ?? []).at(-1);
+      const newestFirst = [...(platform.savedLists ?? [])].reverse();
       return Response.json({
-        data: newest
-          ? [{ id: newest.id, reportType: 'REQUIREMENT_TESTS', payload: newest.payload }]
-          : [],
+        data: newestFirst.map((saved) => ({ ...saved, reportType: 'REQUIREMENT_TESTS' })),
       });
     }
     if (url.pathname.endsWith('/messages')) {
+      if (platform.messagesUnreadable) {
+        return new Response('unavailable', { status: 503 });
+      }
       return Response.json({ data: firstPage ? (platform.messages ?? []) : [] });
     }
     if (url.pathname.endsWith('/fulfilled-requirements')) {
@@ -289,6 +295,17 @@ const draftsNothing: Drafter = async (check, payload) => {
   }
 };
 
+const codingTurn = {
+  promptType: 'implement',
+  terminalOutcome: 'COMPLETED',
+  userMessage: null,
+} as const;
+const reviewTurn = {
+  promptType: 'code_review',
+  terminalOutcome: 'COMPLETED',
+  userMessage: null,
+} as const;
+
 /** A coding session on the task, whose drafter does what `drafter` says. */
 const startSession = (
   platform: Platform,
@@ -320,9 +337,15 @@ const startSession = (
   const poster = createTestMessagePoster({
     createOutOfBand: (request) => {
       posted.push(request);
-      return Promise.resolve('card-message-id');
+      return Promise.resolve(`message-${String(posted.length)}`);
     },
   });
+  const updates: { messageId: string; data: object }[] = [];
+  const updateCard = vi
+    .spyOn(poster, 'completeConfirmed')
+    .mockImplementation(async (_organizationId, _projectId, messageId, { data }) => {
+      updates.push({ messageId, data: data ?? {} });
+    });
   const followUps = {
     admit: vi.fn(() => Promise.resolve({ replayed: false })),
     durableInputReady: vi.fn(),
@@ -367,15 +390,39 @@ const startSession = (
   const list = calling(LIST_REQUIREMENT_TESTS_TOOL_NAME);
   /** What it does when the person asks for Tests. */
   const draft = calling(DRAFT_REQUIREMENT_TESTS_TOOL_NAME);
+  const cardsIn = (data: object | undefined) =>
+    ((data as { uiElements?: { type: string; payload: unknown }[] } | undefined)?.uiElements ?? [])
+      .filter(({ type }) => type === 'tests_card')
+      .map(({ payload }) => payload as TestsCardPayload);
   /** The Tests cards posted to the conversation, newest last. */
-  const cards = () =>
-    posted.flatMap((request) => {
-      const elements = (request.dto.data as { uiElements?: { type: string; payload: unknown }[] })
-        .uiElements;
-      return (elements ?? [])
-        .filter(({ type }) => type === 'tests_card')
-        .map(({ payload }) => payload as TestsCardPayload);
-    });
+  const cards = () => posted.flatMap(({ dto }) => cardsIn(dto.data));
+  /** What was written over cards already in the conversation, newest last. */
+  const cardUpdates = () =>
+    updates.flatMap(({ messageId, data }) => cardsIn(data).map((card) => ({ messageId, card })));
+  let turns = 0;
+  /**
+   * One turn of the coding agent: it works, replies, and the turn settles. Returns the proposals
+   * the reply it posted carries.
+   */
+  const turn = async (
+    work: () => Promise<unknown>,
+    settled: SettledTurn = codingTurn,
+  ): Promise<string[]> => {
+    turns += 1;
+    const active = makeTestTurn(undefined, `turn-${String(turns)}`);
+    run.setActiveTurn(active);
+    await work();
+    await handleAssistantComplete(
+      { kind: 'assistant_complete', runId: run.runId, summary: 'Done.' } as AssistantCompleteEvent,
+      run,
+      makeDeps(poster),
+      active,
+    );
+    const reply = posted.at(-1)?.dto as { proposalIds?: string[] };
+    await run.requirementTests.card.showAfterTurn(settled);
+    run.setActiveTurn(null);
+    return reply.proposalIds ?? [];
+  };
   return {
     run,
     list,
@@ -384,6 +431,9 @@ const startSession = (
     saved,
     saveReport,
     cards,
+    cardUpdates,
+    updateCard,
+    turn,
     followUps,
     logger: handlerDeps.logger,
   };
@@ -658,12 +708,18 @@ describe('Tests a person asks for', () => {
 
   it("gives the drafter's own words as the reason when it finishes without a Test or a recorded reason", async () => {
     const said = 'check_test_drafts was refused, so I could not propose the Test I wrote.';
-    const { draft, run, saved, cards } = startSession(emptyPlatform(), () => said);
+    const { list, draft, turn, saved, cards, cardUpdates } = startSession(
+      emptyPlatform(),
+      () => said,
+    );
+    await turn(list);
 
-    const reply = await draft();
-    await run.requirementTests.card.showAfterTurn(codingTurn);
+    let reply = '';
+    await turn(async () => {
+      reply = await draft();
+    });
 
-    expect(saved[0]).toMatchObject({
+    expect(saved.at(-1)).toMatchObject({
       outcome: 'FAILED',
       failureReason: expect.stringContaining(said),
       requirementsWithoutTests: [
@@ -672,7 +728,10 @@ describe('Tests a person asks for', () => {
       ],
     });
     expect(reply).toContain(said);
-    expect(cards()).toEqual([expect.objectContaining({ outcome: 'FAILED' })]);
+    expect(cards()).toHaveLength(1);
+    expect(cardUpdates()).toEqual([
+      { messageId: 'message-2', card: expect.objectContaining({ outcome: 'FAILED' }) },
+    ]);
   });
 
   it('keeps work wholly in a Service that wants no Tests off the gaps when drafting stops early', async () => {
@@ -733,15 +792,14 @@ describe('Tests a person asks for', () => {
     },
   );
 
-  it('drafts and shows the card for a task no requirement lists', async () => {
+  it('drafts for a task no requirement lists, and posts no card for a request made in chat', async () => {
     const platform = emptyPlatform({ fulfilled: [] });
-    const { run, draft, saved, cards } = startSession(platform);
+    const { draft, turn, saved, cards } = startSession(platform);
 
-    await draft({ requirements: [locks] });
-    await run.requirementTests.card.showAfterTurn(codingTurn);
+    await turn(() => draft({ requirements: [locks] }));
 
     expect(saved[0]?.requirementsWithoutTests).toMatchObject([locks]);
-    expect(cards()).toHaveLength(1);
+    expect(cards()).toEqual([]);
   });
 
   it('gives only the recorded links when nothing is named', async () => {
@@ -921,18 +979,7 @@ describe('Tests a person asks for', () => {
   });
 });
 
-const codingTurn = {
-  promptType: 'implement',
-  terminalOutcome: 'COMPLETED',
-  userMessage: null,
-} as const;
-const reviewTurn = {
-  promptType: 'code_review',
-  terminalOutcome: 'COMPLETED',
-  userMessage: null,
-} as const;
-
-/** A session the Task Monitor launched, with one Test drafted. */
+/** A session the Task Monitor launched, whose list names one proposed Test. */
 const startMonitoredSession = async () => {
   const platform = emptyPlatform();
   const session = startSession(platform);
@@ -947,7 +994,7 @@ const startMonitoredSession = async () => {
       citing([lockout, requirements.locks], [lockout, requirements.unlocks]),
     ),
   );
-  await session.draft();
+  await session.list();
   return session;
 };
 
@@ -962,25 +1009,20 @@ describe('The Tests card shown when coding work finishes', () => {
   it('shows one card naming the Tests and gaps by ID, even with no files changed', async () => {
     const platform = emptyPlatform({
       fulfilled: [fulfilled(lockout, requirements.locks), fulfilled(search, requirements.finds)],
+      proposals: [testProposal(uuid(60), {}, citing([lockout, requirements.locks]))],
     });
-    const { run, draft, cards } = startSession(platform, async (check) => {
-      await check({ featureId: lockout.id, drafts: [leaf('lockout', [requirements.locks.id])] });
-      const gap = { requirementId: requirements.finds.id, reason: 'Covered elsewhere.' };
-      await check({ featureId: search.id, notDrafted: [gap] });
-      platform.proposals.push(testProposal(uuid(60), {}, citing([lockout, requirements.locks])));
-    });
+    const { run, list, turn, cards } = startSession(platform);
 
-    await draft();
-    await run.requirementTests.card.showAfterTurn(codingTurn);
+    await turn(list);
     // Review, or any later turn that saved nothing new, adds no second copy.
-    await run.requirementTests.card.showAfterTurn(codingTurn);
+    await turn(async () => undefined);
 
     expect(cards()).toEqual([
       expect.objectContaining({
         requestId: run.requirementTests.card.requestId,
         taskId,
         reportId: uuid(701),
-        outcome: 'DRAFTED',
+        outcome: 'LISTED',
         testsAdded: [{ proposalId: uuid(60) }],
         testsUpdated: [],
         requirementsWithoutTests: [
@@ -990,17 +1032,16 @@ describe('The Tests card shown when coding work finishes', () => {
     ]);
   });
 
-  it('posts a newer copy when a later turn changes the list', async () => {
-    const platform = emptyPlatform();
-    const { run, draft, cards } = startSession(platform);
+  it('posts a card of its own for a later round of work', async () => {
+    const { list, turn, cards } = startSession(emptyPlatform());
 
-    await draft();
-    await run.requirementTests.card.showAfterTurn(codingTurn);
-    platform.proposals.push(lockoutTest());
-    await draft();
-    await run.requirementTests.card.showAfterTurn(codingTurn);
+    await turn(() => list({ requirements: [locks] }));
+    await turn(() => list({ requirements: [locks, unlocks] }));
 
-    expect(cards().map(({ testsAdded }) => testsAdded)).toEqual([[], [{ proposalId: uuid(60) }]]);
+    expect(cards().map(({ requirementsWithoutTests }) => requirementsWithoutTests)).toEqual([
+      [locks],
+      [locks, unlocks],
+    ]);
     expect(new Set(cards().map(({ requestId }) => requestId)).size).toBe(1);
   });
 
@@ -1024,7 +1065,7 @@ describe('The Tests card shown when coding work finishes', () => {
   });
 
   it('posts once in a Task Monitor session when the monitor accepts without a Review', async () => {
-    const { run, draft, cards } = await startMonitoredSession();
+    const { run, draft, turn, cards, cardUpdates } = await startMonitoredSession();
     const card = run.requirementTests.card;
 
     await card.showAfterTurn(codingTurn);
@@ -1033,69 +1074,163 @@ describe('The Tests card shown when coding work finishes', () => {
     await card.showAtAcceptance();
     expect(cards()).toEqual([expect.objectContaining({ reportId: uuid(701) })]);
 
-    // After acceptance, a later turn, such as one drafting Tests, shows its new list at its end.
-    await draft();
-    await card.showAfterTurn(codingTurn);
-    expect(cards().map(({ reportId }) => reportId)).toEqual([uuid(701), uuid(702)]);
+    // Drafting after acceptance updates that card and posts nothing.
+    await turn(draft);
+    expect(cards()).toHaveLength(1);
+    expect(cardUpdates().map(({ card: { reportId } }) => reportId)).toEqual([uuid(702)]);
   });
 
-  describe('after the CLI restarted while a Task Monitor decided', () => {
-    const savedList: RequirementTestsReportPayload = {
+  it('posts a held first card once, with the Tests drafted while the monitor held it', async () => {
+    const { run, list, draft, turn, cards, cardUpdates } = startSession(
+      emptyPlatform({
+        proposals: [testProposal(uuid(60), {}, citing([lockout, requirements.locks]))],
+      }),
+    );
+    run.session.contextMetadata = { ...run.session.contextMetadata, taskMonitorId: uuid(80) };
+
+    await turn(list);
+    await turn(draft);
+    expect(cards()).toEqual([]);
+
+    await run.requirementTests.card.showAtAcceptance();
+
+    expect(cards()).toEqual([expect.objectContaining({ reportId: uuid(702) })]);
+    expect(cardUpdates()).toEqual([]);
+  });
+
+  describe('after the CLI restarted', () => {
+    const listedPayload: RequirementTestsReportPayload = {
       reportType: 'REQUIREMENT_TESTS',
-      summary: 'One Test drafted.',
-      outcome: 'DRAFTED',
-      testsAdded: [{ proposalId: uuid(60) }],
+      summary: 'One gap.',
+      outcome: 'LISTED',
+      testsAdded: [],
       testsUpdated: [],
-      requirementsWithoutTests: [],
+      requirementsWithoutTests: [locks],
       unreadableFeatureIds: [],
     };
-
-    /** A monitored session whose new process drafted nothing: its list is only on the platform. */
-    const restartedSession = (messages: object[] = []) => {
-      const session = startSession(
-        emptyPlatform({ savedLists: [{ id: uuid(750), payload: savedList }], messages }),
-      );
-      session.run.session.contextMetadata = {
-        ...session.run.session.contextMetadata,
-        taskMonitorId: uuid(80),
-      };
-      return session;
+    const listed = { id: uuid(749), payload: listedPayload };
+    const drafted = {
+      id: uuid(750),
+      payload: {
+        ...listedPayload,
+        summary: 'One Test drafted.',
+        outcome: 'DRAFTED' as const,
+        testsAdded: [{ proposalId: uuid(60) }],
+        requirementsWithoutTests: [],
+      },
     };
 
-    it('shows the saved list when the requested Review completes', async () => {
-      const { run, cards } = restartedSession();
+    /** A session whose new process saved nothing: its lists are only on the platform. */
+    const restartedSession = (platform: Partial<Platform>, monitored = true) => {
+      const session = startSession(emptyPlatform(platform));
+      if (monitored) {
+        session.run.session.contextMetadata = {
+          ...session.run.session.contextMetadata,
+          taskMonitorId: uuid(80),
+        };
+      }
+      return session;
+    };
+    const postedCard = (messageId: string, createdAt: string, reportId: string) => ({
+      id: messageId,
+      type: 'SYSTEM',
+      createdAt,
+      data: {
+        type: 'AGENT',
+        uiElements: [
+          {
+            id: 'tests',
+            type: 'tests_card',
+            payload: { requestId: 'tests-card:test-run-id', reportId },
+          },
+        ],
+      },
+    });
+
+    it('shows the held card when the requested Review completes', async () => {
+      const { run, cards } = restartedSession({ savedLists: [listed, drafted] });
 
       await run.requirementTests.card.showAfterTurn(reviewTurn);
 
       expect(cards()).toEqual([
         expect.objectContaining({
-          reportId: uuid(750),
+          reportId: drafted.id,
           taskId,
           testsAdded: [{ proposalId: uuid(60) }],
         }),
       ]);
     });
 
-    it('posts nothing when the conversation already shows that list', async () => {
-      const { run, cards, logger } = restartedSession([
-        {
-          id: uuid(751),
-          type: 'SYSTEM',
-          data: {
-            type: 'AGENT',
-            uiElements: [{ id: 'tests', type: 'tests_card', payload: { reportId: uuid(750) } }],
-          },
-        },
-      ]);
+    it('posts no card for Tests drafted in chat when no list was ever saved', async () => {
+      const { run, cards } = restartedSession({ savedLists: [drafted] });
 
       await run.requirementTests.card.showAtAcceptance();
 
       expect(cards()).toEqual([]);
-      expect(logger.info).toHaveBeenCalledWith(
-        'requirement_tests.card.recovery.already_shown',
-        expect.objectContaining({ reportId: uuid(750) }),
-      );
+    });
+
+    it('writes nothing when the conversation already shows that list', async () => {
+      const { run, cards, cardUpdates, logger } = restartedSession({
+        savedLists: [listed],
+        messages: [postedCard('card', '2026-12-20T10:00:00.000Z', listed.id)],
+      });
+
+      await run.requirementTests.card.showAtAcceptance();
+
+      expect(cards()).toEqual([]);
+      expect(cardUpdates()).toEqual([]);
       expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('updates the posted card with a saved drafting result it does not show yet', async () => {
+      const { run, cards, cardUpdates } = restartedSession({
+        savedLists: [listed, drafted],
+        messages: [postedCard('card', '2026-12-20T10:00:00.000Z', listed.id)],
+      });
+
+      await run.requirementTests.card.showAtAcceptance();
+
+      expect(cards()).toEqual([]);
+      expect(cardUpdates()).toEqual([
+        { messageId: 'card', card: expect.objectContaining({ reportId: drafted.id }) },
+      ]);
+    });
+
+    it('updates the newest posted card when Tests are drafted, and posts none', async () => {
+      const { draft, turn, cards, cardUpdates } = restartedSession(
+        {
+          savedLists: [listed],
+          messages: [
+            postedCard('newest', '2026-12-20T11:00:00.000Z', listed.id),
+            postedCard('older', '2026-12-20T10:00:00.000Z', uuid(740)),
+          ],
+        },
+        false,
+      );
+
+      await turn(draft);
+
+      expect(cards()).toEqual([]);
+      expect(cardUpdates().map(({ messageId }) => messageId)).toEqual(['newest']);
+    });
+
+    it('posts nothing and logs why when the conversation cannot be read', async () => {
+      const { draft, list, turn, cards, cardUpdates, logger } = restartedSession(
+        { savedLists: [listed], messagesUnreadable: true },
+        false,
+      );
+
+      await turn(async () => {
+        await draft();
+        await list();
+      });
+
+      expect(cards()).toEqual([]);
+      expect(cardUpdates()).toEqual([]);
+      expect(logger.error).toHaveBeenCalledWith(
+        'requirement_tests.card.lookup_failed',
+        expect.objectContaining({ reason: expect.stringContaining('503') }),
+      );
     });
   });
 
@@ -1117,9 +1252,9 @@ describe('The Tests card shown when coding work finishes', () => {
         fulfilled(search, requirements.finds),
       ],
     });
-    const { run, list, draft, launches, saved, cards, followUps } = startSession(platform);
-    await list();
-    await run.requirementTests.card.showAfterTurn(codingTurn);
+    const { run, list, draft, turn, launches, saved, cards, cardUpdates, followUps } =
+      startSession(platform);
+    await turn(list);
     const guidance = 'One simple Test for both, not five cases.';
 
     const accepted = await run.requirementTests.card.accept({
@@ -1145,8 +1280,7 @@ describe('The Tests card shown when coding work finishes', () => {
     expect(message).toContain(guidance);
 
     // The coding agent's next turn calls the drafting step as the answer asks.
-    await draft({ requirements: [unlocks, finds], guidance });
-    await run.requirementTests.card.showAfterTurn(codingTurn);
+    await turn(() => draft({ requirements: [unlocks, finds], guidance }));
 
     expect(launches).toHaveLength(1);
     const drafted = launches[0]?.request.payload as RequirementTestDrafterPayload;
@@ -1161,7 +1295,12 @@ describe('The Tests card shown when coding work finishes', () => {
       { ...unlocks, reason },
       { ...finds, reason },
     ]);
-    expect(cards()).toHaveLength(2);
+    expect(cards()).toHaveLength(1);
+    expect(cardUpdates().at(-1)?.card.requirementsWithoutTests).toEqual([
+      locks,
+      { ...unlocks, reason },
+      { ...finds, reason },
+    ]);
   });
 
   it('answers only Not wanted with one turn that drafts nothing', async () => {
@@ -1201,6 +1340,147 @@ describe('The Tests card shown when coding work finishes', () => {
     expect(logger.warn).toHaveBeenCalledWith(
       'requirement_tests.card.answer_invalid',
       expect.anything(),
+    );
+  });
+});
+
+describe('Tests drafted from the Tests card', () => {
+  const lockTest = () => testProposal(uuid(60), {}, citing([lockout, requirements.locks]));
+  const unlockTest = () => testProposal(uuid(61), {}, citing([lockout, requirements.unlocks]));
+
+  it('puts every drafted Test on the reply as a proposal and posts no second card', async () => {
+    const platform = emptyPlatform();
+    const session = startSession(platform, () => {
+      platform.proposals.push(lockTest(), unlockTest());
+    });
+    await session.turn(session.list);
+    expect(session.cards()).toHaveLength(1);
+
+    const proposalsOnReply = await session.turn(session.draft);
+
+    expect(proposalsOnReply).toEqual([uuid(60), uuid(61)]);
+    expect(session.cards()).toHaveLength(1);
+    // The card the person submitted now names each item's proposal.
+    expect(session.cardUpdates()).toEqual([
+      {
+        messageId: 'message-2',
+        card: expect.objectContaining({
+          requirementsWithTests: [
+            { ...locks, tests: [{ proposalId: uuid(60) }] },
+            { ...unlocks, tests: [{ proposalId: uuid(61) }] },
+          ],
+          requirementsWithoutTests: [],
+        }),
+      },
+    ]);
+  });
+
+  it('carries a change to an existing Test, but no rejected or unrelated proposal', async () => {
+    const existing = liveTest(uuid(50), 'Locks', citing([lockout, requirements.locks]));
+    const platform = emptyPlatform({
+      tests: [existing],
+      proposals: [
+        testProposal(uuid(70), { status: 'REJECTED' }, citing([lockout, requirements.unlocks])),
+        testProposal(uuid(71), {}, citing([search, requirements.finds])),
+      ],
+    });
+    const { draft, turn } = startSession(platform, () => {
+      platform.proposals.push(
+        testProposal(uuid(61), { action: 'UPDATE', targetEntityId: existing.id, updates: {} }),
+        testProposal(uuid(62), { status: 'REJECTED' }, citing([lockout, requirements.unlocks])),
+      );
+    });
+
+    expect(await turn(draft)).toEqual([uuid(61)]);
+  });
+
+  it('carries the Tests proposed before drafting failed, and posts no second card', async () => {
+    const platform = emptyPlatform();
+    const { list, draft, turn, cards } = startSession(platform, () => {
+      platform.proposals.push(lockTest());
+      throw new Error('The provider stopped.');
+    });
+    await turn(list);
+
+    expect(await turn(draft)).toEqual([uuid(60)]);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('shows the waiting proposal again when the person asks twice', async () => {
+    const platform = emptyPlatform({ proposals: [unlockTest()] });
+    const { draft, turn } = startSession(platform, () => {
+      platform.proposals.push(lockTest());
+    });
+
+    await turn(() => draft({ requirements: [locks] }));
+
+    expect(await turn(() => draft({ requirements: [locks] }))).toEqual([uuid(60)]);
+  });
+
+  it.each([['drafts then lists'], ['lists then drafts']])(
+    'updates the card and posts no other when one turn %s',
+    async (order) => {
+      const platform = emptyPlatform();
+      const { list, draft, turn, cards, cardUpdates } = startSession(platform, () => {
+        platform.proposals.push(lockTest());
+      });
+      await turn(list);
+
+      const steps = order === 'drafts then lists' ? [draft, list] : [list, draft];
+      const proposalsOnReply = await turn(async () => {
+        for (const step of steps) {
+          await step();
+        }
+      });
+
+      expect(proposalsOnReply).toEqual([uuid(60)]);
+      expect(cards()).toHaveLength(1);
+      expect(cardUpdates().at(-1)?.card.reportId).toBe(uuid(703));
+    },
+  );
+
+  it('still counts the drafted Tests as covering their requirements on the next list', async () => {
+    const platform = emptyPlatform();
+    const { list, draft, turn, saved } = startSession(platform, () => {
+      platform.proposals.push(lockTest());
+    });
+
+    await turn(draft);
+    await turn(list);
+
+    expect(saved.at(-1)?.requirementsWithTests).toEqual([
+      { ...locks, tests: [{ proposalId: uuid(60) }] },
+    ]);
+  });
+
+  it('still carries the proposals when the card cannot be updated', async () => {
+    const platform = emptyPlatform();
+    const session = startSession(platform, () => {
+      platform.proposals.push(lockTest());
+    });
+    await session.turn(session.list);
+    session.updateCard.mockRejectedValue(new Error('HTTP 500'));
+
+    expect(await session.turn(session.draft)).toEqual([uuid(60)]);
+    expect(session.cards()).toHaveLength(1);
+    expect(session.logger.error).toHaveBeenCalledWith(
+      'requirement_tests.card.update_failed',
+      expect.objectContaining({ reason: 'HTTP 500' }),
+    );
+  });
+
+  it('logs the proposals it could not show when the person stopped the turn', async () => {
+    const platform = emptyPlatform();
+    const session = startSession(platform, () => {
+      platform.proposals.push(lockTest());
+      session.run.activeTurn?.abort();
+    });
+
+    await session.turn(session.draft);
+
+    expect(session.logger.error).toHaveBeenCalledWith(
+      'requirement_tests.proposals_not_on_reply',
+      expect.objectContaining({ proposalIds: [uuid(60)] }),
     );
   });
 });

@@ -94,6 +94,8 @@ const resolveReports = (
       case "modal":
         modalReports.push(report);
         break;
+      case "hidden":
+        break;
       case "interactive": {
         const responseUiElement = resolveInteractiveReportResponseUiElement(
           config,

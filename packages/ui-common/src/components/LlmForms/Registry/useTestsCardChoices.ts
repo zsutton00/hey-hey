@@ -33,6 +33,12 @@ export interface TestsCardChoices {
   submit: () => Promise<void>;
 }
 
+interface SubmittedChoice {
+  state: TestsCardSubmitted;
+  /** The saved list the card showed when the choice was sent. */
+  reportId: string;
+}
+
 const itemIdsOf = (gaps: readonly TestsCardGap[]) =>
   gaps.map(({ itemId }) => itemId);
 
@@ -71,14 +77,21 @@ export function useTestsCardChoices(
     agentSessionId,
   );
   const [choices, setChoices] = useState<Record<string, TestsCardChoice>>({});
-  const [submitted, setSubmitted] = useState<
-    Record<string, TestsCardSubmitted>
-  >({});
+  const [submitted, setSubmitted] = useState<Record<string, SubmittedChoice>>(
+    {},
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [guidance, setGuidance] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const open = gaps.filter((gap) => !submitted[gapKey(gap)]);
+  /** A request for a Test is answered once the card shows a newer list. */
+  const submittedOf = (key: string): TestsCardSubmitted | undefined => {
+    const choice = submitted[key];
+    const answered =
+      choice?.state === "asked" && choice.reportId !== payload.reportId;
+    return answered ? undefined : choice?.state;
+  };
+  const open = gaps.filter((gap) => !submittedOf(gapKey(gap)));
   const chosen = (choice: TestsCardChoice) =>
     open.filter((gap) => choices[gapKey(gap)] === choice);
   const toTest = chosen("add-test");
@@ -92,6 +105,14 @@ export function useTestsCardChoices(
     ...current,
     ...Object.fromEntries(items.map((gap) => [gapKey(gap), value])),
   });
+
+  const markSubmitted = (
+    items: readonly TestsCardGap[],
+    state: TestsCardSubmitted,
+  ) =>
+    setSubmitted((current) =>
+      setAll(current, items, { state, reportId: payload.reportId }),
+    );
 
   /** Saves one update and marks its items. Says whether it saved. */
   async function saveNotWanted(
@@ -108,9 +129,7 @@ export function useTestsCardChoices(
       });
       const pending =
         response.data.data?.status === UpdateTaskResultStatus.Pending;
-      setSubmitted((current) =>
-        setAll(current, items, pending ? "waiting-approval" : "not-wanted"),
-      );
+      markSubmitted(items, pending ? "waiting-approval" : "not-wanted");
       return true;
     } catch (cause) {
       const message = getErrorMessage(cause, "The choice was not saved.");
@@ -190,7 +209,14 @@ export function useTestsCardChoices(
     } satisfies TestsCardAddTestsAnswer;
     try {
       await answer(answers);
-      setSubmitted((current) => setAll(current, items, "asked"));
+      markSubmitted(items, "asked");
+      // An item that comes back without a Test is a new choice, with nothing picked in advance.
+      const asked = new Set(items.map(gapKey));
+      setChoices((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([key]) => !asked.has(key)),
+        ),
+      );
       setGuidance("");
     } catch (cause) {
       const message = getErrorMessage(cause, "The request was not sent.");
@@ -220,7 +246,7 @@ export function useTestsCardChoices(
     choiceOf: (key) => choices[key],
     choose: (key, choice) =>
       setChoices((current) => ({ ...current, [key]: choice })),
-    submittedOf: (key) => submitted[key],
+    submittedOf,
     errorOf: (key) => errors[key],
     guidance,
     setGuidance,

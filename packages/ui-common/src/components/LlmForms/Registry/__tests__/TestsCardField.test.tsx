@@ -243,9 +243,9 @@ const requests = {
 };
 const failingUpdates = new Set<string>();
 
-function renderCard(cardPayload: TestsCardPayload = payload) {
+function cardElement(cardPayload: TestsCardPayload) {
   const Field = FIELD_REGISTRY[getRegistryType("tests_card")].Component;
-  render(
+  return (
     <ThemeProvider theme={createHeyTheme("light")}>
       <MemoryRouter>
         <Field
@@ -266,8 +266,12 @@ function renderCard(cardPayload: TestsCardPayload = payload) {
           isSubmitted={false}
         />
       </MemoryRouter>
-    </ThemeProvider>,
+    </ThemeProvider>
   );
+}
+
+function renderCard(cardPayload: TestsCardPayload = payload) {
+  render(cardElement(cardPayload));
   return userEvent.setup();
 }
 
@@ -633,6 +637,130 @@ it("reads a card posted before plans and Mockups, including failures it sent bac
   );
   expect(radio(gap, "Add a Test")).toBeEnabled();
   await testNamed("Unlock after the wait");
+});
+
+describe("after the chosen Tests are drafted", () => {
+  const reason = "The manager has no way to list locked accounts yet.";
+  /** The same card, updated in place: one Test proposed, one item missed. */
+  const draftedPayload: TestsCardPayload = {
+    ...listedPayload,
+    outcome: "DRAFTED",
+    reportId: "0b6f0c55-1111-4111-8111-000000000031",
+    testsAdded: [{ proposalId: ids.waitingNew }],
+    requirementsWithTests: [
+      {
+        featureId: ids.feature,
+        requirementId: ids.locks,
+        tests: [{ testId: ids.approvedTest }],
+      },
+      {
+        featureId: ids.feature,
+        requirementId: ids.unlocks,
+        tests: [{ proposalId: ids.waitingNew }],
+        plan: "wait 15 minutes and sign in again.",
+      },
+    ],
+    requirementsWithoutTests: [],
+    mockupsWithoutTests: [
+      { featureId: ids.feature, mockupId: ids.manager, reason },
+    ],
+  };
+  const proposedItem = async (id: string) =>
+    waitFor(() => {
+      const row = screen
+        .getAllByTestId("tests-card-proposed-item")
+        .find(({ dataset }) => dataset["requirement"] === ref(id));
+      expect(row).toBeDefined();
+      return row!;
+    });
+
+  it("replaces the promise of a Test with its proposal, or with why there is none", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(cardElement(listedPayload));
+    const [unlocks, , manager] = await screen.findAllByTestId("tests-card-gap");
+    await user.click(radio(unlocks!, add));
+    await user.click(radio(manager!, add));
+    await user.click(screen.getByTestId("tests-card-submit"));
+    expect(
+      await screen.findAllByTestId("tests-card-gap-submitted"),
+    ).toHaveLength(2);
+
+    rerender(cardElement(draftedPayload));
+
+    const proposed = within(await proposedItem(ids.unlocks));
+    expect(
+      await proposed.findByTestId("tests-card-proposed-test"),
+    ).toHaveTextContent(
+      `@[proposal:${ids.waitingNew}|Lockout after five failures]Waiting for approval`,
+    );
+    expect(screen.queryByTestId("tests-card-gap-submitted")).toBeNull();
+
+    const missed = screen.getByTestId("tests-card-gap");
+    expect(missed).toHaveAttribute("data-requirement", ref(ids.manager));
+    expect(missed).toHaveTextContent(reason);
+    expect(radio(missed, add)).not.toBeChecked();
+
+    // It can be asked for again.
+    await user.click(radio(missed, add));
+    await user.click(screen.getByTestId("tests-card-submit"));
+    await waitFor(() =>
+      expect(answersSent().at(-1)).toEqual({
+        action: "add_tests",
+        mockups: ref(ids.manager),
+      }),
+    );
+  });
+
+  it("follows each proposal's decision after a reload, without standing in for the proposal", async () => {
+    renderCard({
+      ...draftedPayload,
+      testsAdded: [
+        { proposalId: ids.waitingNew },
+        { proposalId: ids.rejectedNew },
+      ],
+      testsUpdated: [
+        { testId: ids.updatedTest, proposalId: ids.updatedProposal },
+      ],
+      requirementsWithTests: [
+        {
+          featureId: ids.feature,
+          requirementId: ids.locks,
+          tests: [
+            { testId: ids.updatedTest },
+            { proposalId: ids.updatedProposal },
+          ],
+        },
+        {
+          featureId: ids.feature,
+          requirementId: ids.unlocks,
+          tests: [{ proposalId: ids.waitingNew }],
+        },
+        {
+          featureId: ids.feature,
+          requirementId: ids.audit,
+          tests: [{ proposalId: ids.rejectedNew }],
+        },
+      ],
+      mockupsWithoutTests: [],
+    });
+
+    const waiting = within(await proposedItem(ids.unlocks));
+    expect(
+      await waiting.findByTestId("tests-card-proposed-test"),
+    ).toHaveAttribute("data-decision", "waiting");
+
+    const rejected = await screen.findByTestId("tests-card-gap");
+    expect(rejected).toHaveAttribute("data-requirement", ref(ids.audit));
+    expect(
+      within(rejected).getByTestId("tests-card-proposed-test"),
+    ).toHaveAttribute("data-decision", "rejected");
+    expect(radio(rejected, add)).toBeEnabled();
+
+    // Only the existing Test is shown in full, as it is now, and it can still be run.
+    const inFull = await screen.findByTestId("tests-card-test");
+    expect(inFull).toHaveTextContent("Old goal.");
+    expect(within(inFull).getByTestId("tests-card-run-test")).toBeEnabled();
+  });
 });
 
 it("shows an older copy as a pointer to the newest card", () => {

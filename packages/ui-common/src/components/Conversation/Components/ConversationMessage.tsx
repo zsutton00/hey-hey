@@ -41,6 +41,7 @@ import {
 import { SolidAlert } from "../Card/SolidAlert";
 import { SupervisionDecisionMessage } from "./SupervisionDecisionMessage";
 import { TaskMonitorInterventionMessage } from "./TaskMonitorInterventionMessage";
+import { visibleReportAttachments } from "../../Reports/reportConfig";
 import { ReportActions } from "../../shared/ReportActions";
 import {
   FIELD_REGISTRY,
@@ -104,7 +105,7 @@ const isSilentCompletion = (message: ConversationMessageType["message"]) =>
   message.data.response === "" &&
   !getNoticeSeverity(message.data) &&
   !message.proposals?.length &&
-  !message.reports?.length;
+  visibleReportAttachments(message.reports).length === 0;
 
 const toUserMessageDisplayText = (
   message: ConversationMessageType["message"],

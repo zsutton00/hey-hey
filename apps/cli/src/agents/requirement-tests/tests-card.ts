@@ -13,7 +13,11 @@ import type { ManagedTurnTerminalOutcome } from '../../turn/turn';
 import { MessageStatus, MessageType, SystemMessageDataTypeEnum } from '../../shared/api/index';
 import { toOpenApiProjectId } from '../../shared/api/identifierAdapters';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
-import { DRAFT_REQUIREMENT_TESTS_TOOL_NAME, MAX_GUIDANCE_LENGTH } from './coding-session-tools';
+import {
+  DRAFT_REQUIREMENT_TESTS_TOOL_NAME,
+  LIST_REQUIREMENT_TESTS_TOOL_NAME,
+  MAX_GUIDANCE_LENGTH,
+} from './coding-session-tools';
 import { mockupRefSchema, uniqueMockups, type MockupRef } from './named-mockups';
 import {
   refKey,
@@ -22,7 +26,7 @@ import {
   type RequirementRef,
 } from './named-requirements';
 import { messageOf } from './requirement-coverage';
-import { TestsCardHistory } from './tests-card-history';
+import { TestsCardHistory, type PostedTestsCard } from './tests-card-history';
 
 export const TESTS_CARD_REQUEST_PREFIX = 'tests-card:';
 
@@ -104,7 +108,7 @@ const addTestsMessage = (
   [
     `Add Tests for ${countItems(requirements, mockups)} I chose on the Tests card.`,
     ...(guidance ? [`My guidance:\n\n${guidance}`] : []),
-    `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} once with ${describeItems(requirements, mockups)}${guidance ? ' and my guidance word for word' : ''}. Then tell me what was drafted, and why any of them still has no Test.`,
+    `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} once with ${describeItems(requirements, mockups)}${guidance ? ' and my guidance word for word' : ''}. The proposed Tests appear under your reply for me to review. Tell me what was drafted, and why any of them still has no Test. Do not call ${LIST_REQUIREMENT_TESTS_TOOL_NAME} again: my card is updated for you.`,
   ].join('\n\n');
 
 /** What the coding agent receives when the person only chose Not wanted. */
@@ -140,22 +144,27 @@ export interface SettledTurn {
 }
 
 /**
- * The Tests card a coding session shows when its work finishes. It shows the newest list the
- * session saved. A newer list posts a new copy; the conversation shows only the newest copy of the
- * session's card in full.
+ * The Tests card a coding session shows when its work finishes, for choosing what to test. Only a
+ * list of what the work delivers makes a card due. Drafting never posts one: the drafted Tests are
+ * reviewed as proposals, and the card already in the conversation is updated in place.
  *
  * An ordinary session shows it at the end of the turn that saved the list. A Task Monitor session
  * waits for the monitor's decision: the card follows a completed Review turn, or the monitor's
- * acceptance when no Review ran. Once the monitor has accepted, later turns (such as drafting Tests)
- * show it at their end like an ordinary session.
+ * acceptance when no Review ran. Once the monitor has accepted, later turns show theirs at their
+ * end like an ordinary session.
  */
 export class TestsCard {
   private latest: SavedList | null = null;
-  /** The list the newest posted copy shows. */
-  private shownReportId: string | null = null;
+  /** Whether a list of finished work still waits for its card. */
+  private due = false;
+  /** A list whose turn has not ended, so that turn may still draft. */
+  private unsettledList: { turnId: string | null } | null = null;
+  private draftedTurnId: string | null = null;
+  /** The newest copy in the conversation; null until this process posts or finds one. */
+  private shown: PostedTestsCard | null = null;
   private monitorAccepted = false;
-  /** Posts one at a time, so a turn end and an acceptance never post the same list twice. */
-  private showing: Promise<void> = Promise.resolve();
+  /** Card writes run one at a time, so two triggers never post the same list twice. */
+  private writing: Promise<unknown> = Promise.resolve();
 
   public constructor(
     private readonly run: Run,
@@ -171,13 +180,22 @@ export class TestsCard {
     return `${TESTS_CARD_REQUEST_PREFIX}${this.run.runId}`;
   }
 
-  /** Called whenever the session saves its Tests list. */
-  public record(list: SavedList): void {
+  /** Called when the session saves the list of what its work delivers. */
+  public recordList(list: SavedList, turnId: string | null): void {
     this.latest = list;
+    this.unsettledList = { turnId };
+  }
+
+  /** Called when the session saves what drafting produced. Updates the posted card, if any. */
+  public async recordDrafted(list: SavedList, turnId: string | null): Promise<void> {
+    this.latest = list;
+    this.draftedTurnId = turnId;
+    await this.enqueue(() => this.updateShownCard());
   }
 
   /** Called at the end of every turn. */
   public async showAfterTurn(turn: SettledTurn): Promise<void> {
+    await this.enqueue(() => this.settleList());
     const taskMonitorId = this.run.taskMonitorId;
     const reviewCompleted =
       turn.promptType === LocalPromptType.CodeReview && turn.terminalOutcome === 'COMPLETED';
@@ -191,41 +209,68 @@ export class TestsCard {
       });
       return;
     }
-    return this.showLatest(reviewCompleted ? 'review_completed' : 'turn_end');
+    return this.enqueue(() => this.showIfDue(reviewCompleted ? 'review_completed' : 'turn_end'));
   }
 
   /** Called when a Task Monitor accepts this session's work. */
   public showAtAcceptance(): Promise<void> {
     this.monitorAccepted = true;
-    return this.showLatest('task_accepted');
+    return this.enqueue(() => this.showIfDue('task_accepted'));
   }
 
-  private showLatest(trigger: ShowTrigger): Promise<void> {
-    this.showing = this.showing.then(() => this.showOnce(trigger));
-    return this.showing;
+  private enqueue<Result>(write: () => Promise<Result>): Promise<Result> {
+    const result = this.writing.then(write);
+    this.writing = result.catch(() => undefined);
+    return result;
   }
 
-  /** Posts the newest list unless it is already shown. */
-  private async showOnce(trigger: ShowTrigger): Promise<void> {
-    // A Task Monitor decision can reach a Run that restarted after the coding turn, so it holds
-    // no list: the session's saved list is read back instead.
-    if (!this.latest && trigger !== 'turn_end') {
+  /**
+   * Decides what a list saved in the turn that just ended is for. Beside drafting, it repeats the
+   * list the person already answered, so it updates their card; otherwise it needs its own.
+   */
+  private async settleList(): Promise<void> {
+    const list = this.unsettledList;
+    this.unsettledList = null;
+    if (!list) {
+      return;
+    }
+
+    const alsoDrafted = list.turnId !== null && list.turnId === this.draftedTurnId;
+    if (!alsoDrafted) {
+      this.due = true;
+      return;
+    }
+
+    const card = await this.updateShownCard();
+    if (card === 'none') {
+      this.due = true;
+    }
+  }
+
+  /** Posts the newest list when a card for it is due. */
+  private async showIfDue(trigger: ShowTrigger): Promise<void> {
+    await this.settleList();
+    // A Task Monitor decision can reach a Run that restarted after the coding turn, so it does not
+    // know a card is due: the session's saved list is read back instead.
+    if (!this.due && !this.shown && trigger !== 'turn_end') {
       await this.recoverSavedList(trigger);
     }
     const latest = this.latest;
-    if (!latest || latest.reportId === this.shownReportId) {
+    if (!this.due || !latest) {
       return;
     }
     if (!hasContent(latest)) {
-      this.shownReportId = latest.reportId;
+      this.due = false;
       return;
     }
 
     try {
-      await this.post(latest);
-      this.shownReportId = latest.reportId;
+      const messageId = await this.post(latest);
+      this.shown = { messageId, reportId: latest.reportId };
+      this.due = false;
       this.logger.info('requirement_tests.card.shown', {
         runId: this.run.runId,
+        messageId,
         reportId: latest.reportId,
         trigger,
         tests: latest.payload.testsAdded.length + latest.payload.testsUpdated.length,
@@ -244,8 +289,62 @@ export class TestsCard {
   }
 
   /**
-   * Reads the session's newest saved list into this Run, unless a card already shows it. Any read
-   * that fails leaves nothing to post: posting without knowing could show the card twice.
+   * Writes the newest list over the card in the conversation, so it keeps telling the truth after a
+   * reload. Never posts. Says whether the conversation has a card, or that it could not be read.
+   */
+  private async updateShownCard(): Promise<'present' | 'none' | 'unreadable'> {
+    const latest = this.latest;
+    if (!latest) {
+      return 'none';
+    }
+
+    const context = { runId: this.run.runId, reportId: latest.reportId };
+    if (!this.shown) {
+      const history = this.history('update');
+      if (!history) {
+        return 'unreadable';
+      }
+      try {
+        this.shown = await history.newestCard(this.requestId);
+      } catch (error) {
+        this.logger.error('requirement_tests.card.lookup_failed', {
+          ...context,
+          reason: messageOf(error),
+        });
+        return 'unreadable';
+      }
+    }
+
+    const shown = this.shown;
+    if (!shown) {
+      this.logger.info('requirement_tests.card.nothing_to_update', context);
+      return 'none';
+    }
+    if (shown.reportId === latest.reportId) {
+      return 'present';
+    }
+
+    const { messageId } = shown;
+    try {
+      await this.poster.completeConfirmed(this.run.organizationId, this.run.projectId, messageId, {
+        data: this.messageData(latest),
+      });
+      this.shown = { messageId, reportId: latest.reportId };
+      this.logger.info('requirement_tests.card.updated', { ...context, messageId });
+    } catch (error) {
+      this.logger.error('requirement_tests.card.update_failed', {
+        ...context,
+        messageId,
+        reason: messageOf(error),
+      });
+    }
+    return 'present';
+  }
+
+  /**
+   * Reads the session's newest saved list and posted card into this Run. A list of finished work
+   * with no card is due; a drafting result only updates the card. Any read that fails leaves
+   * nothing to post: posting without knowing could show the card twice.
    */
   private async recoverSavedList(trigger: ShowTrigger): Promise<void> {
     const { agentSessionId } = this.run;
@@ -263,24 +362,31 @@ export class TestsCard {
         this.logger.info('requirement_tests.card.recovery.no_saved_list', context);
         return;
       }
-      if (await history.isShown(saved.reportId)) {
-        this.shownReportId = saved.reportId;
-        this.logger.info('requirement_tests.card.recovery.already_shown', {
-          ...context,
-          reportId: saved.reportId,
-        });
+      const { reportId, payload, listedWork } = saved;
+      this.shown = await history.newestCard(this.requestId);
+      if (this.shown?.reportId === reportId) {
+        this.logger.info('requirement_tests.card.recovery.already_shown', { ...context, reportId });
         return;
       }
-      this.latest = { reportId: saved.reportId, taskId, payload: saved.payload };
+
+      this.latest = { reportId, taskId, payload };
+      this.due = this.shown ? payload.outcome === RequirementTestsOutcome.Listed : listedWork;
       this.logger.info('requirement_tests.card.recovery.loaded', {
         ...context,
-        reportId: saved.reportId,
+        reportId,
+        cardMessageId: this.shown?.messageId ?? null,
+        due: this.due,
       });
     } catch (error) {
       this.logger.error('requirement_tests.card.recovery.failed', {
         ...context,
         reason: messageOf(error),
       });
+      return;
+    }
+
+    if (this.shown && !this.due) {
+      await this.updateShownCard();
     }
   }
 
@@ -354,8 +460,8 @@ export class TestsCard {
     return { outcome: 'delivered' };
   }
 
-  private async post({ reportId, taskId, payload }: SavedList): Promise<void> {
-    const { organizationId, projectId, conversationId } = this.run;
+  /** The card's message, the same whether it is posted or updated. */
+  private messageData({ reportId, taskId, payload }: SavedList) {
     const card: TestsCardPayload = {
       requestId: this.requestId,
       sessionId: this.run.providerSessionId ?? this.run.agentSessionId,
@@ -373,7 +479,24 @@ export class TestsCard {
       ...(payload.mockupsWithoutTests ? { mockupsWithoutTests: payload.mockupsWithoutTests } : {}),
       unreadableFeatureIds: payload.unreadableFeatureIds,
     };
-    await this.poster.createOutOfBand({
+    return {
+      type: SystemMessageDataTypeEnum.Agent,
+      response: payload.summary,
+      ragEnabled: false,
+      uiElements: [
+        {
+          id: this.requestId,
+          type: ExtendedUIFieldType.TestsCard,
+          label: 'Tests',
+          payload: card,
+        },
+      ],
+    };
+  }
+
+  private post(list: SavedList): Promise<string> {
+    const { organizationId, projectId, conversationId } = this.run;
+    return this.poster.createOutOfBand({
       organizationId,
       projectId,
       conversationId,
@@ -381,19 +504,7 @@ export class TestsCard {
         type: MessageType.System,
         status: MessageStatus.Completed,
         projectId: toOpenApiProjectId(projectId),
-        data: {
-          type: SystemMessageDataTypeEnum.Agent,
-          response: payload.summary,
-          ragEnabled: false,
-          uiElements: [
-            {
-              id: this.requestId,
-              type: ExtendedUIFieldType.TestsCard,
-              label: 'Tests',
-              payload: card,
-            },
-          ],
-        },
+        data: this.messageData(list),
       },
       stamp: null,
     });

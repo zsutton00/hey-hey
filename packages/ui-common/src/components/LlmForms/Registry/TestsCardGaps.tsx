@@ -15,6 +15,7 @@ import {
   MarkdownRenderer,
   type MarkdownRendererMentionConfig,
 } from "../../shared/MarkdownRenderer";
+import { DECISION_LABEL, type TestsCardView } from "./testsCardModel";
 import type {
   TestsCardChoice,
   TestsCardChoices,
@@ -31,7 +32,7 @@ const SUBMITTED_LABEL: Record<TestsCardSubmitted, string> = {
   "not-wanted": "Tests not wanted.",
 };
 
-/** What an untested item is, as far as it could be read. */
+/** What a listed item is, as far as it could be read. */
 export type GapItem =
   | {
       kind: "requirement";
@@ -96,42 +97,75 @@ function GapItemContent({
   );
 }
 
-/** One untested item: its Feature, what it is, and the choice of what to do about it. */
-export function GapRow({
-  gapKey,
-  featureId,
-  featureName,
-  item,
-  reason,
-  plan,
-  choices,
-  organizationId,
-  projectId,
+/** One line for a Test this session proposed. The proposal itself shows what the Test says. */
+function ProposedTestLine({
+  view,
   mentionConfig,
 }: {
-  gapKey: string;
+  view: TestsCardView;
+  mentionConfig: MarkdownRendererMentionConfig;
+}) {
+  if (view.state === "unavailable") {
+    return (
+      <Alert severity="warning" data-testid="tests-card-proposed-unavailable">
+        Its proposed Test could not be loaded: {view.reason}
+      </Alert>
+    );
+  }
+
+  if (view.state === "loading") {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        Loading its proposed Test…
+      </Typography>
+    );
+  }
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      alignItems="center"
+      useFlexGap
+      data-testid="tests-card-proposed-test"
+      data-decision={view.decision}
+      sx={{ flexWrap: "wrap", fontSize: "0.875rem" }}
+    >
+      <Box sx={{ minWidth: 0, maxWidth: "100%" }}>
+        <MarkdownRenderer mentionConfig={mentionConfig}>
+          {`@[proposal:${view.entry.proposalId}|${view.name}]`}
+        </MarkdownRenderer>
+      </Box>
+      <Typography variant="caption" color="text.secondary">
+        {DECISION_LABEL[view.decision]}
+      </Typography>
+    </Stack>
+  );
+}
+
+interface ListedItemProps {
   featureId: string;
   featureName: string | undefined;
   item: GapItem;
-  reason: string | undefined;
-  plan: string | undefined;
-  choices: TestsCardChoices;
+  /** The Tests this session proposed for the item. */
+  proposedTests: readonly TestsCardView[];
   organizationId: string;
   projectId: string;
   mentionConfig: MarkdownRendererMentionConfig;
-}) {
-  const { changeContent } = useProjectAccess();
-  const submitted = choices.submittedOf(gapKey);
-  const error = choices.errorOf(gapKey);
-  const name = item.kind === "requirement" ? item.statement : item.mockup?.name;
+}
 
+/** A listed item: its Feature, what it is, and the Tests this session proposed for it. */
+export function ListedItem({
+  featureId,
+  featureName,
+  item,
+  proposedTests,
+  organizationId,
+  projectId,
+  mentionConfig,
+}: ListedItemProps) {
   return (
-    <Box
-      data-testid="tests-card-gap"
-      data-requirement={gapKey}
-      data-kind={item.kind}
-      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
-    >
+    <>
       {featureName ? (
         <Box
           sx={{ fontSize: "0.8125rem" }}
@@ -148,6 +182,44 @@ export function GapRow({
         projectId={projectId}
         mentionConfig={mentionConfig}
       />
+      {proposedTests.map((view) => (
+        <ProposedTestLine
+          key={view.entry.proposalId}
+          view={view}
+          mentionConfig={mentionConfig}
+        />
+      ))}
+    </>
+  );
+}
+
+/** One untested item, and the choice of what to do about it. */
+export function GapRow({
+  gapKey,
+  reason,
+  plan,
+  choices,
+  ...listed
+}: ListedItemProps & {
+  gapKey: string;
+  reason: string | undefined;
+  plan: string | undefined;
+  choices: TestsCardChoices;
+}) {
+  const { item, mentionConfig } = listed;
+  const { changeContent } = useProjectAccess();
+  const submitted = choices.submittedOf(gapKey);
+  const error = choices.errorOf(gapKey);
+  const name = item.kind === "requirement" ? item.statement : item.mockup?.name;
+
+  return (
+    <Box
+      data-testid="tests-card-gap"
+      data-requirement={gapKey}
+      data-kind={item.kind}
+      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+    >
+      <ListedItem {...listed} />
       {reason ? (
         <Alert severity="warning" data-testid="tests-card-gap-reason">
           <MarkdownRenderer mentionConfig={mentionConfig}>

@@ -5,6 +5,7 @@ import {
   type MessageResponseDto,
 } from "../../../api";
 import type { ConversationMessage } from "../../../types/conversation";
+import { visibleReportAttachments } from "../../Reports/reportConfig";
 
 const isCodingPlanVersion = (item: ConversationMessage): boolean =>
   item.message.type === MessageType.System &&
@@ -66,7 +67,7 @@ export function withoutAnsweredDiscrepancies(
     remaining.length > 0 ||
     Boolean(message.data.response?.trim()) ||
     Boolean(message.proposals?.length) ||
-    Boolean(message.reports?.length);
+    visibleReportAttachments(message.reports).length > 0;
 
   if (!hasOtherContent) {
     return null;

@@ -11,6 +11,7 @@ import {
 } from '@hey-hey/contracts/api/models';
 import type { MessagePoster } from '../../run/message-poster';
 import type { Run } from '../../run/run';
+import type { Turn } from '../../turn/turn';
 import { formatTestsNotWanted } from '../entity-context/feature-requirements';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { taskIdFromSession } from '../run-entity';
@@ -62,10 +63,14 @@ type Planned<Ref> = Ref & { plan?: string | undefined };
 /** An item listed without the plan given for it, and why. */
 export type InvalidPlan = (RequirementRef | MockupRef) & { reason: string };
 
-/** Listing records what is tested. Drafting also proposes Tests, only when a person asked. */
-type Pass =
+/**
+ * Listing records what is tested. Drafting also proposes Tests, only when a person asked. `turn` is
+ * the one that asked, whose reply carries the proposals.
+ */
+type Pass = { turn: Turn | null } & (
   | { kind: 'list'; requirements: Planned<RequirementRef>[]; mockups: Planned<MockupRef>[] }
-  | { kind: 'draft'; request: DraftRequest; signal: AbortSignal };
+  | { kind: 'draft'; request: DraftRequest; signal: AbortSignal }
+);
 
 /** The items the session's list covers. */
 interface SessionList {
@@ -166,7 +171,7 @@ export class RequirementTests {
   private readonly plans = new Map<string, string>();
   /** By `refKey` or Mockup id, why the last request for a Test gave none. Later lists keep saying so. */
   private readonly undrafted = new Map<string, string>();
-  /** Shows the person the newest list once the session's work finishes. */
+  /** Shows the person the list once the session's work finishes, and keeps it current. */
   public readonly card: TestsCard;
 
   public constructor(
@@ -190,6 +195,7 @@ export class RequirementTests {
     }
     const pass: Pass = {
       kind: 'list',
+      turn: this.run.activeTurn,
       requirements: requirements ?? [],
       mockups: mockups ?? [],
     };
@@ -207,7 +213,10 @@ export class RequirementTests {
 
   /** Proposes the Tests a person asked for. Returns what the coding agent should tell them. */
   public draft(request: DraftRequest, signal: AbortSignal): Promise<string> {
-    return this.share({ kind: 'draft', request, signal }, JSON.stringify(['draft', request]));
+    const turn = this.run.activeTurn;
+    // Another turn's request is not shared: its own reply has to carry the proposals.
+    const key = JSON.stringify(['draft', turn?.turnId, request]);
+    return this.share({ kind: 'draft', turn, request, signal }, key);
   }
 
   /** The same call made twice shares one pass; a different one waits, so neither is lost. */
@@ -353,6 +362,7 @@ export class RequirementTests {
           );
     return this.finish({
       kind: pass.kind,
+      turnId: pass.turn?.turnId ?? null,
       taskId,
       wanted,
       wantedMockups,
@@ -539,7 +549,7 @@ export class RequirementTests {
     listedMockups: readonly NamedMockup[],
     notWantedServiceIds: ServiceExclusions['notWantedServiceIds'],
     sessionWork: RequirementTestDrafterPayload['sessionWork'],
-    { request, signal }: Extract<Pass, { kind: 'draft' }>,
+    { turn, request, signal }: Extract<Pass, { kind: 'draft' }>,
   ): Promise<PassResult> {
     const askedKeys = new Set(request.requirements.map(refKey));
     const asked = listed.filter((entry) => askedKeys.has(refKey(refOf(entry))));
@@ -550,11 +560,13 @@ export class RequirementTests {
       ...askedMockups.map(({ mockupId }) => ({ key: mockupId, id: mockupId })),
     ];
     let coverage: Coverage | null = null;
+    let earlierIds: ReadonlySet<string> | null = null;
     let check: DraftCheckTool | null = null;
     let end: PassEnd = { status: 'finished' };
     let drafterSaid: string | null = null;
     try {
       coverage = await this.readCoverage();
+      earlierIds = new Set(coverage.fromSession.map(({ proposalId }) => proposalId));
       const requirements = this.toDraft(asked, coverage);
       const mockups = this.mockupsToDraft(askedMockups, coverage);
       if (requirements.length > 0 || mockups.length > 0) {
@@ -586,6 +598,7 @@ export class RequirementTests {
     // Read again: proposals made before a failure still count, and so do approvals meanwhile.
     try {
       coverage = await this.readCoverage();
+      this.carryOnReply(turn, this.toReview(coverage, earlierIds, asked, askedMockups));
     } catch (error) {
       this.deps.logger.error('requirement_tests.result_unreadable', {
         runId: this.run.runId,
@@ -612,6 +625,68 @@ export class RequirementTests {
       }
     }
     return { coverage, reasons: this.undrafted, end };
+  }
+
+  /**
+   * The proposals the person reviews after asking: those made since drafting began, and earlier ones
+   * from this session that already wait to check an item they asked for.
+   */
+  private toReview(
+    { fromSession, tests }: Coverage,
+    earlierIds: ReadonlySet<string> | null,
+    asked: readonly NamedRequirement[],
+    askedMockups: readonly NamedMockup[],
+  ): TestProposal[] {
+    const checksAsked = ({ testId, name, citations, itemIds }: TestProposal): boolean => {
+      // A change that leaves what the Test checks alone still concerns what it checks now.
+      const checking = citations
+        ? [{ id: testId ?? '', name, citations, itemIds }]
+        : tests.filter(({ id }) => id === testId);
+      return (
+        asked.some((entry) => isChecked(entry, checking)) ||
+        askedMockups.some(({ mockupId }) => isMockupChecked(mockupId, checking))
+      );
+    };
+    return fromSession.filter((proposal) => {
+      if (earlierIds && !earlierIds.has(proposal.proposalId)) {
+        return proposal.status !== ProposalStatus.Rejected;
+      }
+
+      return proposal.status === ProposalStatus.Draft && checksAsked(proposal);
+    });
+  }
+
+  /**
+   * Puts the proposals on the reply of the turn that asked. The drafter made them in its own
+   * session, so nothing else would show them to the person.
+   */
+  private carryOnReply(turn: Turn | null, proposals: readonly TestProposal[]): void {
+    if (proposals.length === 0) {
+      return;
+    }
+
+    const proposalIds = proposals.map(({ proposalId }) => proposalId);
+    const context = { runId: this.run.runId, turnId: turn?.turnId ?? null, proposalIds };
+    for (const proposalId of proposalIds) {
+      this.run.recordProposal(proposalId);
+    }
+    if (!turn || turn.abortSignal.aborted || this.run.activeTurn !== turn) {
+      this.deps.logger.error('requirement_tests.proposals_not_on_reply', {
+        ...context,
+        reason: 'The turn that asked for the Tests has ended.',
+      });
+      return;
+    }
+
+    try {
+      turn.includeExistingProposals(proposalIds);
+      this.deps.logger.info('requirement_tests.proposals_on_reply', context);
+    } catch (error) {
+      this.deps.logger.error('requirement_tests.proposals_not_on_reply', {
+        ...context,
+        reason: messageOf(error),
+      });
+    }
   }
 
   /**
@@ -761,6 +836,7 @@ export class RequirementTests {
   private async finish(
     input: {
       kind: Pass['kind'];
+      turnId: string | null;
       taskId: string;
       wanted: readonly NamedRequirement[];
       wantedMockups: readonly NamedMockup[];
@@ -805,7 +881,7 @@ export class RequirementTests {
     const finishedOutcome =
       kind === 'list' ? RequirementTestsOutcome.Listed : RequirementTestsOutcome.Drafted;
 
-    const reportSaved = await this.save(input.taskId, {
+    const reportSaved = await this.save(input, {
       reportType: 'REQUIREMENT_TESTS',
       summary:
         kind === 'list'
@@ -893,7 +969,7 @@ export class RequirementTests {
         next: [
           kind === 'list'
             ? 'Nothing was drafted. In your reply, say which requirements and Mockups are tested, mentioning their Tests, and which are untested, and that the person can add Tests from the Tests card. Do not draft any or offer to.'
-            : 'In your reply, mention each proposed Test, and name each requirement or Mockup the person asked for that still has none and why.',
+            : 'The proposed Tests appear under your reply for the person to review. In your reply, mention each one, and name each requirement or Mockup the person asked for that still has none and why.',
           'Mention a testsNotWanted choice only when it looks out of date against the requirement or Mockup; never change it yourself.',
           ...this.setupStep(input.services),
         ].join(' '),
@@ -927,7 +1003,10 @@ export class RequirementTests {
     ];
   }
 
-  private async save(taskId: string, payload: RequirementTestsReportPayload): Promise<boolean> {
+  private async save(
+    { kind, turnId, taskId }: { kind: Pass['kind']; turnId: string | null; taskId: string },
+    payload: RequirementTestsReportPayload,
+  ): Promise<boolean> {
     try {
       const reportId = await this.run.saveReport({
         reportType: ReportType.RequirementTests,
@@ -943,7 +1022,6 @@ export class RequirementTests {
         ],
         ragEnabled: false,
       });
-      this.card.record({ reportId, taskId, payload });
       this.deps.logger.info('requirement_tests.saved', {
         runId: this.run.runId,
         outcome: payload.outcome,
@@ -954,6 +1032,12 @@ export class RequirementTests {
         mockupsWithTests: payload.mockupsWithTests?.length ?? 0,
         mockupsWithoutTests: payload.mockupsWithoutTests?.length ?? 0,
       });
+      const list = { reportId, taskId, payload };
+      if (kind === 'list') {
+        this.card.recordList(list, turnId);
+      } else {
+        await this.card.recordDrafted(list, turnId);
+      }
       return true;
     } catch (error) {
       this.deps.logger.error('requirement_tests.save_failed', {

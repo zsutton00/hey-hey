@@ -441,6 +441,30 @@ describe("AgentSessionListItem", () => {
     );
   });
 
+  it("leaves the record of drafted Tests out of the latest reply", () => {
+    const item = makeItem();
+    const shown = item.reports;
+    item.reports = [
+      ...shown,
+      { ...shown[0]!, id: "drafting-record", reportType: "REQUIREMENT_TESTS" },
+    ];
+
+    render(
+      <MemoryRouter>
+        <AgentSessionListItem
+          item={item}
+          projectId="project-1"
+          variant="coding"
+          onSessionNavigate={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(mocks.systemMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ inlineReports: shown }),
+    );
+  });
+
   it("passes the coding-session title and entity id to the conversation title", () => {
     const item = makeItem();
     item.agentSession = {
