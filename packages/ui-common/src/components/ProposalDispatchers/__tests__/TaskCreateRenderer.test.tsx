@@ -28,6 +28,28 @@ import {
 } from "../../../api";
 import { FEATURE_TAG_PALETTE } from "../../Features/featureTagPalette";
 import type { CreateTaskProposalUpdates } from "../types";
+import {
+  BILLING,
+  CHECKOUT,
+  MOCKUP,
+  cardCitation,
+  checkedItems,
+  mockupCitation,
+  receiptCitation,
+  testTypeDefinition,
+} from "./fixtures/testCheckedItems";
+
+vi.mock("../../../data/hooks/useFeatureDocumentContent", async () => {
+  const { featureContent } = await import("./fixtures/testCheckedItems");
+  return { useFeatureDocumentContent: featureContent };
+});
+vi.mock("../../../data/hooks/useEntityNames", async () => {
+  const { entityNames } = await import("./fixtures/testCheckedItems");
+  return { useEntityNames: entityNames };
+});
+vi.mock("../../../data/hooks/useDiagramElementOwners", () => ({
+  useDiagramElementOwners: () => new Map(),
+}));
 
 vi.mock("../../../clients/serviceClients", () => ({
   unifiedApiClient: { getTask: getTaskMock },
@@ -1284,5 +1306,48 @@ describe("TaskCreateRenderer — resized images", () => {
     expect(screen.getByTestId("image-section-resized")).toHaveTextContent(
       "Resized from 2.1 MB PNG to 840 KB WebP",
     );
+  });
+});
+
+describe("What a proposed Test checks", () => {
+  const renderTest = (content: string) => {
+    registryState.definitions.TEST = testTypeDefinition;
+    const proposal = makeTaskProposal();
+    proposal.updates = {
+      ...proposal.updates,
+      type: "TEST",
+      sections: [{ key: "requirements", content }],
+    };
+    render(
+      <MemoryRouter>
+        <TaskCreateRenderer
+          proposal={proposal}
+          status={{ state: "pending" }}
+          onApply={() => {}}
+        />
+      </MemoryRouter>,
+    );
+  };
+
+  it("names each Feature with its requirement's wording, and links other items", () => {
+    renderTest(checkedItems(cardCitation, receiptCitation, mockupCitation));
+
+    const [card, receipt] = screen.getAllByTestId("test-requirement-citation");
+    expect(card).toHaveTextContent(`@[feature:${CHECKOUT}|Checkout]`);
+    expect(card).toHaveTextContent("A shopper can pay by card");
+    expect(receipt).toHaveTextContent(`@[feature:${BILLING}|Billing]`);
+    expect(receipt).toHaveTextContent("A receipt is emailed");
+    const item = screen.getByTestId("test-checked-item");
+    expect(item).toHaveTextContent(`@[task:${MOCKUP}|Payment screen]`);
+    expect(item).toHaveAttribute("data-part", "CONTENT");
+    expect(screen.queryByText(/requirementId/)).toBeNull();
+    expect(screen.queryByLabelText("Remove citation")).toBeNull();
+  });
+
+  it("warns instead of printing a list it cannot read", () => {
+    renderTest("{broken");
+
+    expect(screen.getByTestId("test-requirements-unavailable")).toBeVisible();
+    expect(screen.queryByText("{broken")).toBeNull();
   });
 });

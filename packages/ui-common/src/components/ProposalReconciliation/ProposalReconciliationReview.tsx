@@ -135,6 +135,10 @@ function CleanMergeNotice({
                       </Typography>
                       <ReconciliationFieldComparison
                         {...{ path, before, after, presentation }}
+                        mentionConfig={{
+                          organizationId: proposal.organizationId,
+                          projectId: proposal.projectId,
+                        }}
                         labels={{
                           before: "Before approval",
                           after: "After approval",

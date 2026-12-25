@@ -63,6 +63,7 @@ import {
 import { resolveProposalWorkItemSections } from "./workItemProposalSections";
 import { HtmlCssSectionRenderer } from "../shared/HtmlCssSectionRenderer";
 import { StructuredMockupSectionRenderer } from "../shared/StructuredMockupSectionRenderer";
+import { TestRequirementCitationsSection } from "../shared/TestRequirementCitationsSection";
 import { JsonSectionRenderer } from "../shared/JsonSectionRenderer";
 import { ModeFilesSectionRenderer } from "../shared/ModeFilesSectionRenderer";
 import {
@@ -78,7 +79,10 @@ import {
   adaptFeatureRequirementsSection,
   isCanonicalFeatureRequirementsDefinition,
 } from "../../utils/featureRequirementsSection";
-import { BUILT_IN_TEST_TYPE_KEY } from "../../utils/testItem";
+import {
+  BUILT_IN_TEST_TYPE_KEY,
+  TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
+} from "../../utils/testItem";
 import { useProjectAccess } from "../ProjectAccess";
 
 type PatchState = "idle" | "patching" | "done" | "failed";
@@ -496,6 +500,14 @@ export const TaskCreateRenderer: React.FC<{
                 EVAL_CASE_INPUTS_SCHEMA_REF ? (
                 <EvalCaseInputsSection
                   content={section.proposedValue}
+                  mentionConfig={modeMentionConfig}
+                />
+              ) : section.definition.schemaRef ===
+                TEST_REQUIREMENT_CITATIONS_SCHEMA_REF ? (
+                <TestRequirementCitationsSection
+                  content={section.proposedValue}
+                  organizationId={proposal.organizationId}
+                  projectId={proposal.projectId}
                   mentionConfig={modeMentionConfig}
                 />
               ) : section.kind === "json" &&

@@ -132,6 +132,7 @@ export function ProposalSuggestionReview({
               before={threeWayValue(before, path)}
               after={threeWayValue(after, path)}
               presentation={presentation}
+              mentionConfig={{ organizationId, projectId }}
               labels={{
                 before: "Proposal before this suggestion",
                 after: "Suggested content",
