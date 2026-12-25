@@ -178,6 +178,10 @@ export const en = {
   "testRun.limitsRetry": "Try again",
   "testRun.guidance": "Run guidance (optional)",
   "testRun.start": "Run",
+  "testRun.started": "Run started",
+  "testRun.startedUnavailable":
+    "Could not check whether this Test has been run from here.",
+  "testRun.testUnavailable": "Could not load the Test to run it.",
   "testRun.checkBeforeRun": "Check before running",
   "testRun.changedItem": "Changed: {{label}}",
   "testRun.scriptOlder": "The script came from Test version {{version}}.",

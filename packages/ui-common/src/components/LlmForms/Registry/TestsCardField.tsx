@@ -23,6 +23,7 @@ import {
   type MarkdownRendererMentionConfig,
 } from "../../shared/MarkdownRenderer";
 import { TestRequirementCitationsSection } from "../../shared/TestRequirementCitationsSection";
+import { RunTestDialog } from "../../TestRun/RunTestDialog";
 import {
   GapRow,
   GuidanceField,
@@ -43,7 +44,6 @@ import {
   type TestsCardGap,
   type TestsCardView,
 } from "./testsCardModel";
-import { TestsCardRunTest } from "./TestsCardRunTest";
 import type { FieldComponentProps, FieldConfig } from "./types";
 import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
 import { useTestsCardChoices } from "./useTestsCardChoices";
@@ -465,7 +465,7 @@ function TestsCard({
       {canAnswerGaps ? <GuidanceField choices={choices} /> : null}
 
       {running && runningItem?.state === "ready" ? (
-        <TestsCardRunTest
+        <RunTestDialog
           key={running.testId}
           organizationId={organizationId}
           projectId={projectId}

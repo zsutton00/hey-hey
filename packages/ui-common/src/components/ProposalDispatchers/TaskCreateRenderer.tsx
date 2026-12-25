@@ -52,6 +52,7 @@ import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
+import { TestProposalRun } from "./TestProposalRun";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
 import { useServices } from "../../data/hooks/useServices";
 import type { CreateTaskProposalUpdates } from "./types";
@@ -77,6 +78,7 @@ import {
   adaptFeatureRequirementsSection,
   isCanonicalFeatureRequirementsDefinition,
 } from "../../utils/featureRequirementsSection";
+import { BUILT_IN_TEST_TYPE_KEY } from "../../utils/testItem";
 import { useProjectAccess } from "../ProjectAccess";
 
 type PatchState = "idle" | "patching" | "done" | "failed";
@@ -715,6 +717,17 @@ export const TaskCreateRenderer: React.FC<{
               resolvingEntityId
             }
             approvalProgress={approvalProgress}
+            renderApplied={
+              updates.type === BUILT_IN_TEST_TYPE_KEY && isTitleLinkAvailable
+                ? (completed) => (
+                    <TestProposalRun
+                      proposal={proposal}
+                      testId={resolvedEntityId}
+                      fallback={completed}
+                    />
+                  )
+                : undefined
+            }
           />
         </Box>
       )}

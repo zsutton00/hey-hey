@@ -36,6 +36,10 @@ import { toAdmittedAuthorizationKind } from '../../services/agent-operation/agen
 import { isExecutionGrantExpired } from '../../services/controller-authorization/controller-authorization-operations';
 import { MessageService } from '../../services/message.service';
 import { failProjectReportStartRunInTransaction } from '../../services/project-reports/project-report-attempt-transitions';
+import {
+  publishTestProposalRunInTx,
+  withdrawTestProposalRunInTx,
+} from '../../services/suggestion-decision.service';
 import { ApiMetricsService } from '../metrics/api-metrics.service';
 import type { DispatchQueueWakeSource } from '../metrics/api-metrics.constants';
 
@@ -426,6 +430,13 @@ export class AgentOperationDispatchService
         }
         return 'binding_contradiction' as const;
       }
+      if (dispatch.operation.kind === AgentOperationKind.START_RUN) {
+        await publishTestProposalRunInTx(
+          tx,
+          dispatch.operation.organizationId,
+          dispatch.operation.agentSessionId,
+        );
+      }
       const disposition = accepted.inputDisposition;
       if (disposition === 'NONE') {
         await this.acceptAsWorkflowAnswer(tx, dispatch, acknowledgedAt);
@@ -648,6 +659,11 @@ export class AgentOperationDispatchService
       tx,
       dispatch.operation.agentSessionId,
       operationState === AgentOperationState.DENIED ? 'DENIED' : 'FAILED',
+    );
+    await withdrawTestProposalRunInTx(
+      tx,
+      dispatch.operation.organizationId,
+      dispatch.operation.agentSessionId,
     );
   }
 

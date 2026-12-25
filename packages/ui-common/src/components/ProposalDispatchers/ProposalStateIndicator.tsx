@@ -73,6 +73,8 @@ interface ProposalStateIndicatorProps {
    * Presentation only: the server enforces approval permissions.
    */
   canApprove?: boolean;
+  /** Puts an action where the completed label goes; it is given that label. */
+  renderApplied?: (completed: React.ReactElement) => React.ReactElement;
 }
 
 export const ProposalStateIndicator: React.FC<ProposalStateIndicatorProps> = (
@@ -103,6 +105,7 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
   approvalProgress,
   applyLabel,
   canApprove = true,
+  renderApplied,
 }) => {
   const apiEligible = useContext(ProposalApprovalEligibilityContext);
   canApprove = canApprove && apiEligible !== false;
@@ -293,7 +296,7 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
   }
 
   if (status.state === "applied") {
-    return (
+    const completed = (
       <Stack direction="row" spacing={1} alignItems="center">
         <Chip
           icon={<CheckCircleOutlineIcon />}
@@ -305,6 +308,8 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
         {loading ? <CircularProgress size={16} /> : null}
       </Stack>
     );
+
+    return renderApplied ? renderApplied(completed) : completed;
   }
 
   if (status.state === "failed") {

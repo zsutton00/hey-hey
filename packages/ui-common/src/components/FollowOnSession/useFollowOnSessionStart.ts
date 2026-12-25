@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { usePathService } from "../../contexts/PathServiceContext";
-import type { StartRunSourceCard } from "../../api";
+import type { ConversationSourceCard } from "../AgentSession/operations/launchAgentSession";
 import { reconcileAcceptedAgentLaunch } from "../../data/agentLaunchReconciliation";
 import { agentSessionQueryOptions } from "../../data/collections/agentSessions";
 import { refreshConversation } from "../../data/graphql/conversationCache";
@@ -53,7 +53,7 @@ export const useFollowOnSessionStart = ({
   /** What identifies this window in every log line. */
   logContext: Record<string, unknown>;
   /** The card the session is started from, which then shows it. */
-  sourceCard?: StartRunSourceCard;
+  sourceCard?: ConversationSourceCard;
   /** Called once a session has started, before it opens. */
   onStarted: (agentSessionId: string) => void;
 }): UseFollowOnSessionStartResult => {
