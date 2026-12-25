@@ -80,8 +80,8 @@ function isRefiningStatus(status: string): boolean {
 
 /**
  * Statuses the system manages during generation/refinement: GENERATED plus all
- * GENERATING_* and REFINING_* states. These are valid statuses a task can
- * legitimately hold, but a user never sets them from the status picker — the
+ * GENERATING_* and REFINING_* states. These are valid statuses for types that
+ * define them (Tasks and Bugs define only GENERATED), but a user never sets them from the status picker — the
  * system drives those transitions. The picker uses this to filter them out of
  * the backend-provided per-type allowed set, which expresses validity, not
  * manual selectability.

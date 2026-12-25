@@ -962,7 +962,7 @@ After making your tool calls, explain your thinking conversationally — what yo
     },
     "verdict": "completed|partiallyCompleted|blocked|notCompleted|unknown",
     "statusRecommendation": {
-      "status": "GENERATED|BACKLOG|REFINING_DESCRIPTION|REFINING_DETAILS|REFINING_ACCEPTANCE_CRITERIA|GENERATING_DESCRIPTION|GENERATING_DETAILS|GENERATING_DESCRIPTION_AND_DETAILS|GENERATING_ACCEPTANCE_CRITERIA|GENERATING_ALL|ACTIVE|ON_HOLD|VERIFYING|COMPLETED|CANCELLED|ARCHIVED",
+      "status": "GENERATED|BACKLOG|ACTIVE|ON_HOLD|VERIFYING|COMPLETED|CANCELLED|ARCHIVED",
       "reason": "one or two sentences"
     },
     "summary": "one to three sentences"

@@ -36,6 +36,7 @@ import { createFlow } from './utils';
  *
  * Flow Progression:
  * BACKLOG → REFINING_* → GENERATING_* → ACTIVE
+ * Types without REFINING_* statuses, such as Task and Bug, keep their status.
  */
 export const taskRefinementFlow = createFlow({
   id: 'task-refinement',

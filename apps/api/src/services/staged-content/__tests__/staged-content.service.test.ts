@@ -48,8 +48,12 @@ import { WorkflowTypeRegistryService } from '../../workflows/workflow-type-regis
 import { ContentTypeRegistryService } from '../content-type-registry.service';
 import { StagedContentService } from '../staged-content.service';
 import { createServiceTestingModule } from '../../../../test/setup/testing-module.factory';
+import { createWarmWorkItemTypeRegistryWithCustomTypes } from '../../../../test/setup/work-item-type-registry.fixture';
+import { WorkItemTypeRegistryService } from '../../tasks/work-item-type-registry.service';
 
 const { testIds } = TestUtils;
+/** A type that still defines the refining and generating statuses. */
+const REFINED_TYPE = 'REFINED';
 
 describe('StagedContentService (design docs)', () => {
   let service: StagedContentService;
@@ -176,6 +180,7 @@ describe('StagedContentService (design docs)', () => {
     taskRefinementEntity = toTaskRefinableEntity(
       TestUtils.createMockTaskResponseDto({
         id: workItemEntity.id,
+        type: REFINED_TYPE,
         name: workItemEntity.name,
         sections: TestUtils.createMockMaterializedTaskSections({
           description: workItemEntity.description,
@@ -225,6 +230,16 @@ describe('StagedContentService (design docs)', () => {
         [TaskOptimizationService, taskOptimizationService],
         [InitiativeRefinementService, initiativeRefinementService],
         [InitiativeOptimizationService, initiativeOptimizationService],
+        [
+          WorkItemTypeRegistryService,
+          await createWarmWorkItemTypeRegistryWithCustomTypes([
+            {
+              typeKey: REFINED_TYPE,
+              projectId: testIds.project,
+              sectionKeys: ['description', 'acceptanceCriteria'],
+            },
+          ]),
+        ],
       ],
     });
 
@@ -590,6 +605,44 @@ describe('StagedContentService (design docs)', () => {
       initiativeRefinementService.getActiveRefinementConversation.mockResolvedValue(
         testIds.conversation,
       );
+    });
+
+    it('advances and finalizes a Task without changing its status', async () => {
+      const task = { ...workItemEntity, status: 'BACKLOG' as const };
+      workItemAdapter.findEntity.mockResolvedValue(task);
+      taskRefinementService.findOneForAdapter.mockResolvedValue({
+        ...taskRefinementEntity,
+        type: 'STANDARD',
+        status: 'BACKLOG',
+      });
+      taskOptimizationService.detectChanges.mockResolvedValue({
+        hasChanges: false,
+        changesSummary: 'No changes',
+        confidenceScore: 1,
+        affectedFields: [],
+        changeType: 'minor',
+      });
+      taskOptimizationService.generateOptimizationContext.mockResolvedValue({
+        shouldSkipLlm: true,
+        optimizationHints: [],
+        processingRecommendation: 'skip',
+      });
+
+      const advanced =
+        await service.processStageOperation(baseAdvanceOperation);
+      expect(advanced.entity).toMatchObject({
+        status: 'BACKLOG',
+        currentStage: 'acceptanceCriteria',
+      });
+      expect(workItemAdapter.updateEntity).not.toHaveBeenCalled();
+
+      await expect(
+        service.processStageOperation({
+          ...baseAdvanceOperation,
+          operationType: 'finalize',
+          payload: {},
+        }),
+      ).resolves.toBeDefined();
     });
 
     it('skips generation and routes to editor when no changes are detected', async () => {

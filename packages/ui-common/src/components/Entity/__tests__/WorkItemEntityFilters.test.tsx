@@ -208,8 +208,7 @@ describe("WorkItemEntityFilters", () => {
     ).toBeInTheDocument();
   });
 
-  it("should maintain backward compatibility with WorkItemFilters API", () => {
-    // This test ensures the props interface matches the original WorkItemFilters
+  it("should render with string status and sort values", () => {
     const props = {
       searchTerm: "test",
       onSearchChange: vi.fn(),

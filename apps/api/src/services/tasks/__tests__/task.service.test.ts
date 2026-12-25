@@ -2521,15 +2521,16 @@ describe('TaskService', () => {
 
     it('honors an explicit refinement-stage status, overriding the per-type default', async () => {
       const createTaskDto: CreateTaskDto = {
-        name: 'AI-generated Standard',
+        name: 'AI-generated Feature',
         initiativeId: testIds.initiative,
-        type: 'STANDARD',
+        type: 'FEATURE',
+        tag: 'product',
         status: WorkStatus.RefiningAcceptanceCriteria,
       };
 
       const createSpy = jest.fn().mockResolvedValue({
         ...mockTaskData,
-        type: 'STANDARD',
+        type: 'FEATURE',
         status: 'REFINING_ACCEPTANCE_CRITERIA',
         projectId: testIds.project,
       });
@@ -5915,7 +5916,7 @@ describe('TaskService', () => {
           description: 'Updated description',
           acceptanceCriteria: 'Updated criteria',
         }),
-        status: 'REFINING_DETAILS',
+        status: 'ACTIVE',
       };
 
       const existingTask = TestUtils.createMockTaskResponseDto({
@@ -5993,7 +5994,7 @@ describe('TaskService', () => {
           type: EVENT_TYPES.TASK.UPDATED,
           payload: expect.objectContaining({
             update: {
-              status: 'REFINING_DETAILS',
+              status: 'ACTIVE',
             },
           }),
         }),
@@ -6006,7 +6007,7 @@ describe('TaskService', () => {
           type: EVENT_TYPES.TASK.STATUS_CHANGED,
           payload: expect.objectContaining({
             previousStatus: 'BACKLOG',
-            newStatus: 'REFINING_DETAILS',
+            newStatus: 'ACTIVE',
             originatingProjectId: testIds.project,
           }),
         }),
@@ -8880,6 +8881,56 @@ describe('TaskService', () => {
         }).filter((section) => section.key === 'description'),
         priority: 'HIGH' as const,
       };
+
+      it.each([
+        ['STANDARD', 'BACKLOG', true],
+        ['BUG', 'BACKLOG', true],
+        ['BUG', 'ACTIVE', true],
+        ['STANDARD', 'ARCHIVED', false],
+        ['STANDARD', 'CANCELLED', false],
+        ['BUG', 'CANCELLED', false],
+        ['FEATURE', 'REFINING_DESCRIPTION', true],
+        ['FEATURE', 'BACKLOG', false],
+      ] as const)(
+        'moving a generated %s to %s keeps its original content: %s',
+        async (type, status, isAccepted) => {
+          const generated = {
+            ...mockTaskData,
+            type,
+            tag: type === 'FEATURE' ? 'product' : undefined,
+            status: 'GENERATED',
+            initiative: { originatingProjectId: testIds.project },
+          };
+          (mockPrismaService.db.task.findFirst as jest.Mock).mockResolvedValue(
+            generated,
+          );
+          (mockPrismaService.db.task.update as jest.Mock).mockResolvedValue({
+            ...generated,
+            status,
+          });
+
+          await service.updateForAdapter(
+            testIds.task,
+            { status },
+            testIds.organization,
+          );
+
+          const stored =
+            mockTaskArtifactService.storeOriginalGeneration.mock.calls.map(
+              ([originals]) => originals[0],
+            );
+          expect(stored).toEqual(
+            isAccepted
+              ? [
+                  expect.objectContaining({
+                    name: 'Test Task',
+                    description: 'Test description',
+                  }),
+                ]
+              : [],
+          );
+        },
+      );
 
       it('should update task with event publishing and filter undefined values', async () => {
         const existingTask = { ...mockTaskData };

@@ -280,10 +280,6 @@ vi.mock("../../ActionsCapsule", () => ({
   AlignmentCheckCapsuleAction: () => null,
 }));
 
-vi.mock("../WorkItemRefinementActions", () => ({
-  WorkItemRefinementActions: () => null,
-}));
-
 vi.mock("../UnifiedWorkItemEditor", () => ({
   UnifiedWorkItemEditor: () => <div data-testid="unified-editor-mock" />,
 }));

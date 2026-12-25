@@ -10,8 +10,9 @@ import { WorkStatus } from '@hey-hey/contracts/api/models';
  * status progression across the entire refinement system.
  *
  * Status Progression:
- * STANDARD tasks: REFINING_ACCEPTANCE_CRITERIA → BACKLOG (skip REFINING_DESCRIPTION)
- * FEATURE/BUG tasks: REFINING_DESCRIPTION → BACKLOG
+ * Initiatives, Features and custom types that define the REFINING_* statuses:
+ * REFINING_* → BACKLOG or ACTIVE
+ * Tasks and Bugs define none of them; a generated one is accepted into BACKLOG.
  *
  * Generation States:
  * GENERATING_DESCRIPTION → GENERATING_DETAILS → GENERATING_ACCEPTANCE_CRITERIA → GENERATING_ALL

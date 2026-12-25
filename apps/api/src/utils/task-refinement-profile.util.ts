@@ -37,6 +37,17 @@ const ACCEPTANCE_STATUSES = new Set<string>([
   WorkStatus.GeneratingAll,
 ]);
 
+const REFINEMENT_STATUSES: readonly string[] = [
+  WorkStatus.RefiningDescription,
+  WorkStatus.RefiningDetails,
+  WorkStatus.RefiningAcceptanceCriteria,
+  WorkStatus.GeneratingDescription,
+  WorkStatus.GeneratingDetails,
+  WorkStatus.GeneratingDescriptionAndDetails,
+  WorkStatus.GeneratingAcceptanceCriteria,
+  WorkStatus.GeneratingAll,
+];
+
 const REVIEW_STATUSES = new Set<string>([
   WorkStatus.Active,
   WorkStatus.OnHold,
@@ -45,6 +56,16 @@ const REVIEW_STATUSES = new Set<string>([
   WorkStatus.Cancelled,
   WorkStatus.Archived,
 ]);
+
+/**
+ * Whether a type records refinement progress in its items' status. Tasks and
+ * Bugs do not, so an item's level cannot be read from its status there.
+ */
+export function tracksRefinementInStatus(
+  allowedStatuses: readonly string[],
+): boolean {
+  return REFINEMENT_STATUSES.some((status) => allowedStatuses.includes(status));
+}
 
 export function isTaskRefinementLevel(
   value: string,

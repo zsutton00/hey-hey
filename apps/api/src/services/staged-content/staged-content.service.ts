@@ -46,6 +46,8 @@ import { StagedDesignDoc } from '../../types/staged-design-doc.types';
 import { ConversationService } from '../conversation.service';
 import { InitiativeRefinementService } from '../initiatives/initiative-refinement.service';
 import { TaskRefinementService } from '../tasks/task-refinement.service';
+import { WorkItemTypeRegistryService } from '../tasks/work-item-type-registry.service';
+import { tracksRefinementInStatus } from '../../utils/task-refinement-profile.util';
 import { TaskOptimizationService } from '../tasks/task-optimization.service';
 import {
   InitiativeChangeDetection,
@@ -93,6 +95,7 @@ export class StagedContentService {
     private readonly conversationService: ConversationService,
     private readonly workflowRouterService: WorkflowRouterService,
     private readonly workflowTypeRegistryService: WorkflowTypeRegistryService,
+    private readonly workItemTypeRegistry: WorkItemTypeRegistryService,
   ) {}
 
   private toIsoString(value: Date | string): string {
@@ -361,22 +364,36 @@ export class StagedContentService {
           shouldSkipGeneration: routingDecision.shouldSkipGeneration,
         });
 
-        await this.workItemAdapter.updateEntity(
+        const allowedStatuses = await this.taskStatuses(
           entityId,
-          { status: statusToApply },
           organizationId,
+          projectId,
           entityType,
         );
-        this.logAdvancedDebug('work_item.advance.entity_status_updated', {
-          entityId,
-          statusApplied: statusToApply,
-        });
+        const definesStatus =
+          !allowedStatuses || allowedStatuses.includes(statusToApply);
+        if (definesStatus) {
+          await this.workItemAdapter.updateEntity(
+            entityId,
+            { status: statusToApply },
+            organizationId,
+            entityType,
+          );
+          this.logAdvancedDebug('work_item.advance.entity_status_updated', {
+            entityId,
+            statusApplied: statusToApply,
+          });
+        }
 
-        entity = await this.reloadWorkItemEntity(
+        const reloaded = await this.reloadWorkItemEntity(
           entityId,
           organizationId,
           entityType,
         );
+        // Without a refinement status the stage cannot be read back from the item.
+        entity = definesStatus
+          ? reloaded
+          : { ...reloaded, currentStage: targetStage.id };
 
         if (
           sessionContext.workflowId &&
@@ -437,7 +454,19 @@ export class StagedContentService {
           entity.currentStage,
         );
 
-        if (!currentStage.isTerminal && currentStage.nextStages.length > 0) {
+        const allowedStatuses = await this.taskStatuses(
+          entityId,
+          organizationId,
+          projectId,
+          entityType,
+        );
+        const tracksStage =
+          !allowedStatuses || tracksRefinementInStatus(allowedStatuses);
+        if (
+          tracksStage &&
+          !currentStage.isTerminal &&
+          currentStage.nextStages.length > 0
+        ) {
           throw new BadRequestException(
             `Cannot finalize work item while in non-terminal stage '${currentStage.id}'`,
           );
@@ -1614,6 +1643,29 @@ export class StagedContentService {
           `Unknown entity type: ${entityType as string}`,
         );
     }
+  }
+
+  /** The statuses a task's type defines; undefined for an initiative. */
+  private async taskStatuses(
+    entityId: string,
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    entityType: 'initiative' | 'task',
+  ): Promise<readonly string[] | undefined> {
+    if (entityType !== 'task') {
+      return undefined;
+    }
+
+    const task = await this.taskRefinementService.findOneForAdapter(
+      entityId,
+      organizationId,
+    );
+    if (!task) {
+      throw new NotFoundException(
+        `Work item ${entityId} not found in organization ${organizationId}`,
+      );
+    }
+    return this.workItemTypeRegistry.getAllowedStatuses(task.type, projectId);
   }
 
   private async reloadWorkItemEntity(

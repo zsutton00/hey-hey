@@ -16,6 +16,7 @@ import { materializedSectionsToContentMap } from 'src/utils/work-item-section.ut
 import {
   getTaskNextRefinementLevelFromStatus,
   getTaskNextStatus,
+  tracksRefinementInStatus,
   getTaskPreviousRefinementLevel,
 } from 'src/utils/task-refinement-profile.util';
 import { MastraAgentResponse } from '../../../services/agents/mastra-client.service';
@@ -249,28 +250,42 @@ export class TaskRefinementAgentNextLevelNode extends AgentNodeBase<
         order: sectionOrder.indexOf(update.target),
       }));
 
+      // Types without refinement statuses take the content and keep their status.
+      const allowedStatuses = this.workItemTypeRegistry.getAllowedStatuses(
+        task.type,
+        context.core.projectId,
+      );
+      const nextStatus = getTaskNextStatus(task.status, levels);
+      const status =
+        tracksRefinementInStatus(allowedStatuses) &&
+        allowedStatuses.includes(nextStatus)
+          ? nextStatus
+          : undefined;
+
       const update: {
-        status: TaskResponseDto['status'];
+        status?: TaskResponseDto['status'];
         sections?: TaskSectionInput[];
         sectionUpdateSource?: TaskSectionUpdateSource;
       } = {
-        status: getTaskNextStatus(task.status, levels),
+        ...(status ? { status } : {}),
         sections: sections.length ? sections : undefined,
         sectionUpdateSource: sections.length
           ? TaskSectionUpdateSource.AgentSuggested
           : undefined,
       };
 
-      this.logger.log('Task next level agent updating task', {
-        taskId: context.taskId,
-      });
+      if (status || sections.length) {
+        this.logger.log('Task next level agent updating task', {
+          taskId: context.taskId,
+        });
 
-      await this.taskService.update(
-        context.core.organizationId,
-        context.initiativeId,
-        context.taskId,
-        update,
-      );
+        await this.taskService.update(
+          context.core.organizationId,
+          context.initiativeId,
+          context.taskId,
+          update,
+        );
+      }
 
       // Build UI element for agent response
       const responseFieldId = uuidv4();

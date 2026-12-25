@@ -7,7 +7,6 @@ export {
   useWorkItemUnsavedChanges,
 } from "./WorkItemUnsavedChangesBridge";
 export type { WorkItemUnsavedChangesAccess } from "./WorkItemUnsavedChangesBridge";
-export { WorkItemFilters } from "./WorkItemFilters";
 export { useFilteredWorkItems } from "./useFilteredWorkItems";
 export { getWorkItemCounts } from "./utils";
 export { WorkItemMetadata } from "./WorkItemMetadata";
