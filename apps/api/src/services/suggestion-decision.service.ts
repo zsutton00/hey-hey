@@ -12,6 +12,7 @@ import {
   InitiativeId,
   MessageId,
   OrganizationId,
+  ProjectId,
   TaskId,
   UserId,
   WorkflowId,
@@ -25,7 +26,8 @@ export type SuggestionDecisionMetadata =
   | ProjectAssistantUpdateDecisionMetadata
   | FollowUpDiscussionDecisionMetadata
   | ReviewFindingSessionDecisionMetadata
-  | UncertaintySessionDecisionMetadata;
+  | UncertaintySessionDecisionMetadata
+  | TestProposalRunDecisionMetadata;
 
 export interface CreateSuggestedTaskDecisionMetadata {
   kind: 'CREATE_SUGGESTED_TASK';
@@ -86,6 +88,12 @@ export interface UncertaintySessionDecisionMetadata {
   agentSessionId: string;
 }
 
+/** The Test run started from an approved Test proposal. */
+export interface TestProposalRunDecisionMetadata {
+  kind: 'TEST_PROPOSAL_RUN';
+  agentSessionId: string;
+}
+
 export interface SuggestionDecisionResult {
   id: string;
   type: SuggestionType;
@@ -114,6 +122,85 @@ export interface ListSuggestionDecisionsInput {
   sourceMessageId?: MessageId;
 }
 
+const TEST_PROPOSAL_RUN_DECISION_TYPE =
+  'test_proposal_run' satisfies SuggestionType;
+
+/**
+ * A Test proposal's run waits under its session's id until the machine accepts
+ * it, so nobody reading the proposal sees a run that may still be refused.
+ */
+const pendingTestProposalRunId = (agentSessionId: string) =>
+  `pending:${agentSessionId}`;
+
+function pendingTestProposalRunKey(
+  organizationId: string,
+  agentSessionId: string,
+) {
+  return {
+    organizationId_type_suggestionId: {
+      organizationId,
+      type: TEST_PROPOSAL_RUN_DECISION_TYPE,
+      suggestionId: pendingTestProposalRunId(agentSessionId),
+    },
+  };
+}
+
+interface PendingTestProposalRunMetadata
+  extends TestProposalRunDecisionMetadata {
+  proposalId: string;
+}
+
+/** Records an accepted run on its Test proposal once the machine has it. */
+export async function publishTestProposalRunInTx(
+  tx: AnyTransactionClient,
+  organizationId: string,
+  agentSessionId: string,
+): Promise<void> {
+  const where = pendingTestProposalRunKey(organizationId, agentSessionId);
+  const pending = await tx.suggestionDecision.findUnique({ where });
+  if (!pending) {
+    return;
+  }
+
+  const { proposalId } =
+    pending.metadata as unknown as PendingTestProposalRunMetadata;
+  const data = {
+    accepted: true,
+    decidedBy: pending.decidedBy,
+    metadata: { kind: 'TEST_PROPOSAL_RUN', agentSessionId },
+  };
+
+  // One record per proposal: it links to the latest run started from it.
+  await tx.suggestionDecision.upsert({
+    where: {
+      organizationId_type_suggestionId: {
+        organizationId,
+        type: TEST_PROPOSAL_RUN_DECISION_TYPE,
+        suggestionId: proposalId,
+      },
+    },
+    create: {
+      ...data,
+      organizationId,
+      type: TEST_PROPOSAL_RUN_DECISION_TYPE,
+      suggestionId: proposalId,
+    },
+    update: data,
+  });
+  await tx.suggestionDecision.delete({ where });
+}
+
+/** Drops a run that was refused or failed before it reached the proposal. */
+export async function withdrawTestProposalRunInTx(
+  tx: AnyTransactionClient,
+  organizationId: string,
+  agentSessionId: string,
+): Promise<void> {
+  const { organizationId_type_suggestionId: pending } =
+    pendingTestProposalRunKey(organizationId, agentSessionId);
+  await tx.suggestionDecision.deleteMany({ where: pending });
+}
+
 /** The decision that records the session started from a card. */
 function startedSessionDecision(
   card: StartRunSourceCard,
@@ -121,8 +208,9 @@ function startedSessionDecision(
 ): {
   type: SuggestionType;
   suggestionId: string;
+  accepted: boolean;
   sourceMessageId?: MessageId;
-  metadata: SuggestionDecisionMetadata;
+  metadata: SuggestionDecisionMetadata | PendingTestProposalRunMetadata;
 } {
   switch (card.kind) {
     case 'REVIEW_FINDING_SESSION':
@@ -130,6 +218,7 @@ function startedSessionDecision(
       return {
         type: 'review_finding_session',
         suggestionId: `review-finding-session:${agentSessionId}`,
+        accepted: true,
         metadata: {
           kind: card.kind,
           agentSessionId,
@@ -144,8 +233,21 @@ function startedSessionDecision(
             ? 'uncertainty_session'
             : 'project_assistant_update',
         suggestionId: card.suggestionId,
+        accepted: true,
         sourceMessageId: card.sourceMessageId as MessageId | undefined,
         metadata: { kind: card.kind, agentSessionId },
+      };
+    case 'TEST_PROPOSAL_RUN':
+      // Held back until publishTestProposalRunInTx.
+      return {
+        type: TEST_PROPOSAL_RUN_DECISION_TYPE,
+        suggestionId: pendingTestProposalRunId(agentSessionId),
+        accepted: false,
+        metadata: {
+          kind: card.kind,
+          agentSessionId,
+          proposalId: card.proposalId,
+        },
       };
     default:
       throw new BadRequestException({
@@ -190,9 +292,23 @@ export class SuggestionDecisionService {
     );
   }
 
+  /** Whether the Test proposal a run is started from is in this project. */
+  async isProposalInProject(
+    organizationId: OrganizationId,
+    projectId: ProjectId,
+    proposalId: string,
+  ): Promise<boolean> {
+    const proposal = await this.prisma.db.proposal.findFirst({
+      where: { id: proposalId, organizationId, projectId },
+      select: { id: true },
+    });
+    return proposal !== null;
+  }
+
   /**
    * Records the session a card started, inside the transaction that accepts
-   * the start, so the two can never disagree.
+   * the start, so the two can never disagree. A Test proposal's run is only
+   * published once the machine accepts it.
    */
   async recordStartedSessionInTx(
     tx: AnyTransactionClient,
@@ -206,9 +322,10 @@ export class SuggestionDecisionService {
     const { organizationId, decidedBy, agentSessionId, card } = input;
     const decision = startedSessionDecision(card, agentSessionId);
     const data = {
-      accepted: true,
+      accepted: decision.accepted,
       decidedBy,
-      sourceConversationId: card.conversationId,
+      sourceConversationId:
+        card.kind === 'TEST_PROPOSAL_RUN' ? null : card.conversationId,
       sourceMessageId: decision.sourceMessageId,
       metadata: decision.metadata,
     };
@@ -239,6 +356,13 @@ export class SuggestionDecisionService {
       throw new BadRequestException(
         'Use the dedicated routing decision operation',
       );
+    // Only an accepted launch may name the session a Test proposal links to.
+    if (normalizedType === TEST_PROPOSAL_RUN_DECISION_TYPE) {
+      throw new BadRequestException({
+        code: 'TEST_PROPOSAL_RUN_DECISION_RESERVED',
+        message: 'A Test proposal run is recorded only by starting the Test.',
+      });
+    }
     const normalizedId = input.suggestionId.trim();
 
     const createData = {

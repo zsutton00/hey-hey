@@ -3,6 +3,7 @@ import type {
   AgentSessionDto,
   ConversationStartRunRequestDtoProviderEnum,
   StartRunSourceCard,
+  TestProposalSourceCard,
   CreateAgentSessionConversationDto,
   CreateAgentSessionConversationResponseDto,
   CreateAgentSessionDto,
@@ -29,6 +30,12 @@ import type {
   UpdateAgentSessionRecordInput,
   UpdateAgentSessionRecordResult,
 } from "../runtime/coding/update-agent-session-record";
+
+/** A source card shown in one conversation, which refreshes once it starts. */
+export type ConversationSourceCard = Exclude<
+  StartRunSourceCard,
+  TestProposalSourceCard
+>;
 
 /**
  * What a screen declares once about the agent session it launches. The

@@ -1,3 +1,4 @@
+import type { ConversationSourceCard } from "../../AgentSession/operations/launchAgentSession";
 import SyncAlt from "@mui/icons-material/SyncAlt";
 import { Chip, Stack, Typography } from "@mui/material";
 import React, { useCallback, useMemo } from "react";
@@ -5,7 +6,6 @@ import {
   ReportType,
   type CodingResearchUpdate,
   type ReportDto,
-  type StartRunSourceCard,
 } from "../../../api";
 import {
   toOpenApiConversationId,
@@ -245,7 +245,7 @@ interface ProposedUpdateDiscussActionProps {
   update: CodingResearchUpdate;
   focalNode: CodingResearchFrameNode;
   projectId: string;
-  sourceCard: StartRunSourceCard;
+  sourceCard: ConversationSourceCard;
 }
 
 const ProposedUpdateDiscussAction: React.FC<

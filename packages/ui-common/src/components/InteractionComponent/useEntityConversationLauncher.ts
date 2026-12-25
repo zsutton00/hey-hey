@@ -22,7 +22,7 @@ import { usePathService } from "../../contexts";
 import { getErrorMessage } from "../../utils/errorUtils";
 import { getWorkflowAboutTypeForEntityType } from "../../utils/agentSessionUtils";
 import { buildRunEntityReference } from "../AgentSession/runEntityReference";
-import type { StartRunSourceCard } from "../../api";
+import type { ConversationSourceCard } from "../AgentSession/operations/launchAgentSession";
 import type { LineageContext } from "./types";
 import {
   worktreeFor,
@@ -66,7 +66,7 @@ export interface EntityConversationLaunchError {
 export interface EntityConversationLaunchInput extends GraphConversationLaunchInput {
   context: LineageContext;
   /** The card the session is started from, which then shows it. */
-  sourceCard?: StartRunSourceCard;
+  sourceCard?: ConversationSourceCard;
 }
 
 export const useEntityConversationLauncher = ({

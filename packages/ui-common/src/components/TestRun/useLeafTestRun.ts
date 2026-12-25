@@ -22,8 +22,10 @@ import {
   useLeafTestFreshness,
   useTestRunFreshness,
 } from "../../data/hooks/useTestRunFreshness";
+import { useTestProposalRunUpdates } from "../../data/hooks/useTestProposalRun";
 import { useTestRunServiceNeedsReader } from "../../data/hooks/useTestRunServiceNeeds";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
+import { toOpenApiProposalId } from "../../clients/contractIdentifierAdapters";
 import { WebPathService } from "../../services/webPathService";
 import { TEST_HISTORY_PAGE_SIZE } from "../../utils/testResults";
 import type { AgentSessionLaunchBinding } from "../AgentSession/operations/launchAgentSession";
@@ -49,6 +51,8 @@ export interface UseLeafTestRunOptions {
   taskId: string;
   taskName: string;
   preferredServiceIds: readonly string[];
+  /** The approved proposal the run is started from, which then links to it. */
+  sourceProposalId?: string;
 }
 
 /** The Task Monitor kind whose runtime limits apply to Test runs. */
@@ -131,6 +135,7 @@ export function useLeafTestRun({
   taskId,
   taskName,
   preferredServiceIds,
+  sourceProposalId,
 }: UseLeafTestRunOptions) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -144,6 +149,7 @@ export function useLeafTestRun({
   const [behind, setBehind] = useState<TestRunFreshness>();
   const getFreshness = useTestRunFreshness();
   const readServiceNeeds = useTestRunServiceNeedsReader();
+  const proposalRun = useTestProposalRunUpdates(organizationId);
   const {
     data: freshness,
     error: comparisonError,
@@ -466,20 +472,34 @@ export function useLeafTestRun({
         boundServiceIds,
         preferredServiceIds,
       );
-      const started = await launcher.launch(
-        { machineId, prompt: guidance },
-        runServiceIds[0]
+      const runBinding: AgentSessionLaunchBinding = {
+        ...binding,
+        ...(sourceProposalId
           ? {
-              ...binding,
+              sourceCard: {
+                kind: "TEST_PROPOSAL_RUN",
+                proposalId: toOpenApiProposalId(sourceProposalId),
+              },
+            }
+          : {}),
+        ...(runServiceIds[0]
+          ? {
               session: {
                 ...binding.session,
                 serviceIds: runServiceIds,
                 launchServiceId: runServiceIds[0],
               },
             }
-          : binding,
+          : {}),
+      };
+      const started = await launcher.launch(
+        { machineId, prompt: guidance },
+        runBinding,
       );
       if (started.ok) {
+        if (sourceProposalId) {
+          await proposalRun.markStarted(sourceProposalId, started.session.id);
+        }
         setSessionId(started.session.id);
         launcher.resetLaunch();
         navigate(
@@ -493,11 +513,17 @@ export function useLeafTestRun({
         if (started.operation) {
           launcher.resetLaunch();
         }
+        if (sourceProposalId) {
+          void proposalRun.refresh(sourceProposalId);
+        }
       }
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : t("testRun.launchFailed"),
       );
+      if (sourceProposalId) {
+        void proposalRun.refresh(sourceProposalId);
+      }
     } finally {
       checking.current = false;
       setLaunching(false);

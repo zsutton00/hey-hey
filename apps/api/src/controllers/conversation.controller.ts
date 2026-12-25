@@ -1164,7 +1164,30 @@ export class ConversationController implements IConversationControllerSpec {
 
     const { sourceCard } = requestDto;
 
-    if (
+    if (sourceCard?.kind === 'TEST_PROPOSAL_RUN') {
+      const found = await this.suggestionDecisionService.isProposalInProject(
+        organizationId,
+        projectId,
+        sourceCard.proposalId,
+      );
+
+      if (!found) {
+        this.logger.warn(
+          '[ConversationController] startConversationRun rejected unknown source card proposal',
+          {
+            code: 'START_RUN_SOURCE_PROPOSAL_NOT_FOUND',
+            organizationId,
+            projectId,
+            conversationId,
+            proposalId: sourceCard.proposalId,
+          },
+        );
+        throw new NotFoundException({
+          code: 'START_RUN_SOURCE_PROPOSAL_NOT_FOUND',
+          message: 'The proposal this session is started from was not found.',
+        });
+      }
+    } else if (
       sourceCard &&
       !(await this.conversationService.getConversationFromAdapter(
         projectId,

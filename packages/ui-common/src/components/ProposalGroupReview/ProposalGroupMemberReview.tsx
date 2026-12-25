@@ -6,6 +6,7 @@ import {
 } from "../ProposalReconciliation/ProposalReconciliationReview";
 import {
   Alert,
+  Box,
   Button,
   Chip,
   Collapse,
@@ -50,6 +51,7 @@ import {
   UpdateProposal,
 } from "../ProposalDispatchers";
 import { ProposalTitle } from "../ProposalDispatchers/ProposalTitle";
+import { TestProposalRun } from "../ProposalDispatchers/TestProposalRun";
 import { updateProposalTitleLinkSx } from "../ProposalDispatchers/updateProposalTitleLinkSx";
 import {
   resolveProposalTaskType,
@@ -58,6 +60,7 @@ import {
 import { getProposalRenderOverrides } from "../ProposalDispatchers/proposalRenderOverrides";
 import { ProposalFailureDiagnostic } from "../ProposalDispatchers/ProposalFailureDiagnostic";
 import { FutureApplyFooter } from "../ProposalDispatchers/FutureApplyFooter";
+import { BUILT_IN_TEST_TYPE_KEY } from "../../utils/testItem";
 import { useProjectAccess } from "../ProjectAccess";
 
 export interface ProposalGroupMemberReviewProps {
@@ -633,6 +636,13 @@ export const ProposalGroupMemberReview: React.FC<
   const approvedFuture =
     isFuture && effectiveProposal.status === ProposalStatus.Approved;
 
+  const createdTest =
+    proposal.action === ProposalAction.Create &&
+    proposal.targetEntityType === TargetEntityType.Task &&
+    member.executionState === ProposalGroupMemberExecutionState.Applied &&
+    resolveProposalTaskType(member.proposal, undefined) ===
+      BUILT_IN_TEST_TYPE_KEY;
+
   const card = (
     <Paper
       variant="outlined"
@@ -681,6 +691,15 @@ export const ProposalGroupMemberReview: React.FC<
               <Chip size="small" variant="outlined" label="Needs approval" />
             }
           />
+        ) : null}
+        {createdTest ? (
+          <Box>
+            <TestProposalRun
+              proposal={member.proposal}
+              testId={member.proposal.targetEntityId}
+              fallback={null}
+            />
+          </Box>
         ) : null}
         <MemberDecisionControls
           member={member}

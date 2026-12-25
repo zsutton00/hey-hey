@@ -22,6 +22,7 @@ SuggestionType:
     - follow_up_discussion
     - review_finding_session
     - uncertainty_session
+    - test_proposal_run
 
 CreateSuggestedTaskRequestDto:
   type: object
@@ -120,6 +121,7 @@ SuggestionDecisionMetadata:
     - $ref: "#/FollowUpDiscussionDecisionMetadata"
     - $ref: "#/ReviewFindingSessionDecisionMetadata"
     - $ref: "#/UncertaintySessionDecisionMetadata"
+    - $ref: "#/TestProposalRunDecisionMetadata"
   discriminator:
     propertyName: kind
     mapping:
@@ -131,6 +133,7 @@ SuggestionDecisionMetadata:
       FOLLOW_UP_DISCUSSION: "#/FollowUpDiscussionDecisionMetadata"
       REVIEW_FINDING_SESSION: "#/ReviewFindingSessionDecisionMetadata"
       UNCERTAINTY_SESSION: "#/UncertaintySessionDecisionMetadata"
+      TEST_PROPOSAL_RUN: "#/TestProposalRunDecisionMetadata"
 
 CreateSuggestedTaskDecisionMetadata:
   type: object
@@ -274,6 +277,22 @@ UncertaintySessionDecisionMetadata:
     agentSessionId:
       $ref: "./common.yaml#/AgentSessionId"
 
+TestProposalRunDecisionMetadata:
+  type: object
+  description: >-
+    The Test run started from an approved Test proposal. The suggestion id is
+    the proposal's id, so it can be read wherever the proposal appears. It is
+    recorded once the machine accepts the run.
+  required:
+    - kind
+    - agentSessionId
+  properties:
+    kind:
+      type: string
+      enum: [TEST_PROPOSAL_RUN]
+    agentSessionId:
+      $ref: "./common.yaml#/AgentSessionId"
+
 StartRunSourceCard:
   description: >-
     The card a session is being started from. The server records the started
@@ -282,12 +301,14 @@ StartRunSourceCard:
     - $ref: "#/ReviewFindingSourceCard"
     - $ref: "#/ProposedUpdateSourceCard"
     - $ref: "#/UncertaintySourceCard"
+    - $ref: "#/TestProposalSourceCard"
   discriminator:
     propertyName: kind
     mapping:
       REVIEW_FINDING_SESSION: "#/ReviewFindingSourceCard"
       PROJECT_ASSISTANT_UPDATE: "#/ProposedUpdateSourceCard"
       UNCERTAINTY_SESSION: "#/UncertaintySourceCard"
+      TEST_PROPOSAL_RUN: "#/TestProposalSourceCard"
 
 ReviewFindingSourceCard:
   type: object
@@ -344,6 +365,22 @@ UncertaintySourceCard:
       minLength: 1
     sourceMessageId:
       $ref: "./common.yaml#/MessageId"
+
+TestProposalSourceCard:
+  type: object
+  description: >-
+    An approved Test proposal. It names no conversation because a proposal can
+    be shown in several, or have none.
+  additionalProperties: false
+  required:
+    - kind
+    - proposalId
+  properties:
+    kind:
+      type: string
+      enum: [TEST_PROPOSAL_RUN]
+    proposalId:
+      $ref: "./common.yaml#/ProposalId"
 
 ProposedInitiativeDecisionMetadata:
   type: object

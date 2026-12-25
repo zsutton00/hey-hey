@@ -74,6 +74,10 @@ const createService = (
       findUnique: jest.fn().mockResolvedValue(null),
       updateMany: operation,
     },
+    suggestionDecision: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      deleteMany: jest.fn(),
+    },
     outboxEvent: {
       findUnique: jest.fn().mockResolvedValue(null),
       update: jest.fn(),
@@ -609,6 +613,10 @@ describe('AgentOperationDispatchService', () => {
       }),
     );
     expect(context.metrics.recordTerminalOutcome).toHaveBeenCalledTimes(1);
+    // The Test proposal the run was started from offers Run again.
+    expect(
+      context.transaction.suggestionDecision.deleteMany,
+    ).toHaveBeenCalledTimes(1);
     clock.mockRestore();
   });
 

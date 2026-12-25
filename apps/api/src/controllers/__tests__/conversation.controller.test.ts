@@ -33,7 +33,13 @@ import { MachineExecutionReadinessService } from '../../services/machine-pairing
 import { ExecutionGrantService } from '../../services/controller-authorization/execution-grant.service';
 import { AgentOperationRegistryService } from '../../services/agent-operation/agent-operation-registry.service';
 import { AgentOperationSubmissionService } from '../../services/agent-operation/agent-operation-submission.service';
-import { AgentSessionId, MachineId, MessageId, UserId } from '../../types';
+import {
+  AgentSessionId,
+  MachineId,
+  MessageId,
+  ProposalId,
+  UserId,
+} from '../../types';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -994,6 +1000,42 @@ describe('ConversationController', () => {
           }),
         }),
       );
+    });
+
+    it('starts from a Test proposal only when the proposal is in the project', async () => {
+      jest
+        .spyOn(conversationService, 'getConversationFromAdapter')
+        .mockResolvedValue(mockConversation);
+      jest
+        .spyOn(conversationService, 'getOwnerUserId')
+        .mockResolvedValue(ownerUserId);
+      const isProposalInProject = jest.spyOn(
+        SuggestionDecisionService.prototype,
+        'isProposalInProject',
+      );
+      const startFromProposal = () =>
+        startConversationRun(
+          testIds.project,
+          testIds.conversation,
+          testIds.organization,
+          callerUserId,
+          buildRequestDto({
+            sourceCard: {
+              kind: 'TEST_PROPOSAL_RUN',
+              proposalId: 'test-proposal' as ProposalId,
+            },
+          }),
+        );
+
+      isProposalInProject.mockResolvedValueOnce(false);
+      await expect(startFromProposal()).rejects.toMatchObject({
+        response: { code: 'START_RUN_SOURCE_PROPOSAL_NOT_FOUND' },
+      });
+      expect(agentOperationSubmission.submitPrepared).not.toHaveBeenCalled();
+
+      isProposalInProject.mockResolvedValueOnce(true);
+      await startFromProposal();
+      expect(agentOperationSubmission.submitPrepared).toHaveBeenCalledTimes(1);
     });
 
     describe('project report launch', () => {
