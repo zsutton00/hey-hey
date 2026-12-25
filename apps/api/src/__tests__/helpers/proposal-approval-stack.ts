@@ -18,6 +18,7 @@ import { WorkItemChangeSetMaterializerService } from '../../services/proposal/wo
 import { WorkItemChangeSetProjectorService } from '../../services/proposal/work-item-change-set-projector.service';
 import { WorkItemGraphParticipationComposer } from '../../services/tasks/work-item-graph-participation';
 import { WorkItemParentageValidator } from '../../services/tasks/work-item-parentage-validator.service';
+import { WorkItemTypeLifecycleService } from '../../services/tasks/work-item-type-lifecycle.service';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
 
 /**
@@ -96,7 +97,7 @@ export async function createProposalApprovalStack(
     events,
     tasks,
     registry,
-    unused,
+    new WorkItemTypeLifecycleService(registry),
     unused,
     unused,
     unused,

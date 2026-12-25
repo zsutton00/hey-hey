@@ -55,6 +55,14 @@ const SUPERSEDABLE_STATUSES: TaskResponseDto['status'][] = [
   ...BASE_STATUSES,
   WorkStatus.Superseded,
 ];
+/** Tasks and Bugs define none of the refining and generating statuses. */
+const BUG_STATUSES = BASE_STATUSES.filter(
+  (status) => !/^(REFINING|GENERATING)_/.test(status),
+);
+const STANDARD_STATUSES: TaskResponseDto['status'][] = [
+  ...BUG_STATUSES,
+  WorkStatus.Superseded,
+];
 
 const NOT_A_TRACKING_SOURCE = {
   allowedSourceEntityTypes: [] as EntityType[],
@@ -314,7 +322,7 @@ const TYPE_FIXTURES: Record<BuiltInTypeKey, TypeFixture> = {
   STANDARD: {
     name: 'Task',
     initialStatus: WorkStatus.Backlog,
-    baseStatuses: SUPERSEDABLE_STATUSES,
+    baseStatuses: STANDARD_STATUSES,
     sectionKeys: [
       TaskSectionKey.Description,
       TaskSectionKey.AcceptanceCriteria,
@@ -374,7 +382,7 @@ const TYPE_FIXTURES: Record<BuiltInTypeKey, TypeFixture> = {
   BUG: {
     name: 'Bug',
     initialStatus: WorkStatus.Backlog,
-    baseStatuses: BASE_STATUSES,
+    baseStatuses: BUG_STATUSES,
     sectionKeys: [TaskSectionKey.Description],
     requiredScalars: [],
     forbiddenScalars: ['tag'],

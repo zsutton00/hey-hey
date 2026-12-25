@@ -274,10 +274,6 @@ vi.mock("../../ActionsCapsule", () => ({
   AlignmentCheckCapsuleAction: () => null,
 }));
 
-vi.mock("../WorkItemRefinementActions", () => ({
-  WorkItemRefinementActions: () => null,
-}));
-
 interface MockTemplateSection {
   id: string;
   content?: {

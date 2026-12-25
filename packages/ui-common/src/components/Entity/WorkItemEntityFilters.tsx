@@ -20,8 +20,7 @@ interface WorkItemEntityFiltersProps {
 /**
  * WorkItemEntityFilters - Work item specific filter component using generic EntityFilters
  *
- * This component wraps EntityFilters with work-item specific configuration,
- * maintaining backward compatibility with WorkItemFilters API.
+ * This component wraps EntityFilters with work-item specific configuration.
  *
  * @example
  * ```typescript

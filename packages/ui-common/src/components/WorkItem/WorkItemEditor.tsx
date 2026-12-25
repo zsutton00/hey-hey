@@ -24,12 +24,7 @@ import React, {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  StagedContentTypeId,
-  TargetEntityType,
-  WorkStatus,
-  EntityType,
-} from "../../api";
+import { StagedContentTypeId, TargetEntityType, EntityType } from "../../api";
 import { TrackingProvider } from "../../contexts/TrackingContext";
 import { useConversation } from "../../data/hooks/useConversation";
 import { useConversationPolling } from "../../data/hooks/useConversationPolling";
@@ -53,7 +48,6 @@ import { buildFeatureDiffMessage } from "../../utils/featureDiffMessage";
 import { log } from "../../utils/logger";
 import {
   getTaskContentFromSections,
-  hasSelectedSection,
   selectWorkItemSections,
   taskContentToSectionInputs,
   type WorkItemSectionSelection,
@@ -80,7 +74,6 @@ import type { EditorTemplate } from "../../types/editorTemplate";
 import { createProgressiveTemplate } from "./progressiveTemplate";
 import { isBuiltInTestType, testOffersSection } from "../../utils/testItem";
 import { UnifiedWorkItemEditor } from "./UnifiedWorkItemEditor";
-import { WorkItemRefinementActions } from "./WorkItemRefinementActions";
 import { useRegisterWorkItemUnsavedChanges } from "./WorkItemUnsavedChangesBridge";
 import { resolveFileReferenceScope } from "../SmarterTextAreaCard/fileReferences/types";
 import { MachinePicker } from "../AgentSession/MachinePicker";
@@ -172,14 +165,8 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
     useModalState(false);
   const [discardDialogOpen, setDiscardDialogOpen, discardDialogOpenOwnerKey] =
     useModalState(false);
-  const [
-    revealAllDialogOpen,
-    setRevealAllDialogOpen,
-    revealAllDialogOpenOwnerKey,
-  ] = useModalState(false);
   const [pendingRevealStage, setPendingRevealStage] =
     useState<RevealableWorkItemLevel | null>(null);
-  const [isRevealingAll, setIsRevealingAll] = useState(false);
   const [isSavingContent, setIsSavingContent] = useState(false);
   const [saveMode, setSaveMode] = useState<"silent" | "feedback" | null>(null);
   const [saveSuccessCount, setSaveSuccessCount] = useState(0);
@@ -418,24 +405,6 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
 
   // Get update functions for work items
   const { updateTask } = useWorkItems(organizationId, "task", projectId);
-
-  const skipsAcceptanceCriteriaReveal =
-    sectionSelection.status === "resolved" &&
-    !hasSelectedSection(sectionSelection, "acceptanceCriteria");
-
-  // The action writes a fixed status, so it is offered only when the item's
-  // own type defines the status it would set.
-  const typeDefinesStatus = (status: WorkStatus): boolean =>
-    workItemTypeDefinition?.statuses.some(({ name }) => name === status) ??
-    false;
-  const revealAllTargetStatus =
-    skipsAcceptanceCriteriaReveal ||
-    workItemStatus === WorkStatus.RefiningAcceptanceCriteria
-      ? WorkStatus.Backlog
-      : WorkStatus.RefiningAcceptanceCriteria;
-  const canRevealAll =
-    sectionSelection.status === "resolved" &&
-    typeDefinesStatus(revealAllTargetStatus);
 
   const refreshWorkItemData = useCallback(async () => {
     markWorkItemStale?.();
@@ -759,81 +728,6 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
     setIsCreateDesignDocOpen(false);
   }, []);
 
-  const handleRevealAllSections = useCallback(async () => {
-    setIsRevealingAll(true);
-    setRevealAllDialogOpen(false);
-
-    try {
-      const nextStatus = skipsAcceptanceCriteriaReveal
-        ? WorkStatus.Backlog
-        : WorkStatus.RefiningAcceptanceCriteria;
-
-      await updateTask(workItemId, {
-        status: nextStatus,
-      });
-
-      // Update local level state
-      setCurrentLevel(
-        nextStatus === WorkStatus.RefiningAcceptanceCriteria
-          ? "acceptanceCriteria"
-          : "description",
-      );
-
-      // Refresh work item data to reflect new status
-      await refreshWorkItemData();
-    } catch (err) {
-      log.error("general", "Failed to reveal all sections", err);
-      setError("Failed to reveal all sections. Please try again.");
-    } finally {
-      setIsRevealingAll(false);
-    }
-  }, [
-    skipsAcceptanceCriteriaReveal,
-    updateTask,
-    workItemId,
-    refreshWorkItemData,
-  ]);
-
-  const handleSetReady = useCallback(async () => {
-    setIsRevealingAll(true);
-
-    try {
-      await updateTask(workItemId, {
-        status: WorkStatus.Backlog,
-      });
-
-      await refreshWorkItemData();
-    } catch (err) {
-      log.error("general", "Failed to set ready", err);
-      setError("Failed to set to ready. Please try again.");
-    } finally {
-      setIsRevealingAll(false);
-    }
-  }, [updateTask, workItemId, refreshWorkItemData]);
-
-  const handleRevealAllClick = () => {
-    if (!canRevealAll) {
-      return;
-    }
-
-    if (skipsAcceptanceCriteriaReveal) {
-      void handleSetReady();
-      return;
-    }
-
-    // If already at acceptance criteria stage, set to ready directly without dialog
-    if (workItemStatus === WorkStatus.RefiningAcceptanceCriteria) {
-      void handleSetReady();
-    } else {
-      // Otherwise show the skip refinement dialog
-      setRevealAllDialogOpen(true);
-    }
-  };
-
-  const handleRevealAllCancel = () => {
-    setRevealAllDialogOpen(false);
-  };
-
   // Delete conversation functionality (development only)
   const { mutate: deleteConversation, isPending: isDeleting } =
     useDeleteConversation({
@@ -1067,13 +961,6 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
                     fileReferenceConfig={fileReferenceConfig}
                     requirementsEditorConfig={requirementsEditorConfig}
                     workItemId={workItemId}
-                  />
-                  <WorkItemRefinementActions
-                    canRevealAll={canRevealAll}
-                    isRevealingAll={isRevealingAll}
-                    disabled={disabled}
-                    workItemStatus={workItemStatus}
-                    onRevealAll={handleRevealAllClick}
                   />
                 </>
               )}
@@ -1374,38 +1261,6 @@ export const WorkItemEditor: React.FC<WorkItemEditorProps> = ({
             disabled={isDeleting}
           >
             Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Skip Refinement Confirmation Dialog */}
-      <Dialog
-        ownerKey={revealAllDialogOpenOwnerKey}
-        open={revealAllDialogOpen}
-        onClose={handleRevealAllCancel}
-        aria-labelledby="skip-refinement-dialog-title"
-        aria-describedby="skip-refinement-dialog-description"
-      >
-        <DialogTitle id="skip-refinement-dialog-title">
-          Skip Progressive Refinement?
-        </DialogTitle>
-        <DialogContent>
-          <DialogContentText id="skip-refinement-dialog-description">
-            This will unlock all sections (Description, Details, and Acceptance
-            Criteria) for editing at once, bypassing the progressive refinement
-            workflow.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleRevealAllCancel} variant="contained">
-            Keep Refining
-          </Button>
-          <Button
-            onClick={handleRevealAllSections}
-            color="inherit"
-            disabled={isRevealingAll}
-          >
-            Skip Refinement
           </Button>
         </DialogActions>
       </Dialog>

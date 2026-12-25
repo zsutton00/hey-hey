@@ -18,12 +18,40 @@ import {
 } from "@mui/material";
 import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { TaskResponseDto, TasksSystemMessageData } from "../../../api";
+import type {
+  TaskResponseDto,
+  TasksSystemMessageData,
+  WorkItemTypeListingDto,
+} from "../../../api";
 import { isTask } from "../../../data/collections/workItems";
 import type { WorkItemResponseDto } from "../../../data/collections/workItems";
 import { useWorkItems } from "../../../data/hooks/useWorkItems";
+import { useWorkItemTypes } from "../../../data/hooks/useWorkItemTypes";
 import { getWorkItemSectionContent } from "../../../utils/workItemSections";
 import type { FieldComponentContext, FieldComponentProps } from "./types";
+
+const GENERATED_STATUS = "GENERATED" as TaskResponseDto["status"];
+
+/** The status an accepted item moves to, given its project's type definitions. */
+const getAcceptedStatus = (
+  taskType: string,
+  workItemTypes: WorkItemTypeListingDto[],
+): TaskResponseDto["status"] => {
+  if (taskType !== "STANDARD" && taskType !== "BUG") {
+    return "REFINING_DESCRIPTION";
+  }
+
+  const statuses =
+    workItemTypes
+      .find(({ definition }) => definition.key === taskType)
+      ?.definition.statuses.map(({ name }) => name) ?? [];
+
+  if (statuses.includes("BACKLOG")) {
+    return "BACKLOG";
+  }
+
+  return statuses.find((name) => name !== GENERATED_STATUS) ?? "BACKLOG";
+};
 
 export interface TaskListFieldProps extends Omit<
   FieldComponentProps<TasksSystemMessageData>,
@@ -40,7 +68,8 @@ interface TaskItemProps {
   isSubmitted: boolean;
   disabled?: boolean;
   isSubmitting: boolean;
-  onAccept: (taskId: string) => void;
+  canAccept: boolean;
+  onAccept: (task: WorkItemResponseDto) => void;
   onReject: (taskId: string) => void;
 }
 
@@ -50,6 +79,7 @@ const TaskItem: React.FC<TaskItemProps> = ({
   isSubmitted,
   disabled,
   isSubmitting,
+  canAccept,
   onAccept,
   onReject,
 }) => {
@@ -189,8 +219,8 @@ const TaskItem: React.FC<TaskItemProps> = ({
                   <CheckCircleIcon />
                 )
               }
-              onClick={() => onAccept(task.id!)}
-              disabled={isSubmitting}
+              onClick={() => onAccept(task)}
+              disabled={isSubmitting || !canAccept}
               data-testid={`task-accept-${index}`}
             >
               {t("taskList.accept", "Accept")}
@@ -259,11 +289,6 @@ export const TaskListField: React.FC<TaskListFieldProps> = ({
   }
   const shouldFetchTasks = !!initiativeId && generatedTaskIds.length > 0;
 
-  // Filter to only show GENERATED tasks that match the generatedTaskIds from this conversation
-  const generatedStatus = "GENERATED" as TaskResponseDto["status"];
-  const refiningDescriptionStatus =
-    "REFINING_DESCRIPTION" as TaskResponseDto["status"];
-
   // Load tasks from database using the generated task IDs
   const {
     workItems = [],
@@ -278,7 +303,7 @@ export const TaskListField: React.FC<TaskListFieldProps> = ({
     undefined,
     {
       initiativeId,
-      status: generatedStatus,
+      status: GENERATED_STATUS,
       enabled: shouldFetchTasks,
       includeSectionKeys: ["description"],
     },
@@ -292,9 +317,14 @@ export const TaskListField: React.FC<TaskListFieldProps> = ({
     return allTasks.filter(
       (task) =>
         !taskIdSet.size ||
-        (task.status === generatedStatus && taskIdSet.has(task.id)),
+        (task.status === GENERATED_STATUS && taskIdSet.has(task.id)),
     );
   }, [workItems, generatedTaskIds]);
+
+  const { workItemTypes, isFetched: areTypesFetched } = useWorkItemTypes(
+    context.organizationId,
+    { projectId: context.projectId, enabled: shouldFetchTasks },
+  );
 
   const taskCount = tasks.length;
 
@@ -308,13 +338,13 @@ export const TaskListField: React.FC<TaskListFieldProps> = ({
     fetchedTaskCount: taskCount,
   });
 
-  // Handle accepting a task - move it to REFINING_DESCRIPTION status to start refinement
+  // Handle accepting a task - move it out of GENERATED into its first working status
   const handleAccept = useCallback(
-    async (taskId: string) => {
+    async ({ id: taskId, type }: WorkItemResponseDto) => {
       setSubmittingTasks((prev) => new Set(prev).add(taskId));
       try {
         await updateTask(taskId, {
-          status: refiningDescriptionStatus,
+          status: getAcceptedStatus(type, workItemTypes),
         });
       } catch (error) {
         console.error("Failed to accept task:", error);
@@ -327,7 +357,7 @@ export const TaskListField: React.FC<TaskListFieldProps> = ({
         });
       }
     },
-    [updateTask],
+    [updateTask, workItemTypes],
   );
 
   // Handle rejecting a task - remove it from the system
@@ -410,6 +440,7 @@ export const TaskListField: React.FC<TaskListFieldProps> = ({
               isSubmitted={isSubmitted || false}
               disabled={disabled}
               isSubmitting={task.id ? submittingTasks.has(task.id) : false}
+              canAccept={areTypesFetched}
               onAccept={handleAccept}
               onReject={handleReject}
             />

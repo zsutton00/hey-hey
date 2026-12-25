@@ -14,8 +14,11 @@ import {
 } from 'src/types/flow-internal.types';
 import * as TestUtils from 'src/utils/testUtils';
 import { createMutableContextHandle } from 'src/utils/mutable-context';
-import { createWarmWorkItemTypeRegistry } from 'src/../test/setup/work-item-type-registry.fixture';
+import { createWarmWorkItemTypeRegistryWithCustomTypes } from 'src/../test/setup/work-item-type-registry.fixture';
 import { TaskRefinementAgentNextLevelNode } from '../agent_next_level.node';
+
+/** A type that still defines the refining and generating statuses. */
+const REFINED_TYPE = 'REFINED';
 
 describe('TaskRefinementAgentNextLevelNode', () => {
   let module: TestingModule;
@@ -42,7 +45,14 @@ describe('TaskRefinementAgentNextLevelNode', () => {
     initiativeService = TestUtils.createMockInitiativeService();
     artifactService = TestUtils.createMockArtifactService();
 
-    const warmWorkItemTypeRegistry = await createWarmWorkItemTypeRegistry();
+    const warmWorkItemTypeRegistry =
+      await createWarmWorkItemTypeRegistryWithCustomTypes([
+        {
+          typeKey: REFINED_TYPE,
+          projectId: TestUtils.testIds.project,
+          sectionKeys: ['description', 'acceptanceCriteria'],
+        },
+      ]);
 
     const setup = await createServiceTestingModule({
       providers: [TaskRefinementAgentNextLevelNode],
@@ -137,6 +147,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
   describe('processAgentResponse', () => {
     it('with REFINING_DESCRIPTION status should progress to REFINING_ACCEPTANCE_CRITERIA and update acceptanceCriteria field', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'REFINING_DESCRIPTION' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);
@@ -183,6 +194,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
 
     it('with GENERATING_DESCRIPTION status should transition to REFINING_DESCRIPTION and update description field', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'GENERATING_DESCRIPTION' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);
@@ -229,6 +241,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
 
     it('with GENERATING_DETAILS status should transition to REFINING_ACCEPTANCE_CRITERIA and update acceptance field', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'GENERATING_DETAILS' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);
@@ -275,6 +288,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
 
     it('with REFINING_DETAILS status should progress to REFINING_ACCEPTANCE_CRITERIA and update acceptanceCriteria field', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'REFINING_DETAILS' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);
@@ -321,6 +335,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
 
     it('with GENERATING_ACCEPTANCE_CRITERIA status should transition to REFINING_ACCEPTANCE_CRITERIA and update acceptanceCriteria field', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'GENERATING_ACCEPTANCE_CRITERIA' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);
@@ -352,6 +367,49 @@ describe('TaskRefinementAgentNextLevelNode', () => {
         task.id,
         {
           status: 'REFINING_ACCEPTANCE_CRITERIA',
+          sections: [
+            {
+              key: 'acceptanceCriteria',
+              content: 'Generated acceptance criteria',
+              order: 1,
+            },
+          ],
+          sectionUpdateSource: TaskSectionUpdateSource.AgentSuggested,
+        },
+      );
+      expect(result.nextNodeId).toBe('task-refinement-agent-editor');
+    });
+
+    it('writes the generated content of a Task and leaves its status alone', async () => {
+      const task = TestUtils.createMockTaskResponseDto({ status: 'BACKLOG' });
+      taskService.findOne = jest.fn().mockResolvedValue(task);
+      taskService.update = jest.fn().mockResolvedValue(undefined);
+
+      const result = await node.processAgentResponse(
+        {
+          result: {
+            data: {
+              ops: [
+                {
+                  type: 'replace',
+                  target: 'acceptanceCriteria',
+                  text: 'Generated acceptance criteria',
+                },
+              ],
+              response: 'Here is the generated content',
+              sectionCompleteConfidence: 0.9,
+              relatedEntities: [],
+            },
+          },
+        } as any,
+        createMutableContextHandle(context),
+      );
+
+      expect(taskService.update).toHaveBeenCalledWith(
+        context.core.organizationId,
+        context.initiativeId,
+        task.id,
+        {
           sections: [
             {
               key: 'acceptanceCriteria',
@@ -415,6 +473,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
 
     it('should return error when response validation fails', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'REFINING_DESCRIPTION' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);
@@ -448,6 +507,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
 
     it('should build valid UI element with influences', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'REFINING_DESCRIPTION' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);
@@ -498,6 +558,7 @@ describe('TaskRefinementAgentNextLevelNode', () => {
 
     it('should apply multiple ops for current and future levels, advancing only to next section', async () => {
       const task = TestUtils.createMockTaskResponseDto({
+        type: REFINED_TYPE,
         status: 'REFINING_DESCRIPTION' as any,
       });
       taskService.findOne = jest.fn().mockResolvedValue(task);

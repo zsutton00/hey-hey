@@ -4196,8 +4196,40 @@ export class TaskService {
   }
 
   /**
-   * Create artifact when task transitions from GENERATED → initial refining status.
-   * STANDARD tasks go to REFINING_ACCEPTANCE_CRITERIA, FEATURE/BUG to REFINING_DESCRIPTION.
+   * Whether moving a GENERATED item to `newStatus` accepts it. A Task or Bug is
+   * accepted by any status that keeps the work: everything except Archived and
+   * the statuses its type marks as cancelled. Other types are accepted into
+   * refinement.
+   */
+  private acceptsGeneratedItem(
+    type: string,
+    newStatus: string,
+    projectId: ProjectId,
+  ): boolean {
+    if (
+      type !== WORK_ITEM_TYPE_KEYS.Standard &&
+      type !== WORK_ITEM_TYPE_KEYS.Bug
+    ) {
+      return (
+        newStatus === WorkStatus.RefiningDescription ||
+        newStatus === WorkStatus.RefiningAcceptanceCriteria
+      );
+    }
+
+    if (newStatus === WorkStatus.Archived) {
+      return false;
+    }
+
+    const status = this.findStatusDefinition({
+      type,
+      projectId,
+      status: newStatus,
+    });
+    return status?.meaning.kind !== 'CANCELLED';
+  }
+
+  /**
+   * Record the original generated content when a GENERATED item is accepted.
    * Uses stored generationMetadata to build artifact.
    */
   private async createArtifactOnAcceptance(
@@ -7319,12 +7351,13 @@ export class TaskService {
           userId,
         });
 
-        // Handle GENERATED → REFINING_* transition (user acceptance)
-        // STANDARD tasks go to REFINING_ACCEPTANCE_CRITERIA, others to REFINING_DESCRIPTION
         if (
           existingTask.status === WorkStatus.Generated &&
-          (newStatus === WorkStatus.RefiningDescription ||
-            newStatus === WorkStatus.RefiningAcceptanceCriteria)
+          this.acceptsGeneratedItem(
+            targetTaskType,
+            newStatus,
+            existingTask.projectId as ProjectId,
+          )
         ) {
           await this.createArtifactOnAcceptance(
             { ...updated, type: updated.type as WorkItemTypeKey },
