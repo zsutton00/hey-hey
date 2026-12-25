@@ -55,7 +55,24 @@ export interface TestRequirementCitationsSectionProps {
    * written. When provided, every entry is marked Changed or Unchanged.
    */
   changedKeys?: ReadonlySet<string>;
+  /** Entries (by `checkedItemKey`) to mark as added or removed in a review. */
+  diffMarks?: ReadonlyMap<string, CheckedItemDiffMark>;
 }
+
+export type CheckedItemDiffMark = "added" | "removed";
+
+const DiffChip: React.FC<{ mark: CheckedItemDiffMark | undefined }> = ({
+  mark,
+}) =>
+  mark ? (
+    <Chip
+      size="small"
+      color={mark === "added" ? "success" : "error"}
+      label={mark === "added" ? "Added" : "Removed"}
+      data-testid="test-checked-item-diff"
+      data-diff={mark}
+    />
+  ) : null;
 
 const ChangeChip: React.FC<{
   changedKeys: ReadonlySet<string> | undefined;
@@ -189,6 +206,7 @@ export const TestRequirementCitationsSection: React.FC<
   disabled = false,
   mentionConfig,
   changedKeys,
+  diffMarks,
 }) => {
   const parsed = useMemo(
     () => readTestRequirementCitations(content),
@@ -332,6 +350,7 @@ export const TestRequirementCitationsSection: React.FC<
                 ) : null}
               </Box>
               <ChangeChip changedKeys={changedKeys} entry={citation} />
+              <DiffChip mark={diffMarks?.get(checkedItemKey(citation))} />
               {onChange ? (
                 <IconButton
                   size="small"
@@ -387,6 +406,7 @@ export const TestRequirementCitationsSection: React.FC<
               )}
             </Box>
             <ChangeChip changedKeys={changedKeys} entry={entry} />
+            <DiffChip mark={diffMarks?.get(checkedItemKey(entry))} />
             {onChange ? (
               <IconButton
                 size="small"

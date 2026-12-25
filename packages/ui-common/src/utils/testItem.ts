@@ -150,19 +150,43 @@ export const serializeTestRequirementCitations = (
   citations: readonly TestCheckedItem[],
 ): string => JSON.stringify({ citations });
 
+/** How one version of a Test's checked items differs from another, by entry. */
+export interface CheckedItemsDiff {
+  added: TestCheckedItem[];
+  removed: TestCheckedItem[];
+}
+
 /**
- * What a Test checks, as a reviewer should compare it: every entry without the
- * snapshot Hey Hey stores in it. Snapshots are platform bookkeeping, so a
- * change that only re-took them reads as no change. Unreadable content is
- * returned unchanged so review still shows what was proposed.
+ * The entries added and removed between two versions of what a Test checks.
+ * Snapshots are platform bookkeeping, so a change that only re-took them has
+ * neither. `null` when either version cannot be read, so nothing is claimed
+ * about it.
  */
-export const checkedItemsForReview = (content: string): string => {
-  const state = readTestRequirementCitations(content);
-  if (state.status !== "valid") {
-    return content;
+export const diffCheckedItems = (
+  before: unknown,
+  after: unknown,
+): CheckedItemsDiff | null => {
+  const beforeState = readTestRequirementCitations(before);
+  const afterState = readTestRequirementCitations(after);
+  if (beforeState.status === "invalid" || afterState.status === "invalid") {
+    return null;
   }
-  const citations = state.citations.map(
-    ({ snapshot: _snapshot, ...entry }) => entry,
-  );
-  return JSON.stringify({ citations }, null, 2);
+
+  const beforeKeys = new Set(beforeState.citations.map(checkedItemKey));
+  const afterKeys = new Set(afterState.citations.map(checkedItemKey));
+
+  return {
+    added: afterState.citations.filter(
+      (entry) => !beforeKeys.has(checkedItemKey(entry)),
+    ),
+    removed: beforeState.citations.filter(
+      (entry) => !afterKeys.has(checkedItemKey(entry)),
+    ),
+  };
+};
+
+/** Whether two readable versions list the same entries, whatever their snapshots. */
+export const sameCheckedItems = (before: unknown, after: unknown): boolean => {
+  const diff = diffCheckedItems(before, after);
+  return diff !== null && diff.added.length === 0 && diff.removed.length === 0;
 };
