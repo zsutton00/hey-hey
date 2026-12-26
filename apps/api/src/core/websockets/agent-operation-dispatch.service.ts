@@ -37,8 +37,8 @@ import { isExecutionGrantExpired } from '../../services/controller-authorization
 import { MessageService } from '../../services/message.service';
 import { failProjectReportStartRunInTransaction } from '../../services/project-reports/project-report-attempt-transitions';
 import {
-  publishTestProposalRunInTx,
-  withdrawTestProposalRunInTx,
+  publishProposalStartInTx,
+  withdrawProposalStartInTx,
 } from '../../services/suggestion-decision.service';
 import { ApiMetricsService } from '../metrics/api-metrics.service';
 import type { DispatchQueueWakeSource } from '../metrics/api-metrics.constants';
@@ -431,7 +431,7 @@ export class AgentOperationDispatchService
         return 'binding_contradiction' as const;
       }
       if (dispatch.operation.kind === AgentOperationKind.START_RUN) {
-        await publishTestProposalRunInTx(
+        await publishProposalStartInTx(
           tx,
           dispatch.operation.organizationId,
           dispatch.operation.agentSessionId,
@@ -660,7 +660,7 @@ export class AgentOperationDispatchService
       dispatch.operation.agentSessionId,
       operationState === AgentOperationState.DENIED ? 'DENIED' : 'FAILED',
     );
-    await withdrawTestProposalRunInTx(
+    await withdrawProposalStartInTx(
       tx,
       dispatch.operation.organizationId,
       dispatch.operation.agentSessionId,

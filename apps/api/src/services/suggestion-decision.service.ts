@@ -27,7 +27,8 @@ export type SuggestionDecisionMetadata =
   | FollowUpDiscussionDecisionMetadata
   | ReviewFindingSessionDecisionMetadata
   | UncertaintySessionDecisionMetadata
-  | TestProposalRunDecisionMetadata;
+  | TestProposalRunDecisionMetadata
+  | ProposalSessionDecisionMetadata;
 
 export interface CreateSuggestedTaskDecisionMetadata {
   kind: 'CREATE_SUGGESTED_TASK';
@@ -94,6 +95,12 @@ export interface TestProposalRunDecisionMetadata {
   agentSessionId: string;
 }
 
+/** The session started about the item an approved proposal created. */
+export interface ProposalSessionDecisionMetadata {
+  kind: 'PROPOSAL_SESSION';
+  agentSessionId: string;
+}
+
 export interface SuggestionDecisionResult {
   id: string;
   type: SuggestionType;
@@ -122,83 +129,119 @@ export interface ListSuggestionDecisionsInput {
   sourceMessageId?: MessageId;
 }
 
-const TEST_PROPOSAL_RUN_DECISION_TYPE =
-  'test_proposal_run' satisfies SuggestionType;
+type ProposalStartMetadata =
+  | TestProposalRunDecisionMetadata
+  | ProposalSessionDecisionMetadata;
+
+type ProposalStartKind = ProposalStartMetadata['kind'];
+
+/** The decision type that remembers each kind of start on its proposal. */
+const PROPOSAL_START_DECISION_TYPES = {
+  TEST_PROPOSAL_RUN: 'test_proposal_run',
+  PROPOSAL_SESSION: 'proposal_session',
+} as const satisfies Record<ProposalStartKind, SuggestionType>;
+
+/** The refusal for recording each type directly instead of by a real start. */
+const RESERVED_DECISION_REFUSALS = new Map<
+  string,
+  { code: string; message: string }
+>([
+  [
+    PROPOSAL_START_DECISION_TYPES.TEST_PROPOSAL_RUN,
+    {
+      code: 'TEST_PROPOSAL_RUN_DECISION_RESERVED',
+      message: 'A Test proposal run is recorded only by starting the Test.',
+    },
+  ],
+  [
+    PROPOSAL_START_DECISION_TYPES.PROPOSAL_SESSION,
+    {
+      code: 'PROPOSAL_SESSION_DECISION_RESERVED',
+      message: "A proposal's session is recorded only by starting it.",
+    },
+  ],
+]);
+
+type ProposalSourceCard = Extract<
+  StartRunSourceCard,
+  { kind: ProposalStartKind }
+>;
+
+/** Whether a session is started from a proposal rather than a conversation. */
+export const isProposalSourceCard = (
+  card: StartRunSourceCard,
+): card is ProposalSourceCard => card.kind in PROPOSAL_START_DECISION_TYPES;
 
 /**
- * A Test proposal's run waits under its session's id until the machine accepts
- * it, so nobody reading the proposal sees a run that may still be refused.
+ * What is started from a proposal waits under its session's id until the
+ * machine accepts it, so nobody reading the proposal sees a start that may
+ * still be refused.
  */
-const pendingTestProposalRunId = (agentSessionId: string) =>
+const pendingProposalStartId = (agentSessionId: string) =>
   `pending:${agentSessionId}`;
 
-function pendingTestProposalRunKey(
+const pendingProposalStarts = (
   organizationId: string,
   agentSessionId: string,
-) {
-  return {
-    organizationId_type_suggestionId: {
-      organizationId,
-      type: TEST_PROPOSAL_RUN_DECISION_TYPE,
-      suggestionId: pendingTestProposalRunId(agentSessionId),
-    },
-  };
-}
+) => ({
+  organizationId,
+  type: { in: Object.values(PROPOSAL_START_DECISION_TYPES) },
+  suggestionId: pendingProposalStartId(agentSessionId),
+});
 
-interface PendingTestProposalRunMetadata
-  extends TestProposalRunDecisionMetadata {
+type PendingProposalStartMetadata = ProposalStartMetadata & {
   proposalId: string;
-}
+};
 
-/** Records an accepted run on its Test proposal once the machine has it. */
-export async function publishTestProposalRunInTx(
+/** Records an accepted start on its proposal once the machine has it. */
+export async function publishProposalStartInTx(
   tx: AnyTransactionClient,
   organizationId: string,
   agentSessionId: string,
 ): Promise<void> {
-  const where = pendingTestProposalRunKey(organizationId, agentSessionId);
-  const pending = await tx.suggestionDecision.findUnique({ where });
-  if (!pending) {
-    return;
-  }
+  const where = pendingProposalStarts(organizationId, agentSessionId);
+  const pendingStarts = await tx.suggestionDecision.findMany({ where });
 
-  const { proposalId } =
-    pending.metadata as unknown as PendingTestProposalRunMetadata;
-  const data = {
-    accepted: true,
-    decidedBy: pending.decidedBy,
-    metadata: { kind: 'TEST_PROPOSAL_RUN', agentSessionId },
-  };
+  for (const pending of pendingStarts) {
+    const { kind, proposalId } =
+      pending.metadata as unknown as PendingProposalStartMetadata;
+    const data = {
+      accepted: true,
+      decidedBy: pending.decidedBy,
+      metadata: { kind, agentSessionId },
+    };
 
-  // One record per proposal: it links to the latest run started from it.
-  await tx.suggestionDecision.upsert({
-    where: {
-      organizationId_type_suggestionId: {
+    // One record per proposal: it links to the latest start made from it.
+    await tx.suggestionDecision.upsert({
+      where: {
+        organizationId_type_suggestionId: {
+          organizationId,
+          type: pending.type,
+          suggestionId: proposalId,
+        },
+      },
+      create: {
+        ...data,
         organizationId,
-        type: TEST_PROPOSAL_RUN_DECISION_TYPE,
+        type: pending.type,
         suggestionId: proposalId,
       },
-    },
-    create: {
-      ...data,
-      organizationId,
-      type: TEST_PROPOSAL_RUN_DECISION_TYPE,
-      suggestionId: proposalId,
-    },
-    update: data,
-  });
-  await tx.suggestionDecision.delete({ where });
+      update: data,
+    });
+  }
+
+  await tx.suggestionDecision.deleteMany({ where });
 }
 
-/** Drops a run that was refused or failed before it reached the proposal. */
-export async function withdrawTestProposalRunInTx(
+/** Drops a start that was refused or failed before it reached the proposal. */
+export async function withdrawProposalStartInTx(
   tx: AnyTransactionClient,
   organizationId: string,
   agentSessionId: string,
 ): Promise<void> {
-  const { organizationId_type_suggestionId: pending } =
-    pendingTestProposalRunKey(organizationId, agentSessionId);
-  await tx.suggestionDecision.deleteMany({ where: pending });
+  await tx.suggestionDecision.deleteMany({
+    where: pendingProposalStarts(organizationId, agentSessionId),
+  });
 }
 
 /** The decision that records the session started from a card. */
@@ -210,7 +253,7 @@ function startedSessionDecision(
   suggestionId: string;
   accepted: boolean;
   sourceMessageId?: MessageId;
-  metadata: SuggestionDecisionMetadata | PendingTestProposalRunMetadata;
+  metadata: SuggestionDecisionMetadata | PendingProposalStartMetadata;
 } {
   switch (card.kind) {
     case 'REVIEW_FINDING_SESSION':
@@ -238,10 +281,11 @@ function startedSessionDecision(
         metadata: { kind: card.kind, agentSessionId },
       };
     case 'TEST_PROPOSAL_RUN':
-      // Held back until publishTestProposalRunInTx.
+    case 'PROPOSAL_SESSION':
+      // Held back until publishProposalStartInTx.
       return {
-        type: TEST_PROPOSAL_RUN_DECISION_TYPE,
-        suggestionId: pendingTestProposalRunId(agentSessionId),
+        type: PROPOSAL_START_DECISION_TYPES[card.kind],
+        suggestionId: pendingProposalStartId(agentSessionId),
         accepted: false,
         metadata: {
           kind: card.kind,
@@ -292,7 +336,7 @@ export class SuggestionDecisionService {
     );
   }
 
-  /** Whether the Test proposal a run is started from is in this project. */
+  /** Whether the proposal a session is started from is in this project. */
   async isProposalInProject(
     organizationId: OrganizationId,
     projectId: ProjectId,
@@ -307,8 +351,8 @@ export class SuggestionDecisionService {
 
   /**
    * Records the session a card started, inside the transaction that accepts
-   * the start, so the two can never disagree. A Test proposal's run is only
-   * published once the machine accepts it.
+   * the start, so the two can never disagree. What is started from a proposal
+   * is only published once the machine accepts it.
    */
   async recordStartedSessionInTx(
     tx: AnyTransactionClient,
@@ -324,8 +368,9 @@ export class SuggestionDecisionService {
     const data = {
       accepted: decision.accepted,
       decidedBy,
-      sourceConversationId:
-        card.kind === 'TEST_PROPOSAL_RUN' ? null : card.conversationId,
+      sourceConversationId: isProposalSourceCard(card)
+        ? null
+        : card.conversationId,
       sourceMessageId: decision.sourceMessageId,
       metadata: decision.metadata,
     };
@@ -356,12 +401,15 @@ export class SuggestionDecisionService {
       throw new BadRequestException(
         'Use the dedicated routing decision operation',
       );
-    // Only an accepted launch may name the session a Test proposal links to.
-    if (normalizedType === TEST_PROPOSAL_RUN_DECISION_TYPE) {
-      throw new BadRequestException({
-        code: 'TEST_PROPOSAL_RUN_DECISION_RESERVED',
-        message: 'A Test proposal run is recorded only by starting the Test.',
+    // Only an accepted launch may name the session a proposal links to.
+    const reserved = RESERVED_DECISION_REFUSALS.get(normalizedType);
+    if (reserved) {
+      this.logger.warn('Refused to record a reserved suggestion decision', {
+        code: reserved.code,
+        organizationId: input.organizationId,
+        type: normalizedType,
       });
+      throw new BadRequestException(reserved);
     }
     const normalizedId = input.suggestionId.trim();
 

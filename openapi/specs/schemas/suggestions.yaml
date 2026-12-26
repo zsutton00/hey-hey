@@ -23,6 +23,7 @@ SuggestionType:
     - review_finding_session
     - uncertainty_session
     - test_proposal_run
+    - proposal_session
 
 CreateSuggestedTaskRequestDto:
   type: object
@@ -122,6 +123,7 @@ SuggestionDecisionMetadata:
     - $ref: "#/ReviewFindingSessionDecisionMetadata"
     - $ref: "#/UncertaintySessionDecisionMetadata"
     - $ref: "#/TestProposalRunDecisionMetadata"
+    - $ref: "#/ProposalSessionDecisionMetadata"
   discriminator:
     propertyName: kind
     mapping:
@@ -134,6 +136,7 @@ SuggestionDecisionMetadata:
       REVIEW_FINDING_SESSION: "#/ReviewFindingSessionDecisionMetadata"
       UNCERTAINTY_SESSION: "#/UncertaintySessionDecisionMetadata"
       TEST_PROPOSAL_RUN: "#/TestProposalRunDecisionMetadata"
+      PROPOSAL_SESSION: "#/ProposalSessionDecisionMetadata"
 
 CreateSuggestedTaskDecisionMetadata:
   type: object
@@ -293,6 +296,22 @@ TestProposalRunDecisionMetadata:
     agentSessionId:
       $ref: "./common.yaml#/AgentSessionId"
 
+ProposalSessionDecisionMetadata:
+  type: object
+  description: >-
+    The session or conversation started about the item an approved proposal
+    created. The suggestion id is the proposal's id, so it can be read wherever
+    the proposal appears. It is recorded once the machine accepts the start.
+  required:
+    - kind
+    - agentSessionId
+  properties:
+    kind:
+      type: string
+      enum: [PROPOSAL_SESSION]
+    agentSessionId:
+      $ref: "./common.yaml#/AgentSessionId"
+
 StartRunSourceCard:
   description: >-
     The card a session is being started from. The server records the started
@@ -302,6 +321,7 @@ StartRunSourceCard:
     - $ref: "#/ProposedUpdateSourceCard"
     - $ref: "#/UncertaintySourceCard"
     - $ref: "#/TestProposalSourceCard"
+    - $ref: "#/ProposalSessionSourceCard"
   discriminator:
     propertyName: kind
     mapping:
@@ -309,6 +329,7 @@ StartRunSourceCard:
       PROJECT_ASSISTANT_UPDATE: "#/ProposedUpdateSourceCard"
       UNCERTAINTY_SESSION: "#/UncertaintySourceCard"
       TEST_PROPOSAL_RUN: "#/TestProposalSourceCard"
+      PROPOSAL_SESSION: "#/ProposalSessionSourceCard"
 
 ReviewFindingSourceCard:
   type: object
@@ -379,6 +400,23 @@ TestProposalSourceCard:
     kind:
       type: string
       enum: [TEST_PROPOSAL_RUN]
+    proposalId:
+      $ref: "./common.yaml#/ProposalId"
+
+ProposalSessionSourceCard:
+  type: object
+  description: >-
+    An approved proposal whose created item a session or conversation is started
+    about. It names no conversation because a proposal can be shown in several,
+    or have none.
+  additionalProperties: false
+  required:
+    - kind
+    - proposalId
+  properties:
+    kind:
+      type: string
+      enum: [PROPOSAL_SESSION]
     proposalId:
       $ref: "./common.yaml#/ProposalId"
 
