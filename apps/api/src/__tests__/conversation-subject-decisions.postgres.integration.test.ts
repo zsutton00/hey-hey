@@ -4,9 +4,9 @@ import type { DomainEventPublisher } from '../core/events/domain-event-publisher
 import { PrismaService } from '../prisma/prisma.service';
 import { ConversationService } from '../services/conversation.service';
 import {
-  publishTestProposalRunInTx,
+  publishProposalStartInTx,
   SuggestionDecisionService,
-  withdrawTestProposalRunInTx,
+  withdrawProposalStartInTx,
 } from '../services/suggestion-decision.service';
 import type {
   AgentSessionId,
@@ -187,7 +187,18 @@ describe('Conversation decisions about a subject', () => {
     expect(loaded?.suggestionDecisions).toEqual([]);
   });
 
-  describe('the run started from a Test proposal', () => {
+  describe.each([
+    {
+      kind: 'TEST_PROPOSAL_RUN',
+      type: 'test_proposal_run',
+      refusal: 'TEST_PROPOSAL_RUN_DECISION_RESERVED',
+    },
+    {
+      kind: 'PROPOSAL_SESSION',
+      type: 'proposal_session',
+      refusal: 'PROPOSAL_SESSION_DECISION_RESERVED',
+    },
+  ] as const)('what is started from a proposal ($kind)', (started) => {
     let projectId: ProjectId;
 
     beforeEach(async () => {
@@ -204,7 +215,7 @@ describe('Conversation decisions about a subject', () => {
           decidedBy: userId,
           agentSessionId: agentSessionId as AgentSessionId,
           card: {
-            kind: 'TEST_PROPOSAL_RUN',
+            kind: started.kind,
             proposalId: proposalId as ProposalId,
           },
         }),
@@ -212,23 +223,21 @@ describe('Conversation decisions about a subject', () => {
 
     const accept = (agentSessionId: string) =>
       prisma.db.$transaction((tx) =>
-        publishTestProposalRunInTx(tx, organizationId, agentSessionId),
+        publishProposalStartInTx(tx, organizationId, agentSessionId),
       );
 
     const failStart = (agentSessionId: string) =>
       prisma.db.$transaction((tx) =>
-        withdrawTestProposalRunInTx(tx, organizationId, agentSessionId),
+        withdrawProposalStartInTx(tx, organizationId, agentSessionId),
       );
 
     const startedSession = async (proposalId: string) => {
       const { metadata } = await decisions.getDecision(
         organizationId,
-        'test_proposal_run',
+        started.type,
         proposalId,
       );
-      return metadata?.kind === 'TEST_PROPOSAL_RUN'
-        ? metadata.agentSessionId
-        : null;
+      return metadata?.kind === started.kind ? metadata.agentSessionId : null;
     };
 
     it('is read by the proposal once accepted, and a later failed start keeps it', async () => {
@@ -244,10 +253,22 @@ describe('Conversation decisions about a subject', () => {
       expect(await startedSession(first)).toBe(firstRun);
       expect(await startedSession(second)).toBeNull();
 
+      // Another session is started from the same proposal and refused.
+      const refusedRun = randomUUID();
+      await start(first, refusedRun);
+      await failStart(refusedRun);
+      expect(await startedSession(first)).toBe(firstRun);
+
       // The launched session is started again and that start is refused.
       await start(first, firstRun);
       await failStart(firstRun);
       expect(await startedSession(first)).toBe(firstRun);
+
+      // A later accepted start replaces the link.
+      const latestRun = randomUUID();
+      await start(first, latestRun);
+      await accept(latestRun);
+      expect(await startedSession(first)).toBe(latestRun);
     });
 
     it('cannot be created or overwritten by recording a decision directly', async () => {
@@ -256,12 +277,12 @@ describe('Conversation decisions about a subject', () => {
       const record = (proposalId: string) =>
         decisions.recordDecision({
           organizationId,
-          type: 'test_proposal_run',
+          type: started.type,
           suggestionId: proposalId,
           accepted: true,
           decidedBy: userId,
           metadata: {
-            kind: 'TEST_PROPOSAL_RUN',
+            kind: started.kind,
             agentSessionId: randomUUID(),
           },
         });
@@ -269,7 +290,7 @@ describe('Conversation decisions about a subject', () => {
       await accept(launchedRun);
 
       const refusal = {
-        response: { code: 'TEST_PROPOSAL_RUN_DECISION_RESERVED' },
+        response: { code: started.refusal },
       };
       await expect(record(launched)).rejects.toMatchObject(refusal);
       await expect(record(unstarted)).rejects.toMatchObject(refusal);
