@@ -6943,8 +6943,10 @@ TestsCardPayload:
       type: string
       description: >
         Stable for the session's card. Submit answers it through the controller
-        question answer path with a TestsCardAddTestsAnswer, or a
-        TestsCardNotWantedAnswer when every choice was Not wanted.
+        question answer path with one answer: a TestsCardAddTestsAnswer when any
+        Test was asked for, otherwise a TestsCardNotWantedAnswer when any lasting
+        choice was saved, otherwise a TestsCardNotNowAnswer. Each can also name
+        the items put off with Not now.
     sessionId:
       type: string
     agentType:
@@ -6987,6 +6989,21 @@ TestsCardPayload:
       description: Absent on cards posted before Mockups were listed.
       items:
         $ref: "./reports.yaml#/RequirementTestsUncoveredMockup"
+    notNowRequirements:
+      type: array
+      description: >
+        Requirements the person answered Not now on this card. They stay
+        untested, and nothing is saved on them. A card for later work starts
+        with none, so it offers them again. Absent when there are none.
+      items:
+        $ref: "#/TestsCardRequirementRef"
+    notNowMockups:
+      type: array
+      description: >
+        Mockups the person answered Not now on this card, kept the same way as
+        `notNowRequirements`.
+      items:
+        $ref: "#/TestsCardMockupRef"
     unreadableFeatureIds:
       type: array
       items:
@@ -7000,6 +7017,29 @@ TestsCardPayload:
         the session. Nothing writes this any more and the card ignores it.
       items:
         $ref: "#/TestsCardFailureSentBack"
+
+TestsCardRequirementRef:
+  type: object
+  required: [featureId, requirementId]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    requirementId:
+      type: string
+      format: uuid
+
+TestsCardMockupRef:
+  type: object
+  required: [featureId, mockupId]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature the Mockup shows.
+    mockupId:
+      type: string
+      format: uuid
 
 TestsCardAddTestsAnswer:
   type: object
@@ -7024,6 +7064,18 @@ TestsCardAddTestsAnswer:
       minLength: 1
       description: >
         One to 100 Mockups, each `<featureId>:<mockupId>`, separated by commas.
+    notNowRequirements:
+      type: string
+      minLength: 1
+      description: >
+        Requirements put off with Not now in the same Submit, in the same format
+        as `requirements`. No Test is drafted for them.
+    notNowMockups:
+      type: string
+      minLength: 1
+      description: >
+        Mockups put off with Not now in the same Submit, in the same format as
+        `mockups`. No Test is drafted for them.
     guidance:
       type: string
       minLength: 1
@@ -7034,9 +7086,10 @@ TestsCardNotWantedAnswer:
   type: object
   additionalProperties: false
   description: >
-    The Tests card's Submit when every choice was Not wanted: one turn that
-    acknowledges them and drafts nothing. The card has already saved the
-    choices as the person's own updates. At least one item is named.
+    The Tests card's Submit when no Test was asked for and at least one Don't
+    offer again was saved: one turn that acknowledges the choices and drafts
+    nothing. The card has already saved the lasting choices as the person's own
+    updates. At least one item with a lasting choice is named.
   required: [action]
   properties:
     action:
@@ -7054,6 +7107,53 @@ TestsCardNotWantedAnswer:
       description: >
         The Mockups whose choice was saved, each `<featureId>:<mockupId>`,
         separated by commas.
+    notNowRequirements:
+      type: string
+      minLength: 1
+      description: >
+        Requirements put off with Not now in the same Submit, in the same format
+        as `requirements`. No Test is drafted for them.
+    notNowMockups:
+      type: string
+      minLength: 1
+      description: >
+        Mockups put off with Not now in the same Submit, in the same format as
+        `mockups`. No Test is drafted for them.
+    guidance:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      description: What the person wrote as guidance, in their words.
+
+TestsCardNotNowAnswer:
+  type: object
+  additionalProperties: false
+  description: >
+    The Tests card's Submit when Not now is the only choice to report: one turn
+    that acknowledges it and drafts nothing. Nothing is saved on the items, and
+    the card for later work that delivers them offers them again. At least one
+    item is named.
+  required: [action]
+  properties:
+    action:
+      type: string
+      enum: [not_now]
+    notNowRequirements:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 requirements, each `<featureId>:<requirementId>`, separated by
+        commas.
+    notNowMockups:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 Mockups, each `<featureId>:<mockupId>`, separated by commas.
+    guidance:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      description: What the person wrote as guidance, in their words.
 
 TestsCardFailureSentBack:
   type: object

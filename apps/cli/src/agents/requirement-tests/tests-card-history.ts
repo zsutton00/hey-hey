@@ -12,24 +12,35 @@ import {
 } from '@hey-hey/contracts/api/models';
 import { restrictedConfiguration } from '../../shared/api/read-restriction';
 import type { TestAuthoringDeps } from '../test-authoring/test-authoring-context';
+import type { MockupRef } from './named-mockups';
+import type { RequirementRef } from './named-requirements';
 
 const MESSAGE_PAGE_SIZE = 100;
 const REPORT_PAGE_SIZE = 50;
 
-/** The part of a posted message that says which card it is and which saved list it shows. */
+/**
+ * The part of a posted message that says which card it is, which saved list it shows and what the
+ * person put off. The rest is kept as posted, so the card can be written again unchanged.
+ */
 const postedCard = z.object({
   id: z.string(),
   createdAt: z.string(),
   data: z
-    .object({
+    .looseObject({
       uiElements: z
         .array(
-          z.object({
+          z.looseObject({
             type: z.string(),
             payload: z
-              .object({
+              .looseObject({
                 requestId: z.string().optional(),
                 reportId: z.string().optional(),
+                notNowRequirements: z
+                  .array(z.object({ featureId: z.string(), requirementId: z.string() }))
+                  .optional(),
+                notNowMockups: z
+                  .array(z.object({ featureId: z.string(), mockupId: z.string() }))
+                  .optional(),
               })
               .optional(),
           }),
@@ -46,11 +57,45 @@ export interface SavedTestsList {
   listedWork: boolean;
 }
 
+/** The items a person answered Not now on a card. */
+export interface NotNowItems {
+  requirements: readonly RequirementRef[];
+  mockups: readonly MockupRef[];
+}
+
+/** The message a Tests card is posted as. */
+export interface TestsCardMessageData {
+  uiElements?: readonly { type: string; payload?: object | undefined }[] | undefined;
+}
+
 /** A Tests card in the conversation, and the saved list it shows. */
 export interface PostedTestsCard {
   messageId: string;
   reportId: string | null;
+  notNow: NotNowItems;
+  /** The whole message as posted. */
+  data: TestsCardMessageData;
 }
+
+/** The same message, with its card remembering what the person put off. */
+export const withNotNow = (
+  data: TestsCardMessageData,
+  { requirements, mockups }: NotNowItems,
+): TestsCardMessageData => ({
+  ...data,
+  uiElements: (data.uiElements ?? []).map((element) =>
+    element.type === ExtendedUIFieldType.TestsCard
+      ? {
+          ...element,
+          payload: {
+            ...element.payload,
+            ...(requirements.length > 0 ? { notNowRequirements: requirements } : {}),
+            ...(mockups.length > 0 ? { notNowMockups: mockups } : {}),
+          },
+        }
+      : element,
+  ),
+});
 
 export interface TestsCardHistoryScope {
   organizationId: string;
@@ -120,13 +165,27 @@ export class TestsCardHistory {
   /** The newest copy of the session's card in the conversation, or null when none was posted. */
   public async newestCard(requestId: string): Promise<PostedTestsCard | null> {
     let newest: (PostedTestsCard & { createdAt: number }) | null = null;
-    for await (const { messageId, createdAt, payload } of this.postedCards()) {
+    for await (const { messageId, createdAt, payload, data } of this.postedCards()) {
       const postedAt = Date.parse(createdAt);
       if (payload.requestId === requestId && (!newest || postedAt > newest.createdAt)) {
-        newest = { messageId, reportId: payload.reportId ?? null, createdAt: postedAt };
+        newest = {
+          messageId,
+          reportId: payload.reportId ?? null,
+          notNow: {
+            requirements: payload.notNowRequirements ?? [],
+            mockups: payload.notNowMockups ?? [],
+          },
+          data,
+          createdAt: postedAt,
+        };
       }
     }
-    return newest && { messageId: newest.messageId, reportId: newest.reportId };
+    if (!newest) {
+      return null;
+    }
+
+    const { createdAt: _createdAt, ...card } = newest;
+    return card;
   }
 
   /** Every Tests card posted in the conversation. */
@@ -151,8 +210,8 @@ export class TestsCardHistory {
 
         const { id, createdAt, data } = card.data;
         for (const { type, payload } of data?.uiElements ?? []) {
-          if (type === ExtendedUIFieldType.TestsCard && payload) {
-            yield { messageId: id, createdAt, payload };
+          if (type === ExtendedUIFieldType.TestsCard && data && payload) {
+            yield { messageId: id, createdAt, payload, data };
           }
         }
       }

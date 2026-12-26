@@ -242,6 +242,7 @@ const requests = {
   updates: [] as { taskId: string; body: unknown }[],
 };
 const failingUpdates = new Set<string>();
+let answersFail = false;
 
 function cardElement(cardPayload: TestsCardPayload) {
   const Field = FIELD_REGISTRY[getRegistryType("tests_card")].Component;
@@ -284,6 +285,7 @@ beforeEach(() => {
   hooks.notWanted.clear();
   hooks.newerCopy = false;
   failingUpdates.clear();
+  answersFail = false;
   Object.values(requests).forEach((list) => list.splice(0));
   proposals = new Map([
     [
@@ -388,6 +390,9 @@ beforeEach(() => {
     http.post(
       "*/organizations/org/projects/project/agent-sessions/session/question-answer",
       async ({ request }) => {
+        if (answersFail) {
+          return HttpResponse.json({ message: "Offline" }, { status: 503 });
+        }
         const { authorization: _grant, ...answer } =
           (await request.json()) as QuestionAnswerRequestDto;
         requests.answers.push(answer);
@@ -482,7 +487,7 @@ it("asks about each untested item in order: its Feature, what it is, then the pl
   );
   const [unlocks, audit, manager] = gaps;
   expect(unlocks).toHaveTextContent(
-    /Account Lockout.*Requirement.*unlocks after 15 minutes.*Choose one.*Add a Test: wait 15 minutes and sign in again\..*Not wanted/,
+    /Account Lockout.*Requirement.*unlocks after 15 minutes.*Choose one.*Add a Test: wait 15 minutes and sign in again\..*Not now.*Don't offer again/,
   );
   expect(radio(audit!, "Add a Test")).toBeEnabled();
   expect(manager).toHaveTextContent(/Mockup.*Lockout manager/);
@@ -499,17 +504,20 @@ it("asks about each untested item in order: its Feature, what it is, then the pl
   expect(screen.getByTestId("tests-card-submit")).toBeDisabled();
 });
 
-it("saves each Not wanted as the person's own change and sends the chosen Tests in one turn", async () => {
+it("sends any mix of choices in one answer, and saves only Don't offer again", async () => {
   const user = renderCard(listedPayload);
   const [unlocks, audit, manager] =
     await screen.findAllByTestId("tests-card-gap");
 
   await user.click(radio(unlocks!, add));
-  await user.click(radio(audit!, "Not wanted"));
-  await user.click(radio(manager!, add));
+  await user.click(radio(audit!, "Don't offer again"));
+  await user.click(radio(manager!, "Not now"));
   await user.type(
     screen.getByTestId("tests-card-guidance"),
-    "One simple Test for both.",
+    "One simple Test.",
+  );
+  expect(screen.getByTestId("tests-card-choice-summary")).toHaveTextContent(
+    "1 to test, 1 not now, 1 won't be offered again",
   );
   await user.click(screen.getByTestId("tests-card-submit"));
 
@@ -518,8 +526,8 @@ it("saves each Not wanted as the person's own change and sends the chosen Tests 
       {
         action: "add_tests",
         requirements: ref(ids.unlocks),
-        mockups: ref(ids.manager),
-        guidance: "One simple Test for both.",
+        notNowMockups: ref(ids.manager),
+        guidance: "One simple Test.",
       },
     ]),
   );
@@ -533,32 +541,134 @@ it("saves each Not wanted as the person's own change and sends the chosen Tests 
       },
     },
   ]);
-  expect(
-    within(manager!).getByTestId("tests-card-gap-submitted"),
-  ).toHaveTextContent("Its Test will arrive in the conversation for review.");
+  await waitFor(() =>
+    expect(
+      screen
+        .getAllByTestId("tests-card-gap-submitted")
+        .map(({ dataset }) => dataset["submitted"]),
+    ).toEqual(["asked", "not-wanted", "not-now"]),
+  );
+  // Nothing is left to choose, so the card stops asking.
+  expect(screen.queryByText(/Choose the ones you want tested/)).toBeNull();
+  expect(screen.queryByTestId("tests-card-submit")).toBeNull();
 });
 
-it("keeps a choice that failed to save, names the error, and still saves the others", async () => {
+it("keeps a choice that failed to save, names the error, and still sends the others", async () => {
   failingUpdates.add(ids.feature);
   const user = renderCard(listedPayload);
-  const [unlocks, , manager] = await screen.findAllByTestId("tests-card-gap");
+  const [unlocks, audit, manager] =
+    await screen.findAllByTestId("tests-card-gap");
 
-  await user.click(radio(unlocks!, "Not wanted"));
-  await user.click(radio(manager!, "Not wanted"));
+  await user.click(radio(unlocks!, "Don't offer again"));
+  await user.click(radio(audit!, "Not now"));
+  await user.click(radio(manager!, "Don't offer again"));
   await user.click(screen.getByTestId("tests-card-submit"));
 
   expect(
     await within(unlocks!).findByTestId("tests-card-gap-error"),
   ).toBeInTheDocument();
-  expect(radio(unlocks!, "Not wanted")).toBeChecked();
+  expect(radio(unlocks!, "Don't offer again")).toBeChecked();
   await waitFor(() =>
     expect(answersSent()).toEqual([
-      { action: "not_wanted", mockups: ref(ids.manager) },
+      {
+        action: "not_wanted",
+        mockups: ref(ids.manager),
+        notNowRequirements: ref(ids.audit),
+      },
     ]),
   );
   expect(requests.updates).toEqual([
     { taskId: ids.manager, body: { testsNotWanted: {} } },
   ]);
+});
+
+it("puts items off without changing them, even when every choice is Not now", async () => {
+  const user = renderCard(listedPayload);
+  const gaps = await screen.findAllByTestId("tests-card-gap");
+
+  for (const gap of gaps) {
+    await user.click(radio(gap, "Not now"));
+  }
+  await user.click(screen.getByTestId("tests-card-submit"));
+
+  await waitFor(() =>
+    expect(answersSent()).toEqual([
+      {
+        action: "not_now",
+        notNowRequirements: [ids.unlocks, ids.audit].map(ref).join(","),
+        notNowMockups: ref(ids.manager),
+      },
+    ]),
+  );
+  expect(requests.updates).toEqual([]);
+  expect(
+    await screen.findAllByText(/offered again when later work/),
+  ).toHaveLength(3);
+  // They are still untested.
+  expect(screen.getByTestId("tests-card-coverage")).toHaveTextContent(
+    "1 of 4 items covered",
+  );
+});
+
+it("keeps the choices and guidance when the answer cannot be sent, so it can be sent again", async () => {
+  answersFail = true;
+  const user = renderCard(listedPayload);
+  const [unlocks, audit] = await screen.findAllByTestId("tests-card-gap");
+
+  await user.click(radio(unlocks!, add));
+  await user.click(radio(audit!, "Not now"));
+  await user.type(screen.getByTestId("tests-card-guidance"), "Keep it short.");
+  await user.click(screen.getByTestId("tests-card-submit"));
+
+  expect(await screen.findAllByTestId("tests-card-gap-error")).toHaveLength(2);
+  expect(radio(unlocks!, add)).toBeChecked();
+  expect(radio(audit!, "Not now")).toBeChecked();
+  expect(screen.getByTestId("tests-card-guidance")).toHaveValue(
+    "Keep it short.",
+  );
+
+  answersFail = false;
+  await user.click(screen.getByTestId("tests-card-submit"));
+  await waitFor(() =>
+    expect(answersSent()).toEqual([
+      {
+        action: "add_tests",
+        requirements: ref(ids.unlocks),
+        notNowRequirements: ref(ids.audit),
+        guidance: "Keep it short.",
+      },
+    ]),
+  );
+});
+
+it("still shows Not now after a reload, and a card for later work offers the item again", async () => {
+  const { unmount } = render(
+    cardElement({
+      ...listedPayload,
+      notNowRequirements: [
+        { featureId: ids.feature, requirementId: ids.audit },
+      ],
+      notNowMockups: [{ featureId: ids.feature, mockupId: ids.manager }],
+    }),
+  );
+  const [unlocks, audit, manager] =
+    await screen.findAllByTestId("tests-card-gap");
+  expect(radio(unlocks!, "Not now")).not.toBeChecked();
+  for (const putOff of [audit!, manager!]) {
+    expect(
+      within(putOff).getByTestId("tests-card-gap-submitted"),
+    ).toHaveAttribute("data-submitted", "not-now");
+    expect(within(putOff).queryByRole("radio")).toBeNull();
+  }
+  unmount();
+
+  renderCard({
+    ...listedPayload,
+    reportId: "0b6f0c55-1111-4111-8111-000000000032",
+  });
+  for (const gap of await screen.findAllByTestId("tests-card-gap")) {
+    expect(radio(gap, "Not now")).toBeEnabled();
+  }
 });
 
 it("opens the Run dialog of an approved Test, preferring its own Services", async () => {
@@ -635,7 +745,9 @@ it("reads a card posted before plans and Mockups, including failures it sent bac
   expect(within(gap).getByTestId("tests-card-gap-reason")).toHaveTextContent(
     "check_test_drafts was refused.",
   );
-  expect(radio(gap, "Add a Test")).toBeEnabled();
+  for (const choice of ["Add a Test", "Not now", "Don't offer again"]) {
+    expect(radio(gap, choice)).toBeEnabled();
+  }
   await testNamed("Unlock after the wait");
 });
 
@@ -677,15 +789,24 @@ describe("after the chosen Tests are drafted", () => {
   it("replaces the promise of a Test with its proposal, or with why there is none", async () => {
     const user = userEvent.setup();
     const { rerender } = render(cardElement(listedPayload));
-    const [unlocks, , manager] = await screen.findAllByTestId("tests-card-gap");
+    const [unlocks, audit, manager] =
+      await screen.findAllByTestId("tests-card-gap");
     await user.click(radio(unlocks!, add));
+    await user.click(radio(audit!, "Not now"));
     await user.click(radio(manager!, add));
     await user.click(screen.getByTestId("tests-card-submit"));
     expect(
       await screen.findAllByTestId("tests-card-gap-submitted"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
 
-    rerender(cardElement(draftedPayload));
+    const auditRef = { featureId: ids.feature, requirementId: ids.audit };
+    rerender(
+      cardElement({
+        ...draftedPayload,
+        requirementsWithoutTests: [auditRef],
+        notNowRequirements: [auditRef],
+      }),
+    );
 
     const proposed = within(await proposedItem(ids.unlocks));
     expect(
@@ -693,9 +814,16 @@ describe("after the chosen Tests are drafted", () => {
     ).toHaveTextContent(
       `@[proposal:${ids.waitingNew}|Lockout after five failures]Waiting for approval`,
     );
-    expect(screen.queryByTestId("tests-card-gap-submitted")).toBeNull();
+    const [putOff, missed] = screen.getAllByTestId("tests-card-gap") as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    // The item that was put off still says so; the request for the other is answered.
+    expect(screen.getByTestId("tests-card-gap-submitted")).toBe(
+      within(putOff).getByTestId("tests-card-gap-submitted"),
+    );
+    expect(putOff).toHaveAttribute("data-requirement", ref(ids.audit));
 
-    const missed = screen.getByTestId("tests-card-gap");
     expect(missed).toHaveAttribute("data-requirement", ref(ids.manager));
     expect(missed).toHaveTextContent(reason);
     expect(radio(missed, add)).not.toBeChecked();

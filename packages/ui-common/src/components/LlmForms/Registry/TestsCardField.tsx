@@ -363,7 +363,7 @@ function TestsCard({
         : testsLead
       : hasOwnTests
         ? `${testsLead} ${gapCount} still ${has} none.`
-        : `${gapCount} ${has} no Test. Choose the ones you want tested.`;
+        : `${gapCount} ${has} no Test.${choices.hasOpen ? " Choose the ones you want tested." : ""}`;
   const canAnswerGaps = changeContent && choices.hasOpen;
 
   return (
