@@ -34717,6 +34717,8 @@ components:
       $ref: "../schemas/conversations.yaml#/TestsCardAddTestsAnswer"
     TestsCardNotWantedAnswer:
       $ref: "../schemas/conversations.yaml#/TestsCardNotWantedAnswer"
+    TestsCardNotNowAnswer:
+      $ref: "../schemas/conversations.yaml#/TestsCardNotNowAnswer"
     TestReportCheckedBy:
       $ref: "../schemas/reports.yaml#/TestReportCheckedBy"
     TestReportFailedStep:

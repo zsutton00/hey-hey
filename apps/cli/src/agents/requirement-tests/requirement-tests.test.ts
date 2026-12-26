@@ -1131,7 +1131,12 @@ describe('The Tests card shown when coding work finishes', () => {
       }
       return session;
     };
-    const postedCard = (messageId: string, createdAt: string, reportId: string) => ({
+    const postedCard = (
+      messageId: string,
+      createdAt: string,
+      reportId: string,
+      payload: Partial<TestsCardPayload> = {},
+    ) => ({
       id: messageId,
       type: 'SYSTEM',
       createdAt,
@@ -1141,7 +1146,7 @@ describe('The Tests card shown when coding work finishes', () => {
           {
             id: 'tests',
             type: 'tests_card',
-            payload: { requestId: 'tests-card:test-run-id', reportId },
+            payload: { requestId: 'tests-card:test-run-id', reportId, ...payload },
           },
         ],
       },
@@ -1212,6 +1217,48 @@ describe('The Tests card shown when coding work finishes', () => {
 
       expect(cards()).toEqual([]);
       expect(cardUpdates().map(({ messageId }) => messageId)).toEqual(['newest']);
+    });
+
+    it('keeps what was put off before the restart when the card is answered and Tests are drafted', async () => {
+      const { run, draft, turn, cards, cardUpdates } = restartedSession(
+        {
+          savedLists: [listed],
+          messages: [
+            postedCard('card', '2026-12-20T10:00:00.000Z', listed.id, {
+              requirementsWithoutTests: [locks, unlocks],
+              notNowRequirements: [locks],
+            }),
+          ],
+        },
+        false,
+      );
+
+      await run.requirementTests.card.accept({
+        requestId: run.requirementTests.card.requestId,
+        idempotencyToken: 'click-1',
+        userId: 'user-1',
+        answers: {
+          action: 'not_now',
+          notNowRequirements: `${unlocks.featureId}:${unlocks.requirementId}`,
+        },
+      });
+      await turn(draft);
+
+      expect(cards()).toEqual([]);
+      const [answered, drafted] = cardUpdates();
+      // The rest of the posted card is written back as it was.
+      expect(answered).toEqual({
+        messageId: 'card',
+        card: {
+          requestId: 'tests-card:test-run-id',
+          reportId: listed.id,
+          requirementsWithoutTests: [locks, unlocks],
+          notNowRequirements: [locks, unlocks],
+        },
+      });
+      expect(drafted?.card).toEqual(
+        expect.objectContaining({ notNowRequirements: [locks, unlocks] }),
+      );
     });
 
     it('posts nothing and logs why when the conversation cannot be read', async () => {
@@ -1303,28 +1350,121 @@ describe('The Tests card shown when coding work finishes', () => {
     ]);
   });
 
-  it('answers only Not wanted with one turn that drafts nothing', async () => {
-    const { run, followUps, launches } = startSession(emptyPlatform());
-
+  /** Submits the card, and returns the message the coding agent receives. */
+  const submit = async (
+    { run, followUps }: ReturnType<typeof startSession>,
+    answers: Record<string, string>,
+  ) => {
     const accepted = await run.requirementTests.card.accept({
       requestId: run.requirementTests.card.requestId,
       idempotencyToken: 'click-1',
       userId: 'user-1',
-      answers: {
-        action: 'not_wanted',
-        requirements: `${unlocks.featureId}:${unlocks.requirementId}`,
-      },
+      answers,
+    });
+    expect(accepted).toEqual({ outcome: 'delivered' });
+    const [admission] = followUps.admit.mock.calls.at(-1) as unknown as [
+      { payload: { agentInput: { userMessage: string } } },
+    ];
+    return admission.payload.agentInput.userMessage;
+  };
+  const refOf = ({ featureId, requirementId }: typeof locks) => `${featureId}:${requirementId}`;
+  const screenRef = { featureId: lockout.id, mockupId: uuid(90) };
+
+  it.each([
+    ['a request for Tests', { action: 'add_tests', requirements: refOf(locks) }],
+    ["Don't offer again", { action: 'not_wanted', requirements: refOf(locks) }],
+    ['nothing else', { action: 'not_now' }],
+  ])('tells the agent in one turn what was put off beside %s', async (_name, answers) => {
+    const session = startSession(emptyPlatform());
+
+    const message = await submit(session, {
+      ...answers,
+      notNowRequirements: refOf(unlocks),
+      notNowMockups: `${screenRef.featureId}:${screenRef.mockupId}`,
+      guidance: 'Keep it short.',
     });
 
-    expect(accepted).toEqual({ outcome: 'delivered' });
-    expect(followUps.admit).toHaveBeenCalledTimes(1);
-    expect(launches).toHaveLength(0);
+    expect(session.followUps.admit).toHaveBeenCalledTimes(1);
+    expect(message).toContain(
+      `Not now for one requirement and one Mockup: requirements ${JSON.stringify([unlocks])} and mockups ${JSON.stringify([screenRef])}`,
+    );
+    expect(message).toContain('Keep it short.');
+    // Only a request for Tests names the drafting step, and never with an item that was put off.
+    expect(message.includes(DRAFT_REQUIREMENT_TESTS_TOOL_NAME)).toBe(
+      answers.action === 'add_tests',
+    );
+    expect(session.launches).toHaveLength(0);
+  });
+
+  it("still accepts an earlier card's answer with only the lasting choice", async () => {
+    const session = startSession(emptyPlatform());
+
+    const message = await submit(session, { action: 'not_wanted', requirements: refOf(unlocks) });
+
+    expect(message).toContain(JSON.stringify([unlocks]));
+    expect(message).not.toContain('Not now');
+    expect(session.launches).toHaveLength(0);
+  });
+
+  it('keeps Not now on the answered card through drafting, and starts the next card without it', async () => {
+    const platform = emptyPlatform();
+    const session = startSession(platform, () => {
+      platform.proposals.push(testProposal(uuid(60), {}, citing([lockout, requirements.locks])));
+    });
+    const { turn, list, draft, cards, cardUpdates } = session;
+    await turn(list);
+
+    // The card is answered while a newer list waits for the end of its turn.
+    await turn(async () => {
+      await list({ requirements: [unlocks] });
+      await submit(session, { action: 'not_now', notNowRequirements: refOf(unlocks) });
+      await vi.waitFor(() => expect(cardUpdates()).toHaveLength(1));
+    });
+    expect(cardUpdates()[0]?.card).toEqual({ ...cards()[0], notNowRequirements: [unlocks] });
+    expect(cards()).toHaveLength(2);
+    expect(cards()[1]).not.toHaveProperty('notNowRequirements');
+
+    // Submissions add up, and drafting keeps them.
+    await submit(session, {
+      action: 'add_tests',
+      requirements: refOf(locks),
+      notNowRequirements: refOf(unlocks),
+    });
+    await submit(session, {
+      action: 'not_now',
+      notNowMockups: `${screenRef.featureId}:${screenRef.mockupId}`,
+    });
+    await turn(() => draft({ requirements: [locks] }));
+    expect(cards()).toHaveLength(2);
+    expect(cardUpdates().at(-1)?.card).toEqual(
+      expect.objectContaining({
+        testsAdded: [{ proposalId: uuid(60) }],
+        notNowRequirements: [unlocks],
+        notNowMockups: [screenRef],
+      }),
+    );
+  });
+
+  it('counts the answer and logs why when the card cannot remember it', async () => {
+    const session = startSession(emptyPlatform());
+    await session.turn(session.list);
+    session.updateCard.mockRejectedValue(new Error('HTTP 500'));
+
+    await submit(session, { action: 'not_now', notNowRequirements: refOf(unlocks) });
+
+    await vi.waitFor(() =>
+      expect(session.logger.error).toHaveBeenCalledWith(
+        'requirement_tests.card.update_failed',
+        expect.objectContaining({ reason: 'HTTP 500' }),
+      ),
+    );
   });
 
   it.each([
     ['an unknown action', { action: 'run_everything' }],
     ['a requirement without its Feature', { action: 'add_tests', requirements: uuid(20) }],
     ['no requirement', { action: 'add_tests', requirements: '' }],
+    ['no item put off', { action: 'not_now', guidance: 'Later.' }],
   ])('refuses and logs an answer with %s', async (_name, answers) => {
     const { run, followUps, logger } = startSession(emptyPlatform());
 

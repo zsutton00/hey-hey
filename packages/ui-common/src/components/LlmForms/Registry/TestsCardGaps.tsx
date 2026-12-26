@@ -28,8 +28,9 @@ const MAX_GUIDANCE_LENGTH = 4000;
 
 const SUBMITTED_LABEL: Record<TestsCardSubmitted, string> = {
   asked: "Its Test will arrive in the conversation for review.",
-  "waiting-approval": "Not wanted is waiting for approval.",
-  "not-wanted": "Tests not wanted.",
+  "not-now": "Not now. It will be offered again when later work delivers it.",
+  "waiting-approval": "Don't offer again is waiting for approval.",
+  "not-wanted": "It won't be offered again.",
 };
 
 /** What a listed item is, as far as it could be read. */
@@ -292,9 +293,20 @@ export function GapRow({
                   />
                   <ConversationCardChoiceOption
                     alignTop={false}
+                    data-testid="tests-card-not-now"
+                    disabled={choices.submitting || !name}
+                    label={<Typography variant="body2">Not now</Typography>}
+                    value={"not-now" satisfies TestsCardChoice}
+                  />
+                  <ConversationCardChoiceOption
+                    alignTop={false}
                     data-testid="tests-card-not-wanted"
                     disabled={choices.submitting || !name}
-                    label={<Typography variant="body2">Not wanted</Typography>}
+                    label={
+                      <Typography variant="body2">
+                        Don&apos;t offer again
+                      </Typography>
+                    }
                     value={"not-wanted" satisfies TestsCardChoice}
                   />
                 </RadioGroup>
@@ -312,7 +324,7 @@ export function GapRow({
   );
 }
 
-/** One guidance box for every Test the person asks for. */
+/** One guidance box, sent with whatever the person chose. */
 export function GuidanceField({ choices }: { choices: TestsCardChoices }) {
   return (
     <ConversationCardSection label="Guidance (optional)">
@@ -341,7 +353,10 @@ export function GuidanceField({ choices }: { choices: TestsCardChoices }) {
 export function SubmitChoices({ choices }: { choices: TestsCardChoices }) {
   const summary = [
     ...(choices.toTest > 0 ? [`${choices.toTest} to test`] : []),
-    ...(choices.notWanted > 0 ? [`${choices.notWanted} not wanted`] : []),
+    ...(choices.notNow > 0 ? [`${choices.notNow} not now`] : []),
+    ...(choices.notWanted > 0
+      ? [`${choices.notWanted} won't be offered again`]
+      : []),
   ].join(", ");
 
   return (

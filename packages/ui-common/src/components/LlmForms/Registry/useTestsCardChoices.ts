@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   UpdateTaskResultStatus,
   type TestsCardAddTestsAnswer,
+  type TestsCardNotNowAnswer,
   type TestsCardNotWantedAnswer,
   type TestsCardPayload,
   type UpdateTaskDto,
@@ -13,10 +14,12 @@ import { log } from "../../../utils/logger";
 import { gapKey, type TestsCardGap } from "./testsCardModel";
 import type { FieldComponentProps } from "./types";
 
-export type TestsCardChoice = "add-test" | "not-wanted";
+/** `not-wanted` is the lasting choice, shown as Don't offer again. */
+export type TestsCardChoice = "add-test" | "not-now" | "not-wanted";
 
 /** Where a submitted choice stands until the card or the Feature shows its result. */
-export type TestsCardSubmitted = "asked" | "waiting-approval" | "not-wanted";
+export type TestsCardSubmitted =
+  "asked" | "not-now" | "waiting-approval" | "not-wanted";
 
 export interface TestsCardChoices {
   choiceOf: (key: string) => TestsCardChoice | undefined;
@@ -28,6 +31,7 @@ export interface TestsCardChoices {
   /** Whether any item can still be chosen. */
   hasOpen: boolean;
   toTest: number;
+  notNow: number;
   notWanted: number;
   submitting: boolean;
   submit: () => Promise<void>;
@@ -42,15 +46,20 @@ interface SubmittedChoice {
 const itemIdsOf = (gaps: readonly TestsCardGap[]) =>
   gaps.map(({ itemId }) => itemId);
 
-/** The answer's comma-separated refs, one field per kind of item. */
-const refsOf = (gaps: readonly TestsCardGap[]) => {
-  const refs = (kind: TestsCardGap["kind"]) =>
-    gaps
-      .filter((gap) => gap.kind === kind)
-      .map(gapKey)
-      .join(",");
-  const requirements = refs("requirement");
-  const mockups = refs("mockup");
+/** Comma-separated refs, the form an answer carries them in; undefined when there are none. */
+const refsOf = (
+  gaps: readonly TestsCardGap[],
+  kind: TestsCardGap["kind"],
+): string | undefined =>
+  gaps
+    .filter((gap) => gap.kind === kind)
+    .map(gapKey)
+    .join(",") || undefined;
+
+/** The items an answer acts on, one field per kind of item. */
+const chosenRefs = (gaps: readonly TestsCardGap[]) => {
+  const requirements = refsOf(gaps, "requirement");
+  const mockups = refsOf(gaps, "mockup");
 
   return {
     ...(requirements ? { requirements } : {}),
@@ -58,11 +67,26 @@ const refsOf = (gaps: readonly TestsCardGap[]) => {
   };
 };
 
+/** The items an answer says were put off. */
+const notNowRefs = (gaps: readonly TestsCardGap[]) => {
+  const notNowRequirements = refsOf(gaps, "requirement");
+  const notNowMockups = refsOf(gaps, "mockup");
+
+  return {
+    ...(notNowRequirements ? { notNowRequirements } : {}),
+    ...(notNowMockups ? { notNowMockups } : {}),
+  };
+};
+
+type TestsCardAnswer =
+  TestsCardAddTestsAnswer | TestsCardNotWantedAnswer | TestsCardNotNowAnswer;
+
 /**
- * What the person picked for each untested item, and sending it. Not wanted is saved as
- * their own change to the requirement or Mockup; every Add a Test goes to the session in one answer, and a
- * submission with only Not wanted tells the session what was saved. A part that fails keeps its
- * choices, so they can submit again.
+ * What the person picked for each untested item, and sending it. Don't offer again is saved as
+ * their own change to the requirement or Mockup. Everything the session must hear goes in one
+ * answer: the Tests to add or the lasting choices saved, the items put off with Not now, and the
+ * guidance. Not now saves nothing on the item. A part that fails keeps its choices, so they can
+ * submit again.
  */
 export function useTestsCardChoices(
   payload: TestsCardPayload,
@@ -84,17 +108,31 @@ export function useTestsCardChoices(
   const [guidance, setGuidance] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  /** Items the saved card remembers as put off, after a reload or on another screen. */
+  const savedNotNow = new Set([
+    ...(payload.notNowRequirements ?? []).map(({ featureId, requirementId }) =>
+      gapKey({ featureId, itemId: requirementId }),
+    ),
+    ...(payload.notNowMockups ?? []).map(({ featureId, mockupId }) =>
+      gapKey({ featureId, itemId: mockupId }),
+    ),
+  ]);
+
   /** A request for a Test is answered once the card shows a newer list. */
   const submittedOf = (key: string): TestsCardSubmitted | undefined => {
     const choice = submitted[key];
     const answered =
       choice?.state === "asked" && choice.reportId !== payload.reportId;
-    return answered ? undefined : choice?.state;
+    if (choice && !answered) {
+      return choice.state;
+    }
+    return savedNotNow.has(key) ? "not-now" : undefined;
   };
   const open = gaps.filter((gap) => !submittedOf(gapKey(gap)));
   const chosen = (choice: TestsCardChoice) =>
     open.filter((gap) => choices[gapKey(gap)] === choice);
   const toTest = chosen("add-test");
+  const notNow = chosen("not-now");
   const notWanted = chosen("not-wanted");
 
   const setAll = <T>(
@@ -133,7 +171,7 @@ export function useTestsCardChoices(
       return true;
     } catch (cause) {
       const message = getErrorMessage(cause, "The choice was not saved.");
-      log.error("conversation_viewer", "Not wanted could not be recorded", {
+      log.error("conversation_viewer", "Don't offer again could not be saved", {
         code: "TESTS_CARD_NOT_WANTED_FAILED",
         taskId,
         itemIds: itemIdsOf(items),
@@ -145,7 +183,7 @@ export function useTestsCardChoices(
   }
 
   /**
-   * The same changes as choosing Not wanted on the Feature or Mockup: one per Feature for its
+   * The same changes as marking Tests not wanted on the Feature or Mockup: one per Feature for its
    * requirements, and one per Mockup. Returns the items that saved.
    */
   async function recordNotWanted(items: readonly TestsCardGap[]) {
@@ -175,69 +213,68 @@ export function useTestsCardChoices(
     return saved;
   }
 
-  const answer = (
-    answers: TestsCardAddTestsAnswer | TestsCardNotWantedAnswer,
-  ) =>
-    submitAnswer({
-      requestId: payload.requestId,
-      sessionId: payload.sessionId,
-      agentType: payload.agentType,
-      idempotencyToken: crypto.randomUUID(),
-      answers: { ...answers },
-    });
+  /** The one answer for everything submitted, or undefined when nothing is left to report. */
+  function answerFor(
+    saved: readonly TestsCardGap[],
+  ): TestsCardAnswer | undefined {
+    const written = guidance.trim();
+    const alongside = {
+      ...notNowRefs(notNow),
+      ...(written ? { guidance: written } : {}),
+    };
 
-  /** The choices are already saved, so a failure here leaves nothing to choose again. */
-  async function tellNotWanted(items: readonly TestsCardGap[]) {
-    try {
-      await answer({ action: "not_wanted", ...refsOf(items) });
-    } catch (cause) {
-      log.error("conversation_viewer", "Not wanted could not be sent", {
-        code: "TESTS_CARD_NOT_WANTED_NOT_SENT",
-        requestId: payload.requestId,
-        itemIds: itemIdsOf(items),
-        error: getErrorMessage(cause, "The request was not sent."),
-      });
+    if (toTest.length > 0) {
+      return { action: "add_tests", ...chosenRefs(toTest), ...alongside };
     }
+    if (saved.length > 0) {
+      return { action: "not_wanted", ...chosenRefs(saved), ...alongside };
+    }
+    return notNow.length > 0 ? { action: "not_now", ...alongside } : undefined;
   }
 
-  async function askForTests(items: readonly TestsCardGap[]) {
-    const wanted = guidance.trim();
-    const answers = {
-      action: "add_tests",
-      ...refsOf(items),
-      ...(wanted ? { guidance: wanted } : {}),
-    } satisfies TestsCardAddTestsAnswer;
+  /** Lasting choices are already saved, so a failure leaves only the other items to send again. */
+  async function sendAnswer(answers: TestsCardAnswer) {
+    const unsent = [...toTest, ...notNow];
     try {
-      await answer(answers);
-      markSubmitted(items, "asked");
-      // An item that comes back without a Test is a new choice, with nothing picked in advance.
-      const asked = new Set(items.map(gapKey));
-      setChoices((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([key]) => !asked.has(key)),
-        ),
-      );
-      setGuidance("");
+      await submitAnswer({
+        requestId: payload.requestId,
+        sessionId: payload.sessionId,
+        agentType: payload.agentType,
+        idempotencyToken: crypto.randomUUID(),
+        answers: { ...answers },
+      });
     } catch (cause) {
       const message = getErrorMessage(cause, "The request was not sent.");
-      log.error("conversation_viewer", "Asking for Tests failed", {
-        code: "TESTS_CARD_ADD_TESTS_FAILED",
+      log.error("conversation_viewer", "Tests card choices were not sent", {
+        code: "TESTS_CARD_ANSWER_NOT_SENT",
         requestId: payload.requestId,
-        itemIds: itemIdsOf(items),
+        action: answers.action,
+        itemIds: itemIdsOf(unsent),
         error: message,
       });
-      setErrors((current) => setAll(current, items, message));
+      setErrors((current) => setAll(current, unsent, message));
+      return;
     }
+
+    markSubmitted(toTest, "asked");
+    markSubmitted(notNow, "not-now");
+    // An item that comes back without a Test is a new choice, with nothing picked in advance.
+    const sent = new Set(unsent.map(gapKey));
+    setChoices((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([key]) => !sent.has(key)),
+      ),
+    );
+    setGuidance("");
   }
 
   async function submit() {
     setSubmitting(true);
     setErrors({});
     const saved = await recordNotWanted(notWanted);
-    if (toTest.length > 0) {
-      await askForTests(toTest);
-    } else if (saved.length > 0) {
-      await tellNotWanted(saved);
+    const answers = answerFor(saved);
+    if (answers) {
+      await sendAnswer(answers);
     }
     setSubmitting(false);
   }
@@ -252,6 +289,7 @@ export function useTestsCardChoices(
     setGuidance,
     hasOpen: open.length > 0,
     toTest: toTest.length,
+    notNow: notNow.length,
     notWanted: notWanted.length,
     submitting,
     submit,

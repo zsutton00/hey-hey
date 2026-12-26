@@ -26,7 +26,12 @@ import {
   type RequirementRef,
 } from './named-requirements';
 import { messageOf } from './requirement-coverage';
-import { TestsCardHistory, type PostedTestsCard } from './tests-card-history';
+import {
+  TestsCardHistory,
+  withNotNow,
+  type NotNowItems,
+  type PostedTestsCard,
+} from './tests-card-history';
 
 export const TESTS_CARD_REQUEST_PREFIX = 'tests-card:';
 
@@ -38,20 +43,27 @@ const refPairs = z.string().transform((refs) =>
   }),
 );
 
-/** The items one Submit names. */
-const chosenItems = {
-  requirements: refPairs
-    .transform((pairs) =>
-      pairs.map(({ featureId, itemId }) => ({ featureId, requirementId: itemId })),
-    )
-    .pipe(z.array(requirementRefSchema).min(1).max(100))
-    .transform(uniqueRefs)
-    .optional(),
-  mockups: refPairs
-    .transform((pairs) => pairs.map(({ featureId, itemId }) => ({ featureId, mockupId: itemId })))
-    .pipe(z.array(mockupRefSchema).min(1).max(100))
-    .transform(uniqueMockups)
-    .optional(),
+const requirementList = refPairs
+  .transform((pairs) =>
+    pairs.map(({ featureId, itemId }) => ({ featureId, requirementId: itemId })),
+  )
+  .pipe(z.array(requirementRefSchema).min(1).max(100))
+  .transform(uniqueRefs)
+  .optional();
+const mockupList = refPairs
+  .transform((pairs) => pairs.map(({ featureId, itemId }) => ({ featureId, mockupId: itemId })))
+  .pipe(z.array(mockupRefSchema).min(1).max(100))
+  .transform(uniqueMockups)
+  .optional();
+
+/** The items one Submit acts on. */
+const chosenItems = { requirements: requirementList, mockups: mockupList };
+
+/** What any Submit can carry: the items put off with Not now, and the guidance. */
+const alongside = {
+  notNowRequirements: requirementList,
+  notNowMockups: mockupList,
+  guidance: z.string().trim().min(1).max(MAX_GUIDANCE_LENGTH).optional(),
 };
 
 const namesAnItem = ({
@@ -64,19 +76,51 @@ const namesAnItem = ({
 
 /** Submit: Tests for every item the person chose, as a TestsCardAddTestsAnswer. */
 const addTestsAnswer = z
-  .object({
-    action: z.literal('add_tests'),
-    ...chosenItems,
-    guidance: z.string().trim().min(1).max(MAX_GUIDANCE_LENGTH).optional(),
-  })
+  .object({ action: z.literal('add_tests'), ...chosenItems, ...alongside })
   .refine(namesAnItem, { path: ['requirements'] });
 
-/** Submit with only Not wanted, already saved by the card, as a TestsCardNotWantedAnswer. */
+/** Submit with Don't offer again and no Test, already saved by the card, as a TestsCardNotWantedAnswer. */
 const notWantedAnswer = z
-  .object({ action: z.literal('not_wanted'), ...chosenItems })
+  .object({ action: z.literal('not_wanted'), ...chosenItems, ...alongside })
   .refine(namesAnItem, { path: ['requirements'] });
 
-const testsCardAnswer = z.discriminatedUnion('action', [addTestsAnswer, notWantedAnswer]);
+/** Submit with nothing but Not now, as a TestsCardNotNowAnswer. */
+const notNowAnswer = z
+  .object({ action: z.literal('not_now'), ...alongside })
+  .refine(
+    ({ notNowRequirements, notNowMockups }) =>
+      namesAnItem({ requirements: notNowRequirements, mockups: notNowMockups }),
+    { path: ['notNowRequirements'] },
+  );
+
+const testsCardAnswer = z.discriminatedUnion('action', [
+  addTestsAnswer,
+  notWantedAnswer,
+  notNowAnswer,
+]);
+
+/** What one Submit asks for, whichever answer carried it. */
+interface Submission {
+  action: z.infer<typeof testsCardAnswer>['action'];
+  requirements: readonly RequirementRef[];
+  mockups: readonly MockupRef[];
+  notNow: NotNowItems;
+  guidance: string | undefined;
+}
+
+const submissionOf = (answer: z.infer<typeof testsCardAnswer>): Submission => ({
+  action: answer.action,
+  requirements: answer.action === 'not_now' ? [] : (answer.requirements ?? []),
+  mockups: answer.action === 'not_now' ? [] : (answer.mockups ?? []),
+  notNow: {
+    requirements: answer.notNowRequirements ?? [],
+    mockups: answer.notNowMockups ?? [],
+  },
+  guidance: answer.guidance,
+});
+
+const hasItems = ({ requirements, mockups }: NotNowItems): boolean =>
+  requirements.length > 0 || mockups.length > 0;
 
 const countItems = (
   requirements: readonly RequirementRef[],
@@ -100,23 +144,45 @@ const describeItems = (
   ].join(' and ');
 
 /** What the coding agent receives when the person submits their choices. */
-const addTestsMessage = (
-  requirements: readonly RequirementRef[],
-  mockups: readonly MockupRef[],
-  guidance: string | undefined,
-): string =>
-  [
-    `Add Tests for ${countItems(requirements, mockups)} I chose on the Tests card.`,
-    ...(guidance ? [`My guidance:\n\n${guidance}`] : []),
-    `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} once with ${describeItems(requirements, mockups)}${guidance ? ' and my guidance word for word' : ''}. The proposed Tests appear under your reply for me to review. Tell me what was drafted, and why any of them still has no Test. Do not call ${LIST_REQUIREMENT_TESTS_TOOL_NAME} again: my card is updated for you.`,
-  ].join('\n\n');
+const submissionMessage = ({
+  action,
+  requirements,
+  mockups,
+  notNow,
+  guidance,
+}: Submission): string => {
+  const chosen = describeItems(requirements, mockups);
+  const putOff = hasItems(notNow)
+    ? [
+        `I chose Not now for ${countItems(notNow.requirements, notNow.mockups)}: ${describeItems(notNow.requirements, notNow.mockups)}. I put them off for now, so do not draft Tests for them or offer them again in your reply.`,
+      ]
+    : [];
+  const guidanceGiven = guidance ? [`My guidance:\n\n${guidance}`] : [];
 
-/** What the coding agent receives when the person only chose Not wanted. */
-const notWantedMessage = (
-  requirements: readonly RequirementRef[],
-  mockups: readonly MockupRef[],
-): string =>
-  `I chose Not wanted on the Tests card for ${countItems(requirements, mockups)}: ${describeItems(requirements, mockups)}. My choice is already submitted, so just acknowledge it briefly. Do not draft Tests or change anything.`;
+  switch (action) {
+    case 'add_tests':
+      return [
+        `Add Tests for ${countItems(requirements, mockups)} I chose on the Tests card.`,
+        ...guidanceGiven,
+        ...putOff,
+        `Call ${DRAFT_REQUIREMENT_TESTS_TOOL_NAME} once with ${chosen}${guidance ? ' and my guidance word for word' : ''}. The proposed Tests appear under your reply for me to review. Tell me what was drafted, and why any of them still has no Test. Do not call ${LIST_REQUIREMENT_TESTS_TOOL_NAME} again: my card is updated for you.`,
+      ].join('\n\n');
+    case 'not_wanted':
+      return [
+        `I chose Don't offer again on the Tests card for ${countItems(requirements, mockups)}: ${chosen}. My choice is already submitted.`,
+        ...guidanceGiven,
+        ...putOff,
+        'Just acknowledge my choices briefly. Do not draft Tests or change anything.',
+      ].join('\n\n');
+    case 'not_now':
+      return [
+        'I submitted the Tests card without asking for any Test.',
+        ...guidanceGiven,
+        ...putOff,
+        `Just acknowledge this briefly. Do not draft Tests or change anything, and do not call ${LIST_REQUIREMENT_TESTS_TOOL_NAME} again.`,
+      ].join('\n\n');
+  }
+};
 
 interface SavedList {
   reportId: string;
@@ -265,8 +331,15 @@ export class TestsCard {
     }
 
     try {
-      const messageId = await this.post(latest);
-      this.shown = { messageId, reportId: latest.reportId };
+      const data = this.messageData(latest);
+      const messageId = await this.post(data);
+      // A card for later work starts with nothing put off, so it offers every untested item.
+      this.shown = {
+        messageId,
+        reportId: latest.reportId,
+        notNow: { requirements: [], mockups: [] },
+        data,
+      };
       this.due = false;
       this.logger.info('requirement_tests.card.shown', {
         runId: this.run.runId,
@@ -299,8 +372,58 @@ export class TestsCard {
     }
 
     const context = { runId: this.run.runId, reportId: latest.reportId };
+    const shown = await this.findShownCard('update', context);
+    if (shown === 'none' || shown === 'unreadable') {
+      return shown;
+    }
+    if (shown.reportId === latest.reportId) {
+      return 'present';
+    }
+
+    await this.rewriteShownCard(
+      {
+        ...shown,
+        reportId: latest.reportId,
+        data: withNotNow(this.messageData(latest), shown.notNow),
+      },
+      context,
+    );
+    return 'present';
+  }
+
+  /**
+   * Keeps the items a person put off on the card they answered, so it does not ask again after a
+   * reload. Only that card changes: it still shows the list it was posted with, even when a newer
+   * one is saved, and nothing is saved on the items.
+   */
+  private async rememberNotNow({ requirements, mockups }: NotNowItems): Promise<void> {
+    const context = {
+      runId: this.run.runId,
+      notNowRequirementIds: requirements.map(({ requirementId }) => requirementId),
+      notNowMockupIds: mockups.map(({ mockupId }) => mockupId),
+    };
+    const shown = await this.findShownCard('not_now', context);
+    if (shown === 'none' || shown === 'unreadable') {
+      return;
+    }
+
+    const notNow = {
+      requirements: uniqueRefs([...shown.notNow.requirements, ...requirements]),
+      mockups: uniqueMockups([...shown.notNow.mockups, ...mockups]),
+    };
+    await this.rewriteShownCard(
+      { ...shown, notNow, data: withNotNow(shown.data, notNow) },
+      { ...context, reportId: shown.reportId },
+    );
+  }
+
+  /** The newest card in the conversation, read back when this process has not posted one. */
+  private async findShownCard(
+    reason: string,
+    context: Record<string, unknown>,
+  ): Promise<PostedTestsCard | 'none' | 'unreadable'> {
     if (!this.shown) {
-      const history = this.history('update');
+      const history = this.history(reason);
       if (!history) {
         return 'unreadable';
       }
@@ -314,22 +437,24 @@ export class TestsCard {
         return 'unreadable';
       }
     }
-
-    const shown = this.shown;
-    if (!shown) {
+    if (!this.shown) {
       this.logger.info('requirement_tests.card.nothing_to_update', context);
       return 'none';
     }
-    if (shown.reportId === latest.reportId) {
-      return 'present';
-    }
+    return this.shown;
+  }
 
-    const { messageId } = shown;
+  /** Writes over the card in the conversation. A failed write leaves the card as it was. */
+  private async rewriteShownCard(
+    card: PostedTestsCard,
+    context: Record<string, unknown>,
+  ): Promise<void> {
+    const { messageId, data } = card;
     try {
       await this.poster.completeConfirmed(this.run.organizationId, this.run.projectId, messageId, {
-        data: this.messageData(latest),
+        data,
       });
-      this.shown = { messageId, reportId: latest.reportId };
+      this.shown = card;
       this.logger.info('requirement_tests.card.updated', { ...context, messageId });
     } catch (error) {
       this.logger.error('requirement_tests.card.update_failed', {
@@ -338,7 +463,6 @@ export class TestsCard {
         reason: messageOf(error),
       });
     }
-    return 'present';
   }
 
   /**
@@ -426,25 +550,29 @@ export class TestsCard {
       });
       return { outcome: 'failed', reason: 'invalid_tests_card_answer' };
     }
-    const { action, requirements = [], mockups = [] } = answer.data;
-    const guidance = answer.data.action === 'add_tests' ? answer.data.guidance : undefined;
+    const submission = submissionOf(answer.data);
+    const { action, requirements, mockups, notNow, guidance } = submission;
     const context = {
       runId: this.run.runId,
       action,
       requirementIds: requirements.map(({ requirementId }) => requirementId),
       mockupIds: mockups.map(({ mockupId }) => mockupId),
+      notNowRequirementIds: notNow.requirements.map(({ requirementId }) => requirementId),
+      notNowMockupIds: notNow.mockups.map(({ mockupId }) => mockupId),
       hasGuidance: guidance !== undefined,
     };
-    const chosen = [...requirements.map(refKey), ...mockups.map(({ mockupId }) => mockupId)];
+    const named = [
+      ...requirements.map(refKey),
+      ...mockups.map(({ mockupId }) => mockupId),
+      ...notNow.requirements.map((ref) => `not-now=${refKey(ref)}`),
+      ...notNow.mockups.map(({ mockupId }) => `not-now=${mockupId}`),
+    ];
     try {
       await this.run.admitQuestionAnswer({
         requestId: input.requestId,
         userId: input.userId,
-        round: `${chosen.sort().join(',')}:${input.idempotencyToken}`,
-        userMessage:
-          action === 'add_tests'
-            ? addTestsMessage(requirements, mockups, guidance)
-            : notWantedMessage(requirements, mockups),
+        round: `${named.sort().join(',')}:${input.idempotencyToken}`,
+        userMessage: submissionMessage(submission),
       });
     } catch (error) {
       this.logger.error('requirement_tests.card.choices_failed', {
@@ -457,6 +585,10 @@ export class TestsCard {
     this.logger.info('requirement_tests.card.choices_admitted', context);
     // The card was shown, since the person answered it: a Task Monitor no longer holds it.
     this.monitorAccepted = true;
+    if (hasItems(notNow)) {
+      // The answer already counts, so it does not wait for the card.
+      void this.enqueue(() => this.rememberNotNow(notNow));
+    }
     return { outcome: 'delivered' };
   }
 
@@ -494,7 +626,7 @@ export class TestsCard {
     };
   }
 
-  private post(list: SavedList): Promise<string> {
+  private post(data: ReturnType<TestsCard['messageData']>): Promise<string> {
     const { organizationId, projectId, conversationId } = this.run;
     return this.poster.createOutOfBand({
       organizationId,
@@ -504,7 +636,7 @@ export class TestsCard {
         type: MessageType.System,
         status: MessageStatus.Completed,
         projectId: toOpenApiProjectId(projectId),
-        data: this.messageData(list),
+        data,
       },
       stamp: null,
     });
