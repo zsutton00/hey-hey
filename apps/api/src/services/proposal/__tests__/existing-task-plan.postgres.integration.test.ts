@@ -46,6 +46,8 @@ import { ProposalService } from '../proposal.service';
 import { ProposalValidationEngine } from '../proposal-validation.engine';
 import { createTestProjectApprovalPolicyService } from 'src/utils/testUtils';
 import { PendingEdgeService } from '../pending-edge.service';
+import type { ProjectApprovalPolicyService } from '../project-approval-policy.service';
+import { ServiceService } from '../../service/service.service';
 import { PlanToolsProvider } from '../../../mcp/tools/plan-tools.provider';
 import {
   PLAN_CONFIGURATION_SCHEMA_VERSION,
@@ -104,6 +106,7 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
   let provider: PlanToolsProvider;
   let approval: ProposalApprovalService;
   let proposals: ProposalService;
+  let policy: ProjectApprovalPolicyService;
   let registry: WorkItemTypeRegistryService;
   let reconciliation: ProposalReconciliationService;
   const previousUrl = process.env.PROJECT_DATABASE_URL;
@@ -255,10 +258,10 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
       registry,
       pending,
       mentions as never,
-      undefined,
+      { get: () => new ServiceService(prisma, events) } as never,
       docs,
     );
-    const policy = createTestProjectApprovalPolicyService();
+    policy = createTestProjectApprovalPolicyService();
     const access = { assertProjectRole: async () => undefined };
     approval = new ProposalApprovalService(
       prisma,
@@ -983,6 +986,136 @@ describe('existing-task Plan public approval with PostgreSQL', () => {
       await expect(proposeChoice(featureId, 'user', {})).rejects.toThrow(
         /testsNotWanted.*FEATURE/,
       );
+    });
+  });
+
+  describe("a Service's testing choice in a project that applies every change at once", () => {
+    const notWanted = {
+      choice: 'not_wanted',
+      reason: 'Experimental',
+      scope: 'the scripts folder',
+    } as const;
+
+    beforeAll(async () => {
+      await prisma.user.update({
+        where: { id: authorId },
+        data: { name: 'Author' },
+      });
+      jest.spyOn(policy, 'resolve').mockResolvedValue({
+        requiredApprovals: 1,
+        rules: [],
+        fallback: {
+          requiresProposal: true,
+          threshold: { policy: 'IMMEDIATE' },
+          allowsProposerApproval: true,
+        },
+      });
+    });
+
+    afterAll(() => {
+      jest.restoreAllMocks();
+    });
+
+    async function service() {
+      const created = await prisma.service.create({
+        data: { name: 'Checkout API', organizationId, projectId },
+      });
+      return created.id;
+    }
+
+    const storedChoice = async (id: string) => {
+      const { config } = await prisma.service.findUniqueOrThrow({
+        where: { id },
+      });
+      return (config as { testing?: object } | null)?.testing;
+    };
+
+    /** The choice travels in a change set for another item, here a Feature. */
+    function propose(
+      source: 'user' | 'agent',
+      operation: WorkItemChangeSetValidationRequest['operations'][number],
+    ) {
+      return proposals.create(organizationId, projectId, authorId, {
+        type: 'SINGLE',
+        action: 'UPDATE',
+        targetEntityId: featureId,
+        targetEntityType: 'TASK',
+        title: 'Change the Feature',
+        eli5: 'Changes the Feature.',
+        updates: {
+          root: { refType: 'existing', id: featureId },
+          operations: [operation],
+        } satisfies WorkItemChangeSetValidationRequest,
+        influences: [],
+        requestorContext: {
+          userId: authorId,
+          organizationId,
+          toolName: 'edit_work_item',
+          timestamp: new Date().toISOString(),
+          source,
+        },
+      } as unknown as StampedCreateProposalDto);
+    }
+
+    it.each([
+      ['set', undefined, notWanted],
+      ['cleared', notWanted, null],
+    ] as const)(
+      'is not %s by an agent until a person approves it',
+      async (_change, current, testing) => {
+        const serviceId = await service();
+        if (current) {
+          await propose('user', {
+            op: 'service.testing.update',
+            serviceId,
+            testing: current,
+          } as never);
+        }
+        const before = await storedChoice(serviceId);
+
+        const proposal = await propose('agent', {
+          op: 'service.testing.update',
+          serviceId,
+          testing,
+        } as never);
+        expect(proposal.status).toBe('DRAFT');
+        expect(await storedChoice(serviceId)).toEqual(before);
+
+        const result = await approval.approve(
+          proposal.id,
+          organizationId,
+          projectId,
+          reviewerId,
+        );
+        expect(result.enacted).toBe(true);
+        const after = await storedChoice(serviceId);
+        if (testing) {
+          expect(after).toMatchObject({ ...testing, recordedBy: 'Reviewer' });
+        } else {
+          expect(after).toBeUndefined();
+        }
+      },
+    );
+
+    it("applies a person's own choice, and an agent's unrelated change, at once", async () => {
+      const serviceId = await service();
+      const own = await propose('user', {
+        op: 'service.testing.update',
+        serviceId,
+        testing: notWanted,
+      } as never);
+      expect(own.status).toBe('APPROVED');
+      expect(await storedChoice(serviceId)).toMatchObject({
+        ...notWanted,
+        recordedBy: 'Author',
+      });
+
+      const unrelated = await propose('agent', {
+        op: 'workItem.update',
+        ref: { refType: 'existing', id: featureId },
+        priority: 'HIGH',
+      } as never);
+      expect(unrelated.status).toBe('APPROVED');
     });
   });
 

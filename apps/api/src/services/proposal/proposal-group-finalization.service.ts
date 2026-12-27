@@ -34,6 +34,7 @@ import {
   type ProposalGroupWithSnapshot,
 } from './proposal-group.service';
 import { resolvePermissionEvaluationContext } from './permission-evaluation-context';
+import { proposalChangesTestsNotWanted } from './proposal-tests-not-wanted';
 import { evaluatePermissions } from './permission-evaluation';
 import { deriveChangedFields } from './entity-context-resolver';
 import { ProposalGroupLifecycleEventService } from './proposal-group-lifecycle-event.service';
@@ -778,6 +779,9 @@ export class ProposalGroupFinalizationService {
           projectId,
           workItemTypeRegistry: this.workItemTypeRegistry,
         }),
+        changesTestsNotWanted:
+          sourceContext.source === 'agent' &&
+          (await proposalChangesTestsNotWanted(tx, memberInput)),
       },
     };
   }
