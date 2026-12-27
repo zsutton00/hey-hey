@@ -3466,22 +3466,40 @@ export class WorkItemChangeSetMaterializerService {
             'ServiceService is unavailable for service.testing.update.',
           );
         }
-        const proposal = await this.prisma.db.proposal.findUniqueOrThrow({
-          where: { id: params.proposalId },
-          select: { requestorId: true },
-        });
-        const requestor = await this.prisma.db.user.findUnique({
-          where: { id: proposal.requestorId },
-          select: { name: true },
-        });
-        await this.modules
-          .get(ServiceService, { strict: false })
-          .setTestingChoice(
+        const services = this.modules.get(ServiceService, { strict: false });
+        await this.prisma.db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM work_item_change_set_materializations WHERE id = ${materializationId} FOR UPDATE`;
+          await this.assertClaimOwned(tx, materializationId, claimToken);
+          const proposal = await tx.proposal.findUniqueOrThrow({
+            where: { id: params.proposalId },
+          });
+          const person = await readTestsNotWantedPerson(tx, {
+            id: proposal.id,
+            requestorId: proposal.requestorId,
+            source: deriveProposalSourceContext(proposal).source,
+          });
+
+          await services.setTestingChoice(
             operation.serviceId,
             params.organizationId,
             operation.testing,
-            requestor?.name ?? 'Unknown person',
+            person,
+            tx as unknown as Prisma.TransactionClient,
           );
+          await tx.workItemChangeSetMaterializationCheckpoint.update({
+            where: {
+              materializationId_operationIndex: {
+                materializationId,
+                operationIndex,
+              },
+            },
+            data: {
+              status: WorkItemChangeSetCheckpointStatus.COMPLETED,
+              completedAt: new Date(),
+              lastError: null,
+            },
+          });
+        });
         return;
       }
       case 'relationship.create': {

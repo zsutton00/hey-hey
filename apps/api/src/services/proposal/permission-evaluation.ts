@@ -41,9 +41,9 @@ export interface ProposalContext {
    */
   changedFields: readonly string[];
   /**
-   * The proposal sets, rewords or removes a requirement's Tests-not-wanted
-   * choice. That choice is a person's, so an agent's proposal always waits for
-   * one, whatever the project's rules say.
+   * The proposal changes whether a requirement, Mockup or Service wants Tests.
+   * That choice is a person's, so an agent's proposal always waits for one,
+   * whatever the project's rules say.
    */
   changesTestsNotWanted?: boolean;
 }

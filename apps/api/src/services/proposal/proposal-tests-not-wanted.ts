@@ -106,11 +106,31 @@ function changesMockupChoice(updates: unknown): boolean {
   );
 }
 
-/** Whether a proposal sets, rewords or removes a Tests-not-wanted choice. */
+/**
+ * Whether the write sets, replaces or clears a Service's testing choice. It can
+ * travel in a change set for any item, so the target does not matter.
+ */
+function changesServiceChoice(updates: unknown): boolean {
+  return (
+    isWorkItemChangeSetValidationRequest(updates) &&
+    updates.operations.some(
+      (operation) => operation.op === 'service.testing.update',
+    )
+  );
+}
+
+/**
+ * Whether a proposal changes a choice about Tests that belongs to a person: a
+ * requirement's or Mockup's Tests-not-wanted choice, or a Service's testing
+ * choice.
+ */
 export async function proposalChangesTestsNotWanted(
   tx: AnyTransactionClient,
   input: EntityContextInput,
 ): Promise<boolean> {
+  if (changesServiceChoice(input.updates)) {
+    return true;
+  }
   if (input.targetEntityType !== 'TASK' || input.action === 'DELETE') {
     return false;
   }
