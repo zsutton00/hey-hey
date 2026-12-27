@@ -63,6 +63,11 @@ export interface TerminologySet {
     plural: string;
     article: string;
   };
+  session: {
+    singular: string;
+    plural: string;
+    article: string;
+  };
   agentSession: {
     singular: string;
     plural: string;
@@ -140,6 +145,11 @@ export const DEFAULT_TERMINOLOGY: TerminologySet = {
     plural: "questions",
     article: "a",
   },
+  session: {
+    singular: "session",
+    plural: "sessions",
+    article: "a",
+  },
   agentSession: {
     singular: "agent session",
     plural: "agent sessions",
@@ -213,6 +223,11 @@ export const GOAL_FOCUSED_TERMINOLOGY: TerminologySet = {
     plural: "questions",
     article: "a",
   },
+  session: {
+    singular: "session",
+    plural: "sessions",
+    article: "a",
+  },
   agentSession: {
     singular: "agent session",
     plural: "agent sessions",
@@ -283,6 +298,11 @@ export const AGILE_TERMINOLOGY: TerminologySet = {
   question: {
     singular: "question",
     plural: "questions",
+    article: "a",
+  },
+  session: {
+    singular: "session",
+    plural: "sessions",
     article: "a",
   },
   agentSession: {
@@ -358,6 +378,7 @@ export const getEntityTerm = (
     | "plan"
     | "conversation"
     | "question"
+    | "session"
     | "agentSession",
   form: "singular" | "plural" | "article",
 ): string => {
@@ -481,6 +502,9 @@ export const TERMS = {
   },
   get Question() {
     return capitalize(getEntityTerm("question", "singular"));
+  },
+  get Session() {
+    return capitalize(getEntityTerm("session", "singular"));
   },
   get AgentSession() {
     return capitalize(getEntityTerm("agentSession", "singular"));
