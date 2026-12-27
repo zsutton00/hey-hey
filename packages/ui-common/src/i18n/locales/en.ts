@@ -114,6 +114,13 @@ export const en = {
   "reviewFinding.startAnother": "Start another session",
   "reviewFinding.moreActions": "More session actions",
   "reviewFinding.startedMenu": "Sessions started from this finding",
+  "proposalNextStep.sessionStarted": "Session started",
+  "proposalNextStep.conversationStarted": "Conversation started",
+  "proposalNextStep.startedUnavailable":
+    "Could not check whether something was already started from this proposal.",
+  "proposalNextStep.itemUnavailable": "Could not load the new item.",
+  "proposalNextStep.checkFailed":
+    "Could not check the item before starting a session.",
   "startValidation.title": "Start validation",
   "startValidation.description":
     "An agent prepares a walkthrough of the finished work, and you check it in your running app.",
@@ -179,9 +186,6 @@ export const en = {
   "testRun.guidance": "Run guidance (optional)",
   "testRun.start": "Run",
   "testRun.started": "Run started",
-  "testRun.startedUnavailable":
-    "Could not check whether this Test has been run from here.",
-  "testRun.testUnavailable": "Could not load the Test to run it.",
   "testRun.checkBeforeRun": "Check before running",
   "testRun.changedItem": "Changed: {{label}}",
   "testRun.scriptOlder": "The script came from Test version {{version}}.",
@@ -1276,6 +1280,7 @@ export const en = {
   // Conversation translations
   [KEYS.conversation.defaultTitle]: "Conversation",
   [KEYS.conversation.failed]: "Operation failed",
+  [KEYS.conversation.newMessages]: "New messages",
   [KEYS.conversation.completed]: "Completed successfully",
 
   // Integrations translations - command+click to navigate!

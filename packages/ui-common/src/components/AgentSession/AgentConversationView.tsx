@@ -496,7 +496,8 @@ const AgentConversationViewInner = ({
         width: "100%",
         minWidth: 0,
         maxWidth: "100%",
-        overflowX: "hidden",
+        // `hidden` would stop pinned controls following the page's own scroll.
+        overflowX: scrollable ? "hidden" : "clip",
         ...(scrollable
           ? {
               display: "flex",

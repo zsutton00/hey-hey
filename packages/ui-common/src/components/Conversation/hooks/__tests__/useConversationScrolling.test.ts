@@ -75,7 +75,7 @@ function append(owner: HTMLElement, id: string) {
 }
 function mount(
   policy: ConversationScrollPolicy,
-  timeline = [message("latest")]
+  timeline = [message("latest")],
 ) {
   return renderHook(
     ({ timeline, conversationId }) =>
@@ -83,15 +83,20 @@ function mount(
         scrollPolicy: policy,
         conversationTimeline: timeline,
         conversationId,
+        messagesRefreshed: true,
       }),
-    { initialProps: { timeline, conversationId: "conversation" } }
+    { initialProps: { timeline, conversationId: "conversation" } },
   );
 }
 describe("conversation explicit scrolling", () => {
-  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // Leaving the previous test's conversation saved a place.
+    sessionStorage.clear();
+  });
   afterEach(() => {
     getOptimisticInputs().forEach((row) =>
-      removeOptimisticInput(row.operationId)
+      removeOptimisticInput(row.operationId),
     );
     vi.useRealTimers();
     document.body.replaceChildren();
@@ -105,8 +110,9 @@ describe("conversation explicit scrolling", () => {
           scrollPolicy: policy,
           conversationTimeline: [message("latest")],
           conversationId,
+          messagesRefreshed: true,
         }),
-      { initialProps: { conversationId: null } }
+      { initialProps: { conversationId: null } },
     );
     act(() => vi.advanceTimersByTime(2300));
     expect(result.current.initialScrollReady).toBe(true);
@@ -117,7 +123,7 @@ describe("conversation explicit scrolling", () => {
     act(() => vi.advanceTimersByTime(20));
     expect(result.current.initialScrollReady).toBe(true);
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
-      top: 1800,
+      top: 0,
       behavior: "instant",
     });
   });
@@ -129,7 +135,7 @@ describe("conversation explicit scrolling", () => {
     act(() => vi.advanceTimersByTime(20));
     expect(result.current.initialScrollReady).toBe(true);
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
-      top: 1800,
+      top: 0,
       behavior: "instant",
     });
     expect(owner.style.overflowAnchor).toBe("");
@@ -255,7 +261,7 @@ describe("conversation explicit scrolling", () => {
     await expect(
       result.current.loadOlderMessages(async () => {
         throw error;
-      })
+      }),
     ).rejects.toBe(error);
     expect(scrollTo).not.toHaveBeenCalled();
   });
@@ -297,7 +303,7 @@ describe("conversation explicit scrolling", () => {
       confirmOptimisticInput("fast", canonical("fast"));
       observeCanonicalInputs(
         inputScope("organization", "project", "conversation"),
-        [canonical("fast")]
+        [canonical("fast")],
       );
     });
     await act(async () => {

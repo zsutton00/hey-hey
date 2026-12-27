@@ -107,7 +107,7 @@ describe("Conversation Hooks Integration", () => {
     mockIsVersionConflictError.mockReturnValue(false);
     mockApiClient.postMessage.mockResolvedValue({ id: "msg-1" });
     mockPersistMessage.mockImplementation((message) =>
-      mockApiClient.postMessage({ postMessageRequest: message })
+      mockApiClient.postMessage({ postMessageRequest: message }),
     );
   });
 
@@ -127,7 +127,7 @@ describe("Conversation Hooks Integration", () => {
         agentSessionId: "agent-session-1",
         onPersistMessage: mockPersistMessage,
         onConversationUpdated: undefined,
-      })
+      }),
     );
 
     const { result: scrollingResult } = renderHook(() =>
@@ -135,14 +135,15 @@ describe("Conversation Hooks Integration", () => {
         conversationId: mockConversation.id,
         scrollPolicy: { mode: "disabled" },
         conversationTimeline: [mockConversationMessage],
-      })
+        messagesRefreshed: true,
+      }),
     );
 
     // Test that submission works
     await act(async () => {
       await submissionResult.current.handleNext(
         { field: "value" },
-        "parent-id"
+        "parent-id",
       );
     });
 
@@ -153,7 +154,7 @@ describe("Conversation Hooks Integration", () => {
     act(() => {
       scrollingResult.current.handleStepClick(
         1,
-        mockConversationMessage.message
+        mockConversationMessage.message,
       );
     });
 
@@ -180,14 +181,14 @@ describe("Conversation Hooks Integration", () => {
         agentSessionId: "agent-session-1",
         onPersistMessage: mockPersistMessage,
         onConversationUpdated: undefined,
-      })
+      }),
     );
 
     // This should emit a version-conflict event instead of causing circular calls
     await act(async () => {
       await submissionResult.current.handleNext(
         { field: "value" },
-        "parent-id"
+        "parent-id",
       );
     });
 
@@ -221,7 +222,7 @@ describe("Conversation Hooks Integration", () => {
         agentSessionId: "agent-session-1",
         onPersistMessage: mockPersistMessage,
         onConversationUpdated: undefined,
-      })
+      }),
     );
 
     const { result: scrollingResult, rerender } = renderHook(
@@ -230,8 +231,9 @@ describe("Conversation Hooks Integration", () => {
           conversationId: mockConversation.id,
           scrollPolicy: { mode: "owned", ownerRef },
           conversationTimeline: timeline,
+          messagesRefreshed: true,
         }),
-      { initialProps: { timeline: conversationTimeline } }
+      { initialProps: { timeline: conversationTimeline } },
     );
 
     // Complete the single initial reveal before sending a form response.
@@ -239,7 +241,7 @@ describe("Conversation Hooks Integration", () => {
       vi.advanceTimersByTime(20);
     });
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
-      top: 1500,
+      top: 0,
       behavior: "instant",
     });
     scrollTo.mockClear();
@@ -248,7 +250,7 @@ describe("Conversation Hooks Integration", () => {
     await act(async () => {
       await submissionResult.current.handleNext(
         { field: "value" },
-        "parent-id"
+        "parent-id",
       );
     });
 
@@ -273,8 +275,8 @@ describe("Conversation Hooks Integration", () => {
     act(() =>
       scrollingResult.current.handleStepClick(
         0,
-        mockConversationMessage.message
-      )
+        mockConversationMessage.message,
+      ),
     );
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
       top: 0,
@@ -291,12 +293,12 @@ describe("Conversation Hooks Integration", () => {
         agentSessionId: "agent-session-1",
         onPersistMessage: mockPersistMessage,
         onConversationUpdated: undefined,
-      })
+      }),
     );
 
     await act(async () => {
       await submissionResult.current.handleAnalysisAcknowledged(
-        "analysis-msg-id"
+        "analysis-msg-id",
       );
     });
 
@@ -306,7 +308,7 @@ describe("Conversation Hooks Integration", () => {
           data: { message: "acknowledged" },
           parentMessageId: "analysis-msg-id",
         }),
-      })
+      }),
     );
   });
 
@@ -319,7 +321,7 @@ describe("Conversation Hooks Integration", () => {
         project: mockProject,
         onPersistMessage: mockPersistMessage,
         onConversationUpdated: mockOnConversationUpdated,
-      })
+      }),
     );
 
     await act(async () => {
@@ -360,7 +362,7 @@ describe("Conversation Hooks Integration", () => {
 
     expect(consoleSpy).toHaveBeenCalledWith(
       "Circular event detected!",
-      expect.objectContaining({ type: "submission-success" })
+      expect.objectContaining({ type: "submission-success" }),
     );
 
     consoleSpy.mockRestore();

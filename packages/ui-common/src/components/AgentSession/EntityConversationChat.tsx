@@ -927,7 +927,8 @@ export const EntityConversationChat: React.FC<EntityConversationChatProps> = ({
         minWidth: 0,
         width: "100%",
         maxWidth: "100%",
-        overflowX: "hidden",
+        // `hidden` would stop pinned controls following the page's own scroll.
+        overflowX: scrollable ? "hidden" : "clip",
         ...(scrollable
           ? {
               display: "flex",

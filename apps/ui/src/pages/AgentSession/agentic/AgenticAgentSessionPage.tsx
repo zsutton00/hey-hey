@@ -128,6 +128,7 @@ export const AgenticAgentSessionPage = ({
     sessionModel,
     sessionReasoningEffort,
     sessionMachineId,
+    sourceProposalId,
     pendingInitialPromptDraft,
     pendingInitialPromptAttachments,
     onInitialPromptAccepted,
@@ -149,12 +150,13 @@ export const AgenticAgentSessionPage = ({
         agentSession?.status === AgentSessionStatus.NotStarted));
   const layoutMainScrollOwner = useLayoutMainScrollOwner();
   const mainContentRef = layoutMainScrollOwner?.mainContentRef ?? null;
+  const coveredTop = layoutMainScrollOwner?.coveredTop;
   const codingSessionScrollPolicy = useMemo<ConversationScrollPolicy>(
     () =>
       mainContentRef
-        ? { mode: "owned", ownerRef: mainContentRef }
+        ? { mode: "owned", ownerRef: mainContentRef, coveredTop }
         : { mode: "disabled" },
-    [mainContentRef],
+    [mainContentRef, coveredTop],
   );
   useAcknowledgeAgentSessionOutputAttentionOnOpen({
     organizationId,
@@ -458,6 +460,7 @@ export const AgenticAgentSessionPage = ({
                     }}
                     preferredMachineId={startingValidation.machineId}
                     session={null}
+                    sourceProposalId={sourceProposalId ?? undefined}
                     onStarted={(session) => {
                       setStartingValidation(null);
                       navigate(
@@ -504,6 +507,7 @@ export const AgenticAgentSessionPage = ({
                           ReasoningEffort | undefined
                       }
                       machineId={sessionMachineId ?? undefined}
+                      sourceProposalId={sourceProposalId ?? undefined}
                       initialPromptDraft={pendingInitialPromptDraft}
                       initialPromptAttachments={pendingInitialPromptAttachments}
                       onInitialPromptAccepted={onInitialPromptAccepted}

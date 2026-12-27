@@ -185,6 +185,8 @@ interface CodingSessionProps {
    * Omit for single-machine setups.
    */
   machineId?: string;
+  /** The approved proposal this session is started from, which then links to it. */
+  sourceProposalId?: string;
   /**
    * Launch kickoff carried over from the wizard's Submit Prompt click in
    * step 3. A string (possibly empty) means the parent is asking us to
@@ -265,6 +267,7 @@ const CodingSessionActive = memo(
     reasoningEffort,
     fastMode,
     machineId,
+    sourceProposalId,
     launch,
     conversationId,
     nodeDecisionWorkflowName,
@@ -275,6 +278,24 @@ const CodingSessionActive = memo(
     scrollPolicy,
     taskContextStickyTop = 0,
   }: CodingSessionActiveProps) => {
+    // State, not a ref: the conversation still measures the card while leaving.
+    const [taskContextCard, setTaskContextCard] = useState<HTMLElement | null>(
+      null,
+    );
+    const conversationScrollPolicy = useMemo<
+      ConversationScrollPolicy | undefined
+    >(
+      () =>
+        scrollPolicy?.mode === "owned"
+          ? {
+              ...scrollPolicy,
+              coveredTop: () =>
+                (scrollPolicy.coveredTop?.() ?? 0) +
+                (taskContextCard?.offsetHeight ?? 0),
+            }
+          : scrollPolicy,
+      [scrollPolicy, taskContextCard],
+    );
     const { startAgentSessions } = useProjectAccess();
     const agentSessionId = agentSession.id;
     const latestProviderSessionId = useLatestProviderSessionId(
@@ -612,6 +633,7 @@ const CodingSessionActive = memo(
         : {}),
       deferInitialDispatch: true,
       ...(machineId ? { machineId } : {}),
+      ...(sourceProposalId ? { sourceProposalId } : {}),
       ...(launchWorktree ? { worktree: launchWorktree } : {}),
       ...(configV2?.servicePlaceChoices?.length
         ? { servicePlaceChoices: configV2.servicePlaceChoices }
@@ -935,6 +957,7 @@ const CodingSessionActive = memo(
             <LocalRuntimeUnavailableAlert error={combinedError} />
             {taskData ? (
               <Box
+                ref={setTaskContextCard}
                 data-testid="coding-session-task-context"
                 sx={{
                   position: "sticky",
@@ -975,7 +998,7 @@ const CodingSessionActive = memo(
                 planId={launchPlanId ?? undefined}
                 stepId={launchStepId ?? undefined}
                 hideComposer
-                scrollPolicy={scrollPolicy}
+                scrollPolicy={conversationScrollPolicy}
                 agentSessionMetadata={sessionMetadata}
                 attachedAgent={attachedAgent}
               />
@@ -1035,6 +1058,7 @@ const CodingSessionActive = memo(
         >
           {taskData ? (
             <Box
+              ref={setTaskContextCard}
               data-testid="coding-session-task-context"
               sx={{
                 position: "sticky",
@@ -1160,7 +1184,7 @@ const CodingSessionActive = memo(
               onStopRun={lifecycle.stopRun}
               stoppingRun={lifecycle.stoppingRun}
               onProposalsAccepted={handleProposalsAccepted}
-              scrollPolicy={scrollPolicy}
+              scrollPolicy={conversationScrollPolicy}
               agentSessionMetadata={sessionMetadata}
               fileReferenceScope={
                 taskData
