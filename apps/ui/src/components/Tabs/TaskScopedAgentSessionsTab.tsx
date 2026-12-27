@@ -2,20 +2,12 @@ import type { TaskResponseDto } from "@hey-hey/contracts/api";
 import type { ContextRelatedEntityDto } from "@hey-hey/contracts/api";
 import { AgentSessionType, EntityType } from "@hey-hey/contracts/api";
 import {
-  useAgentSessions,
-  useCreateAgentSession,
-} from "@hey-hey/ui-common/data";
+  StartItemSessionDialogs,
+  useStartItemSession,
+} from "@hey-hey/ui-common/components";
+import { useAgentSessions } from "@hey-hey/ui-common/data";
 import React, { useCallback, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { TaskScopedAgentSessionsTabView } from "./TaskScopedAgentSessionsTabView";
-import { toOpenApiProjectId } from "@hey-hey/ui-common/clients";
-import {
-  cancelTaskSessionLaunch,
-  continueTaskSessionLaunch,
-  startTaskSessionLaunch,
-  type TaskSessionLaunchState,
-} from "./taskCodingSessionLaunchPreflight";
 
 interface TaskScopedAgentSessionsTabProps {
   organizationId: string;
@@ -51,17 +43,8 @@ export const TaskScopedAgentSessionsTab: React.FC<
   buildSessionPath,
   onTaskStatusChange,
 }) => {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState("");
   const [sortBy, setSortBy] = useState("created-desc");
-  const [isCreatingNew, setIsCreatingNew] = useState(false);
-  const [isUpdatingTaskStatus, setIsUpdatingTaskStatus] = useState(false);
-  const [launchState, setLaunchState] = useState<TaskSessionLaunchState>({
-    kind: "idle",
-  });
-  const [error, setError] = useState<string | null>(null);
-
   const { agentSessions, isLoading, remove } = useAgentSessions(
     organizationId,
     projectId,
@@ -72,7 +55,17 @@ export const TaskScopedAgentSessionsTab: React.FC<
       enabled: sessionList === undefined,
     },
   );
-  const createAgentSessionMutation = useCreateAgentSession();
+  const { start, isCreating, isActivating, error, dialogs } =
+    useStartItemSession({
+      organizationId,
+      projectId,
+      itemId: taskId,
+      itemName: taskName,
+      buildSessionPath,
+      onActivate: onTaskStatusChange
+        ? () => onTaskStatusChange("ACTIVE")
+        : undefined,
+    });
 
   const isLoadingState = isLoading || loading;
 
@@ -139,155 +132,32 @@ export const TaskScopedAgentSessionsTab: React.FC<
     return filtered;
   }, [agentSessions, searchTerm, sortBy]);
 
-  const navigateToSession = useCallback(
-    (agentSessionId: string): void => {
-      navigate(buildSessionPath(agentSessionId));
-    },
-    [buildSessionPath, navigate],
-  );
-
-  const handleCreateNewSession = useCallback(async (): Promise<void> => {
-    if (!organizationId || !projectId || !taskId) {
-      return;
-    }
-
-    setIsCreatingNew(true);
-    setError(null);
-    try {
-      const session = await createAgentSessionMutation.mutate({
-        organizationId,
-        agentSession: {
-          projectId: toOpenApiProjectId(projectId),
-          sessionDate: new Date().toISOString(),
-          title: taskName || undefined,
-          entityType: EntityType.Task,
-          entityId: taskId,
-          type: AgentSessionType.Coding,
-        },
-      });
-      navigateToSession(session.id);
-    } catch (createError) {
-      setError(
-        createError instanceof Error
-          ? createError.message
-          : t(
-              "codingSessions.errorStartSession",
-              "Failed to start coding session.",
-            ),
-      );
-    } finally {
-      setIsCreatingNew(false);
-      setLaunchState(cancelTaskSessionLaunch());
-    }
-  }, [
-    createAgentSessionMutation,
-    navigateToSession,
-    organizationId,
-    projectId,
-    taskId,
-    taskName,
-    t,
-  ]);
-
-  const applyLaunchState = useCallback(
-    (nextState: TaskSessionLaunchState): void => {
-      setLaunchState(nextState);
-      if (nextState.kind === "creating") {
-        void handleCreateNewSession();
-      }
-    },
-    [handleCreateNewSession],
-  );
-
-  const taskNeedsActivation =
-    taskStatus === "BACKLOG" && Boolean(onTaskStatusChange);
-
-  const handleStartNewSessionClick = useCallback((): void => {
-    setError(null);
-    applyLaunchState(
-      startTaskSessionLaunch({
-        relatedEntities,
-        taskNeedsActivation,
-        taskType,
-      }),
-    );
-  }, [applyLaunchState, relatedEntities, taskNeedsActivation, taskType]);
-
-  const handleContinueDependencyWarning = useCallback((): void => {
-    applyLaunchState(
-      continueTaskSessionLaunch(launchState, taskNeedsActivation),
-    );
-  }, [applyLaunchState, launchState, taskNeedsActivation]);
-
-  const handleCancelDependencyWarning = useCallback((): void => {
-    setLaunchState(cancelTaskSessionLaunch());
-  }, []);
-
-  const handleConfirmBacklogDialog = useCallback((): void => {
-    void (async () => {
-      if (!onTaskStatusChange) {
-        setLaunchState({ kind: "creating" });
-        await handleCreateNewSession();
-        return;
-      }
-
-      setIsUpdatingTaskStatus(true);
-      setError(null);
-
-      try {
-        await onTaskStatusChange("ACTIVE");
-        setLaunchState({ kind: "creating" });
-        await handleCreateNewSession();
-      } catch (statusError) {
-        setError(
-          statusError instanceof Error
-            ? statusError.message
-            : t(
-                "codingSessions.errorUpdateTaskStatus",
-                "Failed to update task status.",
-              ),
-        );
-      } finally {
-        setIsUpdatingTaskStatus(false);
-      }
-    })();
-  }, [handleCreateNewSession, onTaskStatusChange, t]);
-
-  const handleCancelBacklogDialog = useCallback((): void => {
-    if (!isUpdatingTaskStatus) {
-      setLaunchState(cancelTaskSessionLaunch());
-    }
-  }, [isUpdatingTaskStatus]);
-
-  const unfinishedDependencies =
-    launchState.kind === "dependencyWarning" ? launchState.dependencies : [];
+  const handleStartNewSession = (): void =>
+    start({ type: taskType, status: taskStatus, relatedEntities });
 
   return (
-    <TaskScopedAgentSessionsTabView
-      organizationId={organizationId}
-      projectId={projectId}
-      taskId={taskId}
-      sessionList={sessionList}
-      sessions={filteredAndSortedSessions}
-      isLoading={isLoadingState}
-      emptyMessage={emptyMessage}
-      searchTerm={searchTerm}
-      onSearchTermChange={setSearchTerm}
-      sortBy={sortBy}
-      onSortByChange={setSortBy}
-      enableFilters={enableFilters}
-      isCreatingNew={isCreatingNew || launchState.kind === "creating"}
-      isUpdatingTaskStatus={isUpdatingTaskStatus}
-      unfinishedDependencies={unfinishedDependencies}
-      isBacklogDialogOpen={launchState.kind === "inactiveTaskCheck"}
-      error={error}
-      onStartNewSession={handleStartNewSessionClick}
-      onContinueDependencyWarning={handleContinueDependencyWarning}
-      onCancelDependencyWarning={handleCancelDependencyWarning}
-      onConfirmBacklogDialog={handleConfirmBacklogDialog}
-      onCancelBacklogDialog={handleCancelBacklogDialog}
-      buildSessionPath={buildSessionPath}
-      onDeleteSession={handleDelete}
-    />
+    <>
+      <TaskScopedAgentSessionsTabView
+        organizationId={organizationId}
+        projectId={projectId}
+        taskId={taskId}
+        sessionList={sessionList}
+        sessions={filteredAndSortedSessions}
+        isLoading={isLoadingState}
+        emptyMessage={emptyMessage}
+        searchTerm={searchTerm}
+        onSearchTermChange={setSearchTerm}
+        sortBy={sortBy}
+        onSortByChange={setSortBy}
+        enableFilters={enableFilters}
+        isCreatingNew={isCreating}
+        isUpdatingTaskStatus={isActivating}
+        error={error}
+        onStartNewSession={handleStartNewSession}
+        buildSessionPath={buildSessionPath}
+        onDeleteSession={handleDelete}
+      />
+      <StartItemSessionDialogs {...dialogs} />
+    </>
   );
 };

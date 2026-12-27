@@ -12,8 +12,11 @@ import {
   type AgentSessionConfigEntityConversationV1,
   type RunCreatePayloadEntityConversation,
   type RunCreatePayloadExternalRecordAgent,
+  type StartRunSourceCard,
+  type TestProposalSourceCard,
 } from "../../api";
 import { refreshConversation } from "../../data/graphql/conversationCache";
+import { useProposalStartUpdates } from "../../data/hooks/useProposalStart";
 import { useCreateAgentSession } from "../../data/hooks/useCreateAgentSession";
 import { useCreateAgentSessionConversation } from "../../data/hooks/useCreateAgentSessionConversation";
 import { toOpenApiProjectId } from "../../clients/contractIdentifierAdapters";
@@ -22,7 +25,6 @@ import { usePathService } from "../../contexts";
 import { getErrorMessage } from "../../utils/errorUtils";
 import { getWorkflowAboutTypeForEntityType } from "../../utils/agentSessionUtils";
 import { buildRunEntityReference } from "../AgentSession/runEntityReference";
-import type { ConversationSourceCard } from "../AgentSession/operations/launchAgentSession";
 import type { LineageContext } from "./types";
 import {
   worktreeFor,
@@ -66,7 +68,7 @@ export interface EntityConversationLaunchError {
 export interface EntityConversationLaunchInput extends GraphConversationLaunchInput {
   context: LineageContext;
   /** The card the session is started from, which then shows it. */
-  sourceCard?: ConversationSourceCard;
+  sourceCard?: Exclude<StartRunSourceCard, TestProposalSourceCard>;
 }
 
 export const useEntityConversationLauncher = ({
@@ -76,6 +78,10 @@ export const useEntityConversationLauncher = ({
   const apolloClient = useApolloClient();
   const navigate = useNavigate();
   const pathService = usePathService();
+  const proposalStart = useProposalStartUpdates(
+    organizationId,
+    "PROPOSAL_SESSION",
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<EntityConversationLaunchError | null>(
     null,
@@ -329,6 +335,9 @@ export const useEntityConversationLauncher = ({
           startRunResult.state !== "succeeded" &&
           startRunResult.state !== "accepted"
         ) {
+          if (sourceCard?.kind === "PROPOSAL_SESSION") {
+            void proposalStart.refresh(sourceCard.proposalId);
+          }
           setError({
             code:
               startRunResult.state === "cancelled"
@@ -342,7 +351,9 @@ export const useEntityConversationLauncher = ({
           return false;
         }
 
-        if (sourceCard) {
+        if (sourceCard?.kind === "PROPOSAL_SESSION") {
+          await proposalStart.markStarted(sourceCard.proposalId, session.id);
+        } else if (sourceCard) {
           void refreshConversation(apolloClient, sourceCard.conversationId);
         }
 
@@ -357,6 +368,9 @@ export const useEntityConversationLauncher = ({
         );
         return true;
       } catch (err) {
+        if (sourceCard?.kind === "PROPOSAL_SESSION") {
+          void proposalStart.refresh(sourceCard.proposalId);
+        }
         setError({
           code: null,
           message: getErrorMessage(err, "Failed to start entity conversation."),
@@ -373,6 +387,7 @@ export const useEntityConversationLauncher = ({
       organizationId,
       pathService,
       projectId,
+      proposalStart,
     ],
   );
 

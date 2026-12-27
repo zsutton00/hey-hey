@@ -176,6 +176,28 @@ describe("useAgentRunLifecycle.sendUserMessage (centralized run-exists decision)
     expect(apiClient.postMessage).not.toHaveBeenCalled();
   });
 
+  it("sends the source proposal with the start only, never with a later reply", async () => {
+    const { result } = renderHook(() =>
+      useAgentRunLifecycle(
+        baseInput(buildApiClient(), { sourceProposalId: "proposal-1" }),
+      ),
+    );
+
+    await act(async () => {
+      await result.current.sendUserMessage("hello");
+    });
+    await act(async () => {
+      await result.current.sendUserMessage("again");
+    });
+
+    expect(startRunOk).toHaveBeenCalledTimes(1);
+    expect(startRunOk.mock.calls[0]![0].sourceCard).toEqual({
+      kind: "PROPOSAL_SESSION",
+      proposalId: "proposal-1",
+    });
+    expect(submitMessageMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not fire a start-run on open for a deferred (runless) launch", async () => {
     const apiClient = buildApiClient();
     renderHook(() => useAgentRunLifecycle(baseInput(apiClient)));

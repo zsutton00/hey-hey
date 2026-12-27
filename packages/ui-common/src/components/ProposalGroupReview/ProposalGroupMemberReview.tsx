@@ -51,7 +51,8 @@ import {
   UpdateProposal,
 } from "../ProposalDispatchers";
 import { ProposalTitle } from "../ProposalDispatchers/ProposalTitle";
-import { TestProposalRun } from "../ProposalDispatchers/TestProposalRun";
+import { ApprovedItemNextStep } from "../ProposalDispatchers/ApprovedItemNextStep";
+import { getCreatedItem } from "../ProposalDispatchers/createdItem";
 import { updateProposalTitleLinkSx } from "../ProposalDispatchers/updateProposalTitleLinkSx";
 import {
   resolveProposalTaskType,
@@ -60,7 +61,6 @@ import {
 import { getProposalRenderOverrides } from "../ProposalDispatchers/proposalRenderOverrides";
 import { ProposalFailureDiagnostic } from "../ProposalDispatchers/ProposalFailureDiagnostic";
 import { FutureApplyFooter } from "../ProposalDispatchers/FutureApplyFooter";
-import { BUILT_IN_TEST_TYPE_KEY } from "../../utils/testItem";
 import { useProjectAccess } from "../ProjectAccess";
 
 export interface ProposalGroupMemberReviewProps {
@@ -587,6 +587,26 @@ export const MemberDecisionControls: React.FC<{
   );
 };
 
+/** The next step for the item an applied member created; the group's own status already says it was applied. */
+export const MemberNextStep: React.FC<{
+  member: ProposalGroupMemberSnapshot;
+}> = ({ member: { proposal, executionState } }) => {
+  const created =
+    executionState === ProposalGroupMemberExecutionState.Applied
+      ? getCreatedItem(proposal, proposal.targetEntityId)
+      : null;
+
+  return created ? (
+    <Box>
+      <ApprovedItemNextStep
+        proposal={proposal}
+        created={created}
+        fallback={null}
+      />
+    </Box>
+  ) : null;
+};
+
 export const ProposalGroupMemberReview: React.FC<
   ProposalGroupMemberReviewProps
 > = ({
@@ -635,13 +655,6 @@ export const ProposalGroupMemberReview: React.FC<
   const isFuture = effectiveProposal.action === ProposalAction.VersionedUpdate;
   const approvedFuture =
     isFuture && effectiveProposal.status === ProposalStatus.Approved;
-
-  const createdTest =
-    proposal.action === ProposalAction.Create &&
-    proposal.targetEntityType === TargetEntityType.Task &&
-    member.executionState === ProposalGroupMemberExecutionState.Applied &&
-    resolveProposalTaskType(member.proposal, undefined) ===
-      BUILT_IN_TEST_TYPE_KEY;
 
   const card = (
     <Paper
@@ -692,15 +705,7 @@ export const ProposalGroupMemberReview: React.FC<
             }
           />
         ) : null}
-        {createdTest ? (
-          <Box>
-            <TestProposalRun
-              proposal={member.proposal}
-              testId={member.proposal.targetEntityId}
-              fallback={null}
-            />
-          </Box>
-        ) : null}
+        <MemberNextStep member={member} />
         <MemberDecisionControls
           member={member}
           decision={decision}

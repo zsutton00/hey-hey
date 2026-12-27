@@ -42,6 +42,8 @@ export interface StartValidationDialogProps {
   preferredMachineId: string | null;
   /** A validation session that never started, to continue instead of creating one. */
   session: AgentSessionDto | null;
+  /** The approved proposal the session is started from, which then links to it. */
+  sourceProposalId?: string;
   /** Called once the session has started; a failed start never calls it. */
   onStarted: (session: AgentSessionDto) => void;
   onClose: () => void;
@@ -63,6 +65,7 @@ export const StartValidationDialog = ({
   target,
   preferredMachineId,
   session,
+  sourceProposalId,
   onStarted,
   onClose,
 }: StartValidationDialogProps) => {
@@ -71,6 +74,7 @@ export const StartValidationDialog = ({
   const { launch, isPending, error, preparedSession } = useValidationLauncher({
     organizationId,
     projectId,
+    sourceProposalId,
     onStarted,
   });
 

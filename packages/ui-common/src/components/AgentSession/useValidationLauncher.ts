@@ -19,6 +19,8 @@ import {
   agentSessionQueryOptions,
   invalidateAgentSessionDetail,
 } from "../../data/collections/agentSessions";
+import { toOpenApiProposalId } from "../../clients/contractIdentifierAdapters";
+import { useProposalStartUpdates } from "../../data/hooks/useProposalStart";
 import { log } from "../../utils/logger";
 import { supportsFastMode } from "./capabilityCatalog";
 import type {
@@ -116,6 +118,7 @@ const buildLaunchBinding = (
   projectId: string,
   target: ValidationTarget,
   { provider, model, reasoningEffort, fastMode = false }: SurfaceSelection,
+  sourceProposalId: string | undefined,
 ): AgentSessionLaunchBinding => {
   const { scope, entityId } = target;
   const title = target.title ?? buildDefaultTitle(scope);
@@ -144,6 +147,14 @@ const buildLaunchBinding = (
       ...speed,
       config,
     },
+    ...(sourceProposalId
+      ? {
+          sourceCard: {
+            kind: "PROPOSAL_SESSION",
+            proposalId: toOpenApiProposalId(sourceProposalId),
+          },
+        }
+      : {}),
     conversation: {
       kind: "new",
       body: { workflowType: WorkflowName.AgentSession, title },
@@ -162,10 +173,13 @@ const buildLaunchBinding = (
 export const useValidationLauncher = ({
   organizationId,
   projectId,
+  sourceProposalId,
   onStarted,
 }: {
   organizationId: string;
   projectId: string;
+  /** The approved proposal the session is started from, which then links to it. */
+  sourceProposalId?: string;
   /** Called once the session has started; a failed start never calls it. */
   onStarted: (session: AgentSessionDto) => void;
 }): UseValidationLauncherResult => {
@@ -173,6 +187,10 @@ export const useValidationLauncher = ({
   const queryClient = useQueryClient();
   const graphqlClient = useApolloClient();
   const launcher = useLaunchAgentSession();
+  const proposalStart = useProposalStartUpdates(
+    organizationId,
+    "PROPOSAL_SESSION",
+  );
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -206,11 +224,17 @@ export const useValidationLauncher = ({
           result.session.id,
         );
       }
+      if (sourceProposalId) {
+        void proposalStart.refresh(sourceProposalId);
+      }
       setError(result.error);
       return;
     }
 
     const { session, conversationId } = result;
+    if (sourceProposalId) {
+      await proposalStart.markStarted(sourceProposalId, session.id);
+    }
     reconcileAcceptedAgentLaunch(queryClient, graphqlClient, {
       organizationId,
       projectId,
@@ -256,7 +280,13 @@ export const useValidationLauncher = ({
         earlier ??
         (await launcher.launch(
           { machineId, prompt: "", ...(session ? { session } : {}) },
-          buildLaunchBinding(organizationId, projectId, target, selection),
+          buildLaunchBinding(
+            organizationId,
+            projectId,
+            target,
+            selection,
+            sourceProposalId,
+          ),
         ));
       await finish(result, logContext);
     } catch (cause) {
@@ -265,6 +295,9 @@ export const useValidationLauncher = ({
         ...logContext,
         error: reason,
       });
+      if (sourceProposalId) {
+        void proposalStart.refresh(sourceProposalId);
+      }
       setError(`${t("startValidation.startFailed")} ${reason}`);
     } finally {
       pending.current = false;

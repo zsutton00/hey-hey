@@ -3,6 +3,7 @@ import type {
   TestItemCitation,
   TestRequirementCitation,
 } from "../api";
+import { isBuiltInSource } from "./builtInTypes";
 
 /** The canonical key of the built-in Test type. */
 export const BUILT_IN_TEST_TYPE_KEY = "TEST" as const;
@@ -16,8 +17,7 @@ export const isBuiltInTestType = (
   typeKey: string | undefined,
   effectiveSource: string | undefined,
 ): boolean =>
-  typeKey === BUILT_IN_TEST_TYPE_KEY &&
-  (effectiveSource === "CANONICAL" || effectiveSource === "CANONICAL_OVERRIDE");
+  typeKey === BUILT_IN_TEST_TYPE_KEY && isBuiltInSource(effectiveSource);
 export const TEST_REQUIREMENT_CITATIONS_SCHEMA_REF =
   "#/components/schemas/TestRequirementCitations" as const;
 

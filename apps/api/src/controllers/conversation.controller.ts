@@ -92,7 +92,10 @@ import {
 } from '@hey-hey/contracts/api/models';
 import { AgentSessionService } from '../services/agent-session.service';
 import { EvalRunService } from '../services/eval-runs/eval-run.service';
-import { SuggestionDecisionService } from '../services/suggestion-decision.service';
+import {
+  isProposalSourceCard,
+  SuggestionDecisionService,
+} from '../services/suggestion-decision.service';
 import { ProposalAgentFixService } from '../services/proposal/proposal-agent-fix.service';
 import { ProjectReportLaunchService } from '../services/project-reports/project-report-launch.service';
 import {
@@ -1164,7 +1167,7 @@ export class ConversationController implements IConversationControllerSpec {
 
     const { sourceCard } = requestDto;
 
-    if (sourceCard?.kind === 'TEST_PROPOSAL_RUN') {
+    if (sourceCard && isProposalSourceCard(sourceCard)) {
       const found = await this.suggestionDecisionService.isProposalInProject(
         organizationId,
         projectId,
@@ -1179,6 +1182,7 @@ export class ConversationController implements IConversationControllerSpec {
             organizationId,
             projectId,
             conversationId,
+            kind: sourceCard.kind,
             proposalId: sourceCard.proposalId,
           },
         );

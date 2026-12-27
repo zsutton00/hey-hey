@@ -15,6 +15,16 @@ vi.mock("../../../clients/serviceClients", () => ({
   proposalsClient: {
     getProposal: vi.fn(),
   },
+  suggestionsClient: {
+    getSuggestionDecision: async () => ({
+      data: { data: { accepted: null, metadata: null } },
+    }),
+  },
+  unifiedApiClient: {
+    getDesignDoc: async () => ({
+      data: { data: { id: "doc-target-1", name: "Applied Doc" } },
+    }),
+  },
 }));
 
 vi.mock("../../shared/MarkdownRenderer", () => ({
@@ -28,7 +38,7 @@ const PROJ_ID = "proj-1";
 const TARGET_ID = "doc-target-1";
 
 function makeProposal(
-  updates: CreateDesignDocDto
+  updates: CreateDesignDocDto,
 ): ProposalResponseDto & { updates: CreateDesignDocDto } {
   return {
     id: "proposal-1",
@@ -65,7 +75,7 @@ describe("DesignDocCreateRenderer", () => {
           status={{ state: "pending" }}
           onApply={() => {}}
         />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     expect(screen.getByText("My New Doc")).toBeInTheDocument();
@@ -89,7 +99,7 @@ describe("DesignDocCreateRenderer", () => {
           status={{ state: "pending" }}
           onApply={() => {}}
         />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     const rendered = screen
@@ -119,14 +129,14 @@ describe("DesignDocCreateRenderer", () => {
           status={{ state: "pending" }}
           onApply={() => {}}
         />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     expect(screen.getByText("Empty Doc")).toBeInTheDocument();
     expect(screen.queryAllByTestId("markdown")).toHaveLength(0);
   });
 
-  it("renders state indicator and target link when applied", () => {
+  it("renders the next step and target link when applied", async () => {
     const proposal = makeProposal({
       name: "Applied Doc",
       sections: [{ key: "context", order: 1, content: "Context body" }],
@@ -139,12 +149,14 @@ describe("DesignDocCreateRenderer", () => {
           status={{ state: "applied" }}
           onApply={() => {}}
         />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     const titleLink = screen.getByRole("link", { name: "Applied Doc" });
     expect(titleLink).toBeInTheDocument();
     expect(titleLink.getAttribute("href")).toContain(TARGET_ID);
-    expect(screen.getByText("Created")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("proposal-start-conversation"),
+    ).toBeInTheDocument();
   });
 });

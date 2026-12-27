@@ -203,7 +203,9 @@ describe("starting a validation", () => {
 
   it("stays open with the reason when the computer does not answer, then starts once on retry", async () => {
     platform.reachable = false;
-    const { user, onStarted } = renderDialog();
+    const { user, onStarted } = renderDialog({
+      sourceProposalId: "proposal-1",
+    });
 
     expect(
       await screen.findByTestId("start-validation-error"),
@@ -216,6 +218,10 @@ describe("starting a validation", () => {
     await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
     expect(platform.created).toHaveLength(1);
     expect(platform.starts).toHaveLength(1);
+    expect(platform.starts[0]!.sourceCard).toEqual({
+      kind: "PROPOSAL_SESSION",
+      proposalId: "proposal-1",
+    });
   });
 });
 

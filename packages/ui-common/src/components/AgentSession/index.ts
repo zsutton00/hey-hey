@@ -38,6 +38,8 @@ export * from "./runtime/RunBrowserContext";
 export * from "./ValidationSession";
 export * from "./useValidationLauncher";
 export * from "./StartValidationDialog";
+export * from "./StartItemSessionDialogs";
+export * from "./useStartItemSession";
 export * from "./CompleteSessionPanel";
 export * from "./LoadingPanel";
 export * from "./LocalRuntimeUnavailableAlert";

@@ -172,11 +172,26 @@ beforeEach(() => {
     http.get("*/api/v1/organizations/org/members", () =>
       HttpResponse.json({ data: [] }),
     ),
+    http.get(
+      "*/api/v1/organizations/org/suggestions/proposal_session/adoption",
+      () => HttpResponse.json({ data: { accepted: null, metadata: null } }),
+    ),
     http.post("*/graphql", async ({ request }) => {
       const { operationName, variables } = (await request.clone().json()) as {
         operationName: string;
         variables: { ids: string[] };
       };
+      // The card reads the new Plan to offer its next step.
+      if (operationName === "GetWorkItem") {
+        const { status, body } = answerWorkItemOperation(
+          [
+            { ...task("created-plan", "Deliver existing work"), type: "PLAN" },
+          ] as unknown as FakeWorkItem[],
+          operationName,
+          variables,
+        );
+        return HttpResponse.json(body as never, { status });
+      }
       if (operationName !== "GetWorkItems") {
         return;
       }
@@ -450,6 +465,9 @@ describe.each(["standalone", "detail"] as const)(
       expect(
         await screen.findByRole("link", { name: "Deliver existing work" }),
       ).toHaveAttribute("href", "/projects/project/plans/created-plan");
+      expect(
+        await screen.findByTestId("proposal-start-conversation"),
+      ).toBeInTheDocument();
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     });
   },

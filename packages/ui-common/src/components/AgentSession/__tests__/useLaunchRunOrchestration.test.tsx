@@ -1,4 +1,5 @@
 import React from "react";
+import { toOpenApiProposalId } from "../../../clients/contractIdentifierAdapters";
 import { renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -55,24 +56,27 @@ const renderLaunch = (
     organizationId?: string | null;
     workflowName?: WorkflowName;
     queryClient?: QueryClient;
-  } = {}
+  } = {},
 ) => {
   const apiClient = overrides.apiClient;
   const queryClient = overrides.queryClient ?? new QueryClient();
-  const { result } = renderHook(() =>
-    useLaunchRunOrchestration({
-      organizationId: overrides.organizationId ?? "org-1",
-      ...(apiClient ? { apiClient } : {}),
-      projectId: overrides.projectId ?? "proj-1",
-      agentSessionId: overrides.agentSessionId ?? "as-1",
-      conversationId: overrides.conversationId ?? "conv-1",
-      workflowName: overrides.workflowName ?? WorkflowName.FeatureSync,
-    }),
+  const { result } = renderHook(
+    () =>
+      useLaunchRunOrchestration({
+        organizationId: overrides.organizationId ?? "org-1",
+        ...(apiClient ? { apiClient } : {}),
+        projectId: overrides.projectId ?? "proj-1",
+        agentSessionId: overrides.agentSessionId ?? "as-1",
+        conversationId: overrides.conversationId ?? "conv-1",
+        workflowName: overrides.workflowName ?? WorkflowName.FeatureSync,
+      }),
     {
       wrapper: ({ children }: { children: React.ReactNode }) => (
-        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
       ),
-    }
+    },
   );
   return { launch: result.current };
 };
@@ -146,18 +150,29 @@ describe("useLaunchRunOrchestration.startRun (platform start-run)", () => {
           launchServiceId: "svc-1",
           contextMetadata: expect.objectContaining({ agentSessionId: "as-1" }),
         }),
-      })
+      }),
     );
   });
 
-  it("preserves supplied file references in the launch operation intent", async () => {
+  it("preserves supplied file references and the source card in the launch operation intent", async () => {
     const { apiClient } = buildPlatformClient();
     const { launch } = renderLaunch({ apiClient });
-    const attachments = [{ attachmentId: "11111111-1111-4111-8111-111111111111", fileName: "notes.md" }];
-    await launch.startRun({ ...buildStartRunInput(), attachments });
-    expect(startSessionMock).toHaveBeenCalledWith(expect.objectContaining({
-      intent: expect.objectContaining({ attachments }),
-    }));
+    const attachments = [
+      {
+        attachmentId: "11111111-1111-4111-8111-111111111111",
+        fileName: "notes.md",
+      },
+    ];
+    const sourceCard = {
+      kind: "PROPOSAL_SESSION" as const,
+      proposalId: toOpenApiProposalId("proposal-1"),
+    };
+    await launch.startRun({ ...buildStartRunInput(), attachments, sourceCard });
+    expect(startSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: expect.objectContaining({ attachments, sourceCard }),
+      }),
+    );
   });
 
   it("forwards the exact entity-scoped workflow materialization request", async () => {
@@ -207,7 +222,7 @@ describe("useLaunchRunOrchestration.startRun (platform start-run)", () => {
       launchServiceId: "svc-1",
     });
     expect(startSessionMock.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ agentSessionId: "as-1" })
+      expect.objectContaining({ agentSessionId: "as-1" }),
     );
     expect(startSessionMock.mock.calls[0][0]).not.toHaveProperty("machineId");
   });
@@ -390,7 +405,7 @@ describe("useLaunchRunOrchestration.startRun (platform start-run)", () => {
     expect(startSessionMock.mock.calls[0][0].intent.fastMode).toBe(true);
     expect(startSessionMock.mock.calls[1][0].intent.fastMode).toBe(false);
     expect(startSessionMock.mock.calls[2][0].intent).not.toHaveProperty(
-      "fastMode"
+      "fastMode",
     );
   });
 
@@ -490,7 +505,7 @@ describe("useLaunchRunOrchestration.submitNodeDecision (workflow answers)", () =
     const out = await launch.submitNodeDecision(
       "run-1",
       "APPROVED",
-      userMessageData
+      userMessageData,
     );
 
     expect(out).toEqual({ ok: true });
@@ -505,7 +520,7 @@ describe("useLaunchRunOrchestration.submitNodeDecision (workflow answers)", () =
         parentMessageId: "message-1",
         action: "APPROVED",
         payload: userMessageData,
-      })
+      }),
     );
   });
 
@@ -521,7 +536,7 @@ describe("useLaunchRunOrchestration.submitNodeDecision (workflow answers)", () =
         workflowAnswerNodeId: "node-2",
         workflowAnswerParentMessageId: "message-2",
       },
-      "please tweak the second stage"
+      "please tweak the second stage",
     );
 
     expect(out).toEqual({ ok: true });
@@ -536,7 +551,7 @@ describe("useLaunchRunOrchestration.submitNodeDecision (workflow answers)", () =
           workflowAnswerParentMessageId: "message-2",
         },
         evidence: { comment: "please tweak the second stage" },
-      })
+      }),
     );
   });
 
@@ -551,18 +566,18 @@ describe("useLaunchRunOrchestration.submitNodeDecision (workflow answers)", () =
         workflowAnswerNodeId: "node-3",
         workflowAnswerParentMessageId: "message-3",
       },
-      ""
+      "",
     );
 
     expect(
-      submitControllerAuthorizedWorkflowAnswerMock.mock.calls[0]![0]
+      submitControllerAuthorizedWorkflowAnswerMock.mock.calls[0]![0],
     ).not.toHaveProperty("evidence");
   });
 
   it("returns ok:false with the error message when workflow answer submission throws", async () => {
     const { apiClient } = buildPlatformClient();
     submitControllerAuthorizedWorkflowAnswerMock.mockRejectedValueOnce(
-      new Error("boom")
+      new Error("boom"),
     );
     const { launch } = renderLaunch({ apiClient });
 

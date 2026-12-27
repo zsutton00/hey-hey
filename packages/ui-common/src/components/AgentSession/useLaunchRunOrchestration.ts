@@ -15,6 +15,7 @@ import {
   type RunContextMetadata,
   type RunCreatePayload,
   type RunAttachmentReference,
+  type StartRunSourceCard,
   type WorkflowName,
 } from "../../api/index";
 import type { BoundStartSessionInput } from "./operations/AgentOperationCoordinator";
@@ -144,6 +145,8 @@ interface StartRunInputCommon {
   servicePlaceChoices?: ServicePlaceChoice[];
   /** Pathless provider-owned Skill identity for the opening user message. */
   skillSelection?: AgentSkillSelection;
+  /** The card this session is started from; the platform records it there. */
+  sourceCard?: StartRunSourceCard;
 }
 
 /**
@@ -329,6 +332,7 @@ export const useLaunchRunOrchestration = ({
         ...(input.servicePlaceChoices?.length
           ? { servicePlaceChoices: input.servicePlaceChoices }
           : {}),
+        ...(input.sourceCard ? { sourceCard: input.sourceCard } : {}),
       };
 
       const result = await interactionAccess.interactions.startSession({

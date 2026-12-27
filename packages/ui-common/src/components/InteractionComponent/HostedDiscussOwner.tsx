@@ -8,6 +8,7 @@ import { EntityType } from "../../api";
 import {
   toOpenApiConversationId,
   toOpenApiMessageId,
+  toOpenApiProposalId,
 } from "../../clients/contractIdentifierAdapters";
 import type { DiscussOpeningRequest } from "../../contexts/types/persistentModalRequest";
 import { resolveDiscussSubjectType } from "./entityTypeRegistry";
@@ -31,6 +32,7 @@ export function HostedDiscussOwner({
     initialValue,
     contextPreview,
     uncertaintyCard,
+    sourceProposalId,
   } = request;
   const [goalContextError, setGoalContextError] = useState<{
     code: null;
@@ -159,6 +161,14 @@ export function HostedDiscussOwner({
               },
             }
           : {}),
+        ...(sourceProposalId
+          ? {
+              sourceCard: {
+                kind: "PROPOSAL_SESSION" as const,
+                proposalId: toOpenApiProposalId(sourceProposalId),
+              },
+            }
+          : {}),
       });
       if (ok) {
         onClose();
@@ -176,6 +186,7 @@ export function HostedDiscussOwner({
       workItem,
       onClose,
       uncertaintyCard,
+      sourceProposalId,
     ],
   );
 

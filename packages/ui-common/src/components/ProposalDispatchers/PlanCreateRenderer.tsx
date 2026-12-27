@@ -16,6 +16,7 @@ import {
   type ProposalItemStatus,
 } from "./types";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
@@ -180,6 +181,17 @@ export const PlanCreateRenderer: React.FC<{
             disabled={disabled}
             approvalProgress={approvalProgress}
             applyLabel="Approve plan document"
+            renderApplied={(completed) => (
+              <ApprovedItemNextStep
+                proposal={proposal}
+                created={
+                  planId
+                    ? { kind: "workItem", id: planId, typeKey: "PLAN" }
+                    : null
+                }
+                fallback={completed}
+              />
+            )}
           />
         </Box>
       )}

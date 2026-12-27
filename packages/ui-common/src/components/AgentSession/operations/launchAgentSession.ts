@@ -4,6 +4,7 @@ import type {
   ConversationStartRunRequestDtoProviderEnum,
   StartRunSourceCard,
   TestProposalSourceCard,
+  ProposalSessionSourceCard,
   CreateAgentSessionConversationDto,
   CreateAgentSessionConversationResponseDto,
   CreateAgentSessionDto,
@@ -34,7 +35,7 @@ import type {
 /** A source card shown in one conversation, which refreshes once it starts. */
 export type ConversationSourceCard = Exclude<
   StartRunSourceCard,
-  TestProposalSourceCard
+  TestProposalSourceCard | ProposalSessionSourceCard
 >;
 
 /**

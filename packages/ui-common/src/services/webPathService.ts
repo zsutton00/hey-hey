@@ -175,6 +175,14 @@ export interface PlanAgentSessionParams {
   agentSessionId: string;
 }
 
+export interface TaskAgentSessionParams {
+  projectId: string;
+  taskId: string;
+  agentSessionId: string;
+  /** The approved proposal the session is started from, which then links to it. */
+  sourceProposalId?: string;
+}
+
 export interface PlanDesignDocParams {
   projectId: string;
   planId: string;
@@ -339,6 +347,7 @@ export interface PathService {
   planStep(params: PlanStepParams): string;
   planTask(params: PlanTaskParams): string;
   planAgentSession(params: PlanAgentSessionParams): string;
+  taskAgentSession(params: TaskAgentSessionParams): string;
   planDesignDoc(params: PlanDesignDocParams): string;
   designDocAgentSession(params: DesignDocAgentSessionParams): string;
   generalAgentSession(params: GeneralAgentSessionParams): string;
@@ -597,6 +606,14 @@ const defaultPathService: PathService = {
 
   planAgentSession(params: PlanAgentSessionParams): string {
     return `/projects/${params.projectId}/plans/${params.planId}/stages/${params.stageId}/steps/${params.stepId}/agent-sessions/${params.agentSessionId}`;
+  },
+
+  taskAgentSession(params: TaskAgentSessionParams): string {
+    const searchParams = new URLSearchParams();
+    if (params.sourceProposalId) {
+      searchParams.set("sourceProposalId", params.sourceProposalId);
+    }
+    return `/projects/${params.projectId}/tasks/${params.taskId}/agent-sessions/${params.agentSessionId}${buildQueryString(searchParams)}`;
   },
 
   planDesignDoc(params: PlanDesignDocParams): string {
@@ -1033,6 +1050,13 @@ export class WebPathService {
    */
   static planAgentSession(params: PlanAgentSessionParams): string {
     return getPathService().planAgentSession(params);
+  }
+
+  /**
+   * Generate agent-session path scoped to a task.
+   */
+  static taskAgentSession(params: TaskAgentSessionParams): string {
+    return getPathService().taskAgentSession(params);
   }
 
   /**
