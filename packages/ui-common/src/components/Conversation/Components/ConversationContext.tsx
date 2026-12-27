@@ -110,6 +110,9 @@ interface ConversationContextValue {
   /** The message awaiting a reply through its form or the composer. */
   responseTargetMessageId: string | undefined;
   initialScrollReady: boolean;
+  /** New messages arrived while the reader was away and are still out of view. */
+  hasNewMessagesBelow: boolean;
+  showNewMessages: () => void;
   hasOlderMessages: boolean;
   isLoadingOlderMessages: boolean;
   olderMessagesError: Error | null;
@@ -752,12 +755,18 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       RUNNING_TURN_STATES.includes(agentSessionCurrentState),
   });
 
-  const { handleStepClick, loadOlderMessages, initialScrollReady } =
-    useConversationScrolling({
-      scrollPolicy,
-      conversationTimeline,
-      conversationId: activeConversation?.id ?? null,
-    });
+  const {
+    handleStepClick,
+    loadOlderMessages,
+    initialScrollReady,
+    hasNewMessagesBelow,
+    showNewMessages,
+  } = useConversationScrolling({
+    scrollPolicy,
+    conversationTimeline,
+    conversationId: activeConversation?.id ?? null,
+    messagesRefreshed: messageQuery.isRefreshed,
+  });
   const loadOlderMessagesPreservingPosition = useCallback(
     () => loadOlderMessages(messageQuery.loadOlder),
     [loadOlderMessages, messageQuery.loadOlder],
@@ -845,6 +854,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
         messagesRefreshed: messageQuery.isRefreshed,
         responseTargetMessageId: targetMessageId,
         initialScrollReady,
+        hasNewMessagesBelow,
+        showNewMessages,
         hasOlderMessages: messageQuery.hasOlder,
         isLoadingOlderMessages: messageQuery.isLoadingOlder,
         olderMessagesError: messageQuery.olderError,
@@ -902,6 +913,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       messagesRefreshed: messageQuery.isRefreshed,
       responseTargetMessageId: targetMessageId,
       initialScrollReady,
+      hasNewMessagesBelow,
+      showNewMessages,
       hasOlderMessages: messageQuery.hasOlder,
       isLoadingOlderMessages: messageQuery.isLoadingOlder,
       olderMessagesError: messageQuery.olderError,
@@ -986,6 +999,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
     handleStepClick,
     loadOlderMessagesPreservingPosition,
     initialScrollReady,
+    hasNewMessagesBelow,
+    showNewMessages,
     animationType,
     suggestionDecisions,
     readOnly,

@@ -81,13 +81,14 @@ export const EntityConversationPage: React.FC = () => {
   useSuppressLayoutMainBottomSpacing(true, { suppressMainScroll: false });
   const layoutMainScrollOwner = useLayoutMainScrollOwner();
   const mainContentRef = layoutMainScrollOwner?.mainContentRef ?? null;
+  const coveredTop = layoutMainScrollOwner?.coveredTop;
   const entityConversationScrollPolicy =
     React.useMemo<ConversationScrollPolicy>(
       () =>
         mainContentRef
-          ? { mode: "owned", ownerRef: mainContentRef }
+          ? { mode: "owned", ownerRef: mainContentRef, coveredTop }
           : { mode: "disabled" },
-      [mainContentRef],
+      [mainContentRef, coveredTop],
     );
 
   const { agentSession, error, isFetched, isLoading } = useAgentSession(

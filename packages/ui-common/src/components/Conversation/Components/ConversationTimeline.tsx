@@ -5,6 +5,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { useTranslation } from "react-i18next";
 import { FadeIn } from "../../../animations";
 import { ConversationMessage } from "./ConversationMessage";
+import { NewMessagesButton } from "./NewMessagesButton";
 import { useConversationContext } from "./ConversationContext";
 import { useVisibleTimelineWindow } from "../hooks/useVisibleTimelineWindow";
 import {
@@ -48,6 +49,8 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
       activeConversation,
       conversationTimeline,
       initialScrollReady,
+      hasNewMessagesBelow,
+      showNewMessages,
       hasOlderMessages,
       isLoadingOlderMessages,
       olderMessagesError,
@@ -212,6 +215,7 @@ export const ConversationTimeline: React.FC<ConversationTimelineProps> = memo(
             </FadeIn>
           );
         })}
+        {hasNewMessagesBelow && <NewMessagesButton onClick={showNewMessages} />}
       </Box>
     );
   },

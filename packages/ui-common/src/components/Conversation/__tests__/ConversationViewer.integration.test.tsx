@@ -11,6 +11,15 @@ import { initializeBrowserApiRuntime } from "../../../clients/client";
 import { conversationThreadHandlers } from "../../../test/conversationGraphQLHandlers";
 import { projectCapabilitiesForRole } from "../../../hooks/auth/useProjectCapabilities";
 import { ProjectAccessContext } from "../../ProjectAccess/ProjectAccessContext";
+import {
+  buildReviewReport,
+  pagingReviewPayload,
+} from "../../Reports/viewer/reviewReport.fixtures";
+import {
+  makeScrollable,
+  stubIntersections,
+  stubStackedLayout,
+} from "../hooks/__tests__/stackedLayout";
 import type { FakeMessage } from "../../../test/conversationGraphQLAnswers";
 import { resetConversationMessageHistoryStateForTests } from "../../../data/collections/conversationMessageHistoryState";
 const queuedInputsRead = vi.hoisted(() =>
@@ -110,7 +119,15 @@ vi.mock("../../../clients/serviceClients", async (importOriginal) => {
     },
   };
 });
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vitest";
 import {
   act,
   fireEvent,
@@ -2232,6 +2249,114 @@ describe("canonical Message lifecycle", () => {
     expect(screen.getByTestId("anchor-recent")).toBe(boundaryMessage);
     expect(ownerRef.current.style.overflowAnchor).toBe("");
     // Browser coverage owns the viewport-offset assertion; jsdom has no native anchoring.
+  });
+
+  it("returns a reader to the finding they left and offers what is new", async () => {
+    const layout = stubStackedLayout();
+    const reportInView = stubIntersections();
+    onTestFinished(() => {
+      layout.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const conversation = { ...metadata, id: "review-return" };
+    servedThread = [
+      agentMessage("review-request", conversation.id, "2026-09-01T00:00:00Z", {
+        response: "Reviewing the paging change",
+      }),
+      {
+        ...agentMessage(
+          "review-reply",
+          conversation.id,
+          "2026-09-01T00:01:00Z",
+          {
+            response: "The review is ready",
+          },
+        ),
+        reports: [
+          { ...buildReviewReport(pagingReviewPayload), projectId: project.id },
+        ],
+      },
+      agentMessage("review-note", conversation.id, "2026-09-01T00:02:00Z", {
+        response: "Read the findings in order",
+      }),
+    ];
+    const ownerRef: { current: HTMLElement | null } = { current: null };
+    const open = () =>
+      render(
+        <MemoryRouter>
+          <main
+            ref={(owner) => {
+              ownerRef.current = owner;
+              if (owner) {
+                makeScrollable(owner, 200);
+              }
+            }}
+          >
+            <ConversationViewer
+              conversation={conversation}
+              project={project}
+              readOnly
+              animationType="minimal"
+              timelineAnimationMode="none"
+              scrollPolicy={{ mode: "owned", ownerRef }}
+            />
+            <div data-height="1000" />
+          </main>
+        </MemoryRouter>,
+        { wrapper: createTestWrapper() },
+      );
+    const laterFinding = async () =>
+      (await screen.findAllByTestId("review-finding"))[1];
+    const topOf = (element: HTMLElement) => element.getBoundingClientRect().top;
+
+    const firstVisit = open();
+    await laterFinding();
+    await waitFor(() =>
+      expect(topOf(screen.getByTestId("review-note"))).toBe(0),
+    );
+    const finding = await laterFinding();
+    ownerRef.current!.scrollTop += topOf(finding) + 50;
+    expect(topOf(finding)).toBe(-50);
+    firstVisit.unmount();
+
+    // The assessment above the findings comes back taller than it was.
+    const { assessment } = pagingReviewPayload;
+    const taller = {
+      ...pagingReviewPayload,
+      assessment: {
+        ...assessment,
+        acceptanceCriteria: [
+          ...assessment.acceptanceCriteria,
+          ...assessment.acceptanceCriteria,
+        ],
+      },
+    };
+    servedThread = [
+      ...servedThread.map((served) =>
+        served.id === "review-reply"
+          ? {
+              ...served,
+              reports: [
+                { ...buildReviewReport(taller), projectId: project.id },
+              ],
+            }
+          : served,
+      ),
+      agentMessage("review-update", conversation.id, "2026-09-01T00:03:00Z", {
+        response: "Something new",
+      }),
+    ];
+    open();
+    await screen.findByTestId("review-update");
+    const returned = await laterFinding();
+    await waitFor(() => expect(topOf(returned)).toBe(-50));
+
+    act(() => reportInView(false));
+    await userEvent
+      .setup()
+      .click(await screen.findByTestId("new-messages-button"));
+    expect(topOf(screen.getByTestId("review-update"))).toBe(0);
+    expect(screen.queryByTestId("new-messages-button")).toBeNull();
   });
 
   it("keeps recent history visible when loading an older page fails", async () => {

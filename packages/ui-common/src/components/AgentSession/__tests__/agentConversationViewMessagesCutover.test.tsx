@@ -643,7 +643,7 @@ describe("AgentConversationView messages-collection cutover", () => {
       minWidth: "0",
       width: "100%",
       maxWidth: "100%",
-      overflowX: "hidden",
+      overflowX: "clip",
     });
     expect(getComputedStyle(conversationView).backgroundColor).toBe(
       "rgba(0, 0, 0, 0)",
