@@ -52,7 +52,8 @@ import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
-import { TestProposalRun } from "./TestProposalRun";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
+import { getCreatedItem } from "./createdItem";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
 import { useServices } from "../../data/hooks/useServices";
 import type { CreateTaskProposalUpdates } from "./types";
@@ -79,10 +80,7 @@ import {
   adaptFeatureRequirementsSection,
   isCanonicalFeatureRequirementsDefinition,
 } from "../../utils/featureRequirementsSection";
-import {
-  BUILT_IN_TEST_TYPE_KEY,
-  TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
-} from "../../utils/testItem";
+import { TEST_REQUIREMENT_CITATIONS_SCHEMA_REF } from "../../utils/testItem";
 import { useProjectAccess } from "../ProjectAccess";
 
 type PatchState = "idle" | "patching" | "done" | "failed";
@@ -155,8 +153,11 @@ export const TaskCreateRenderer: React.FC<{
     { kind: "task", taskType: proposal.updates.type },
   );
 
-  const { entityId: resolvedEntityId, resolving: resolvingEntityId } =
-    useAppliedProposalTarget(proposal, status.state === "applied");
+  const {
+    entityId: resolvedEntityId,
+    createdEntityId,
+    resolving: resolvingEntityId,
+  } = useAppliedProposalTarget(proposal, status.state === "applied");
 
   const proposalParentTaskId = proposal.updates.parentTaskId ?? null;
   const proposedTag = proposal.updates.tag ?? null;
@@ -729,17 +730,17 @@ export const TaskCreateRenderer: React.FC<{
               resolvingEntityId
             }
             approvalProgress={approvalProgress}
-            renderApplied={
-              updates.type === BUILT_IN_TEST_TYPE_KEY && isTitleLinkAvailable
-                ? (completed) => (
-                    <TestProposalRun
-                      proposal={proposal}
-                      testId={resolvedEntityId}
-                      fallback={completed}
-                    />
-                  )
-                : undefined
-            }
+            renderApplied={(completed) => (
+              <ApprovedItemNextStep
+                proposal={proposal}
+                created={
+                  createdEntityId
+                    ? getCreatedItem(proposal, createdEntityId)
+                    : null
+                }
+                fallback={completed}
+              />
+            )}
           />
         </Box>
       )}

@@ -2,17 +2,12 @@ import {
   RelationshipValue,
   WorkStatus,
   type ContextRelatedEntityDto,
-} from "@hey-hey/contracts/api";
-import { WORK_ITEM_TYPE_KEYS } from "../../types/workItemTypes";
+} from "../../api";
+import { IMPLEMENTATION_TYPE_KEYS } from "../../utils/builtInTypes";
 
 const SATISFIED_DEPENDENCY_STATUSES: ReadonlySet<string> = new Set([
   WorkStatus.Completed,
   WorkStatus.Verifying,
-]);
-
-const DEPENDENCY_PREFLIGHT_TASK_TYPES: ReadonlySet<string> = new Set([
-  WORK_ITEM_TYPE_KEYS.Standard,
-  WORK_ITEM_TYPE_KEYS.Bug,
 ]);
 
 export type TaskSessionLaunchState =
@@ -37,7 +32,7 @@ export const selectUnfinishedTaskDependencies = (
     (entity) =>
       entity.entityType === "TASK" &&
       entity.relationship === RelationshipValue.DependsOn &&
-      DEPENDENCY_PREFLIGHT_TASK_TYPES.has(entity.taskType ?? "") &&
+      IMPLEMENTATION_TYPE_KEYS.has(entity.taskType ?? "") &&
       !SATISFIED_DEPENDENCY_STATUSES.has(entity.status ?? ""),
   );
 

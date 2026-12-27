@@ -127,6 +127,7 @@ export interface AgenticAgentSessionPageState {
   sessionModel: string | null;
   sessionReasoningEffort: string | null;
   sessionMachineId: string | null;
+  sourceProposalId: string | null;
   /**
    * Launch kickoff text the user authored in the wizard's step 3 (Submit
    * Prompt). Threaded into CodingSession as `initialPromptDraft` so the
@@ -394,6 +395,9 @@ export const useAgenticAgentSessionPageState = (
   );
 
   const sessionModel = searchParams.get("sessionModel");
+  // The approved proposal this session is set up from; it stays in the URL so a
+  // reload before the start still links the two.
+  const sourceProposalId = searchParams.get("sourceProposalId");
   const sessionReasoningEffort = searchParams.get("sessionReasoningEffort");
   const [submittedMachineId, setSubmittedMachineId] = useState<string | null>(
     null,
@@ -585,6 +589,7 @@ export const useAgenticAgentSessionPageState = (
     sessionModel,
     sessionReasoningEffort,
     sessionMachineId,
+    sourceProposalId,
     pendingInitialPromptDraft,
     pendingInitialPromptAttachments,
     onInitialPromptAccepted,

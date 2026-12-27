@@ -15,6 +15,8 @@ import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { useProposalState } from "./useProposalState";
 import { RejectedProposalCard } from "./RejectedProposalCard";
 import { ProposalEdges } from "./ProposalEdges";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
+import { getCreatedItem } from "./createdItem";
 import { ProposalStateIndicator } from "./ProposalStateIndicator";
 import { ProposalTitle } from "./ProposalTitle";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
@@ -301,6 +303,17 @@ export function ExistingTaskPlanCreateRenderer({
           applyLabel={
             overrides?.applyLabel ?? t("proposals.existingPlan.approve")
           }
+          renderApplied={(completed) => (
+            <ApprovedItemNextStep
+              proposal={proposal}
+              created={
+                completed
+                  ? getCreatedItem(proposal, proposal.targetEntityId)
+                  : null
+              }
+              fallback={completed}
+            />
+          )}
         />
       )}
     </Stack>

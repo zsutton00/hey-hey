@@ -416,11 +416,13 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
   });
 
   it.each([
-    ['refuses', false],
-    ['accepts', true],
-  ])(
-    'keeps a Test proposal run from other readers until the machine %s it',
-    async (_outcome, isAccepted) => {
+    ['TEST_PROPOSAL_RUN', 'test_proposal_run', 'refuses', false],
+    ['TEST_PROPOSAL_RUN', 'test_proposal_run', 'accepts', true],
+    ['PROPOSAL_SESSION', 'proposal_session', 'refuses', false],
+    ['PROPOSAL_SESSION', 'proposal_session', 'accepts', true],
+  ] as const)(
+    'keeps a %s (%s) from other readers until the machine %s it',
+    async (kind, decisionType, _outcome, isAccepted) => {
       const fixture = await createFixture(prisma);
       created.fixtureIds.push(fixture);
       created.authorizationIds.push(fixture.authorizationId);
@@ -430,13 +432,8 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
       const organizationId = fixture.organizationId as OrganizationId;
       const proposalId = randomUUID() as ProposalId;
       const readRun = async () =>
-        (
-          await decisions.getDecision(
-            organizationId,
-            'test_proposal_run',
-            proposalId,
-          )
-        ).metadata;
+        (await decisions.getDecision(organizationId, decisionType, proposalId))
+          .metadata;
 
       // What accepting the start leaves behind while dispatch is still pending.
       const trigger = await prisma.db.message.create({
@@ -480,7 +477,7 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
           organizationId,
           decidedBy: fixture.userId as UserId,
           agentSessionId: fixture.sessionId as AgentSessionId,
-          card: { kind: 'TEST_PROPOSAL_RUN', proposalId },
+          card: { kind, proposalId },
         });
       });
 
@@ -520,9 +517,7 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
 
       expect(readWhileDispatching).toBeNull();
       expect(await readRun()).toEqual(
-        isAccepted
-          ? { kind: 'TEST_PROPOSAL_RUN', agentSessionId: fixture.sessionId }
-          : null,
+        isAccepted ? { kind, agentSessionId: fixture.sessionId } : null,
       );
     },
   );

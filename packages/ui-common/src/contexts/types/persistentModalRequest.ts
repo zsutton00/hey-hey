@@ -36,6 +36,8 @@ const discuss = z
       })
       .strict()
       .optional(),
+    /** The approved proposal the conversation is started from, which then links to it. */
+    sourceProposalId: z.string().min(1).optional(),
   })
   .strict();
 const reviewFinding = z
@@ -184,6 +186,9 @@ export function persistentModalIdentity(
         request.entityId,
         ...(request.uncertaintyCard
           ? [request.uncertaintyCard.suggestionId]
+          : []),
+        ...(request.sourceProposalId
+          ? [`proposal:${request.sourceProposalId}`]
           : []),
       ].join(":");
     case "reviewFinding":

@@ -274,14 +274,8 @@ export function buildTaskAgentSessionsTabViewProps(
 
     isCreatingNew: false,
     isUpdatingTaskStatus: false,
-    unfinishedDependencies: [],
-    isBacklogDialogOpen: false,
     error: null,
     onStartNewSession: noopVoid,
-    onContinueDependencyWarning: noopVoid,
-    onCancelDependencyWarning: noopVoid,
-    onConfirmBacklogDialog: noopVoid,
-    onCancelBacklogDialog: noopVoid,
 
     buildSessionPath: () => "",
     onDeleteSession: () => async () => {

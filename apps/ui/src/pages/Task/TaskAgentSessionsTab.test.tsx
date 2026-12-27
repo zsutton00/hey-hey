@@ -40,10 +40,15 @@ vi.mock("@hey-hey/ui-common/data", () => ({
   useRelatedWorkItemRecords: (_org: string, _project: string, rows: unknown) =>
     rows,
   useAgentSessions: (...args: unknown[]) => mockUseAgentSessions(...args),
-  useCreateAgentSession: () => ({
-    mutate: mockCreateAgentSession,
-  }),
 }));
+
+// The shared start flow lives in ui-common, so its own import is replaced.
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useCreateAgentSession",
+  () => ({
+    useCreateAgentSession: () => ({ mutate: mockCreateAgentSession }),
+  }),
+);
 
 vi.mock("../../components/Activity/PaginatedCodingSessionsFeed", () => ({
   PaginatedCodingSessionsFeed: (props: Record<string, unknown>) => {

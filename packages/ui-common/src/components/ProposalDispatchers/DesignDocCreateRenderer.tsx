@@ -14,6 +14,8 @@ import { ProposalStateIndicator } from "./ProposalStateIndicator";
 import { ProposalEdges } from "./ProposalEdges";
 import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
+import { getCreatedItem } from "./createdItem";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
@@ -43,8 +45,11 @@ export const DesignDocCreateRenderer: React.FC<{
 }) => {
   const pathService = usePathService();
 
-  const { entityId: resolvedEntityId, resolving: resolvingEntityId } =
-    useAppliedProposalTarget(proposal, status.state === "applied");
+  const {
+    entityId: resolvedEntityId,
+    createdEntityId,
+    resolving: resolvingEntityId,
+  } = useAppliedProposalTarget(proposal, status.state === "applied");
 
   const canView =
     status.state === "applied" && !isPlaceholderEntityId(resolvedEntityId);
@@ -147,6 +152,17 @@ export const DesignDocCreateRenderer: React.FC<{
             disabled={disabled}
             loading={resolvingEntityId}
             approvalProgress={approvalProgress}
+            renderApplied={(completed) => (
+              <ApprovedItemNextStep
+                proposal={proposal}
+                created={
+                  createdEntityId
+                    ? getCreatedItem(proposal, createdEntityId)
+                    : null
+                }
+                fallback={completed}
+              />
+            )}
           />
         </Box>
       )}

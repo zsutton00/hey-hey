@@ -122,14 +122,8 @@ describe("TaskScopedAgentSessionsTabView", () => {
         enableFilters={false}
         isCreatingNew={false}
         isUpdatingTaskStatus={false}
-        unfinishedDependencies={[]}
-        isBacklogDialogOpen={false}
         error={null}
         onStartNewSession={vi.fn()}
-        onContinueDependencyWarning={vi.fn()}
-        onCancelDependencyWarning={vi.fn()}
-        onConfirmBacklogDialog={vi.fn()}
-        onCancelBacklogDialog={vi.fn()}
         buildSessionPath={(sessionId) => `/sessions/${sessionId}`}
         onDeleteSession={() => onDelete}
       />,
@@ -168,14 +162,8 @@ describe("TaskScopedAgentSessionsTabView", () => {
         enableFilters={false}
         isCreatingNew={false}
         isUpdatingTaskStatus={false}
-        unfinishedDependencies={[]}
-        isBacklogDialogOpen={false}
         error={null}
         onStartNewSession={vi.fn()}
-        onContinueDependencyWarning={vi.fn()}
-        onCancelDependencyWarning={vi.fn()}
-        onConfirmBacklogDialog={vi.fn()}
-        onCancelBacklogDialog={vi.fn()}
         buildSessionPath={(sessionId) => `/sessions/${sessionId}`}
         onDeleteSession={() => vi.fn()}
         {...overrides}

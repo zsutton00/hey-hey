@@ -2,13 +2,13 @@ import {
   RelationshipValue,
   WorkStatus,
   type ContextRelatedEntityDto,
-} from "@hey-hey/contracts/api";
+} from "../../../api";
 import { describe, expect, it } from "vitest";
 import {
   continueTaskSessionLaunch,
   selectUnfinishedTaskDependencies,
   startTaskSessionLaunch,
-} from "./taskCodingSessionLaunchPreflight";
+} from "../itemSessionPreflight";
 
 const relatedEntity = (
   overrides: Partial<ContextRelatedEntityDto> = {},

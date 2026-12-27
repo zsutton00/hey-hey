@@ -22,7 +22,7 @@ import {
   useLeafTestFreshness,
   useTestRunFreshness,
 } from "../../data/hooks/useTestRunFreshness";
-import { useTestProposalRunUpdates } from "../../data/hooks/useTestProposalRun";
+import { useProposalStartUpdates } from "../../data/hooks/useProposalStart";
 import { useTestRunServiceNeedsReader } from "../../data/hooks/useTestRunServiceNeeds";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import { toOpenApiProposalId } from "../../clients/contractIdentifierAdapters";
@@ -149,7 +149,10 @@ export function useLeafTestRun({
   const [behind, setBehind] = useState<TestRunFreshness>();
   const getFreshness = useTestRunFreshness();
   const readServiceNeeds = useTestRunServiceNeedsReader();
-  const proposalRun = useTestProposalRunUpdates(organizationId);
+  const proposalRun = useProposalStartUpdates(
+    organizationId,
+    "TEST_PROPOSAL_RUN",
+  );
   const {
     data: freshness,
     error: comparisonError,

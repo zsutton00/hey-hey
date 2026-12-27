@@ -1,8 +1,4 @@
-import { FunctionalDialog as Dialog } from "@hey-hey/ui-common/components/Modals";
-import type {
-  AgentSessionDto,
-  ContextRelatedEntityDto,
-} from "@hey-hey/contracts/api";
+import type { AgentSessionDto } from "@hey-hey/contracts/api";
 import {
   AgentSessionCurrentStateIndicator,
   EntityActionButton,
@@ -14,15 +10,7 @@ import {
 } from "@hey-hey/ui-common/components";
 import type { FilterConfig } from "@hey-hey/ui-common/components";
 import { TERMS } from "@hey-hey/ui-common/i18n";
-import {
-  Alert,
-  Button,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
-  Stack,
-} from "@mui/material";
+import { Alert, Stack } from "@mui/material";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { TabContainer } from "./TabContainer";
@@ -52,14 +40,8 @@ export interface TaskScopedAgentSessionsTabViewProps {
   // create-session flow
   isCreatingNew: boolean;
   isUpdatingTaskStatus: boolean;
-  unfinishedDependencies: readonly ContextRelatedEntityDto[];
-  isBacklogDialogOpen: boolean;
   error: string | null;
   onStartNewSession: () => void;
-  onContinueDependencyWarning: () => void;
-  onCancelDependencyWarning: () => void;
-  onConfirmBacklogDialog: () => void;
-  onCancelBacklogDialog: () => void;
 
   // session-row actions
   buildSessionPath: (agentSessionId: string) => string;
@@ -83,14 +65,8 @@ export const TaskScopedAgentSessionsTabView: React.FC<
   enableFilters,
   isCreatingNew,
   isUpdatingTaskStatus,
-  unfinishedDependencies,
-  isBacklogDialogOpen,
   error,
   onStartNewSession,
-  onContinueDependencyWarning,
-  onCancelDependencyWarning,
-  onConfirmBacklogDialog,
-  onCancelBacklogDialog,
   buildSessionPath,
   onDeleteSession,
 }) => {
@@ -165,84 +141,6 @@ export const TaskScopedAgentSessionsTabView: React.FC<
             />
           )}
         </Stack>
-
-        <Dialog
-          data-testid="task-session-dependency-warning-dialog"
-          open={unfinishedDependencies.length > 0}
-          onClose={onCancelDependencyWarning}
-          maxWidth="sm"
-          fullWidth
-        >
-          <DialogTitle>
-            {t(
-              "codingSessions.dependencyWarning.title",
-              "Unfinished dependencies",
-            )}
-          </DialogTitle>
-          <DialogContent>
-            <DialogContentText>
-              {t(
-                "codingSessions.dependencyWarning.message",
-                "This task depends on unfinished work. You can continue anyway or cancel the launch.",
-              )}
-            </DialogContentText>
-            <Stack component="ul" spacing={0.5} sx={{ mb: 0, pl: 3 }}>
-              {unfinishedDependencies.map((dependency) => (
-                <li key={dependency.entityId}>{dependency.displayName}</li>
-              ))}
-            </Stack>
-          </DialogContent>
-          <DialogActions>
-            <Button
-              data-testid="task-session-dependency-warning-cancel-button"
-              onClick={onCancelDependencyWarning}
-            >
-              {t("common.cancel", "Cancel")}
-            </Button>
-            <Button
-              data-testid="task-session-dependency-warning-continue-button"
-              onClick={onContinueDependencyWarning}
-              color="warning"
-              variant="contained"
-            >
-              {t("common.continue", "Continue")}
-            </Button>
-          </DialogActions>
-        </Dialog>
-
-        <Dialog
-          open={isBacklogDialogOpen}
-          onClose={onCancelBacklogDialog}
-          maxWidth="xs"
-          fullWidth
-        >
-          <DialogTitle>
-            {t("codingSessions.backlogDialog.title", "Task is in backlog")}
-          </DialogTitle>
-          <DialogContent>
-            {t(
-              "codingSessions.backlogDialog.message",
-              "Do you want to set this task to Active before starting a coding session?",
-            )}
-          </DialogContent>
-          <DialogActions>
-            <Button
-              onClick={onCancelBacklogDialog}
-              disabled={isUpdatingTaskStatus}
-            >
-              {t("common.cancel", "Cancel")}
-            </Button>
-            <Button
-              onClick={onConfirmBacklogDialog}
-              variant="contained"
-              disabled={isUpdatingTaskStatus}
-            >
-              {isUpdatingTaskStatus
-                ? t("common.updating", "Updating...")
-                : t("codingSessions.backlogDialog.confirm", "Set to Active")}
-            </Button>
-          </DialogActions>
-        </Dialog>
 
         {error ? <Alert severity="error">{error}</Alert> : null}
 
