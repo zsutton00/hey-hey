@@ -124,12 +124,65 @@ describe("returning to a conversation", () => {
     expect(openPage({ ...LONG, m3: [] }).owner.scrollTop).toBe(1200);
   });
 
-  it("waits for the refreshed messages, but not beyond the reveal limit", () => {
-    const { owner, result } = openPage(LONG, { refreshed: false });
-    expect(result.current.initialScrollReady).toBe(false);
-    act(() => vi.advanceTimersByTime(2300));
-    expect(result.current.initialScrollReady).toBe(true);
-    expect(owner.scrollTop).toBe(1200);
+  describe("when the messages are loaded but not yet refreshed", () => {
+    const refreshWith = async (
+      { owner, rerender }: ReturnType<typeof openPage>,
+      added: Thread,
+    ) => {
+      await act(async () =>
+        Object.entries(added).forEach(([id, heights]) =>
+          addMessage(owner, id, heights),
+        ),
+      );
+      rerender({ ids: ["m1", "m2", ...Object.keys(added)], refreshed: true });
+    };
+    const leaveAt = (scrollTop: number) => {
+      const page = openPage(LONG);
+      page.owner.scrollTop = scrollTop;
+      page.leave();
+    };
+
+    it("shows them at once, then moves once to a newer final message", async () => {
+      const page = openPage(LONG, { refreshed: false });
+      expect(page.result.current.initialScrollReady).toBe(true);
+      expect(page.owner.scrollTop).toBe(1200);
+
+      await refreshWith(page, { m3: [800] });
+      expect(page.owner.scrollTop).toBe(3000);
+
+      await act(async () => addMessage(page.owner, "m4", [900]));
+      page.rerender({ ids: ["m1", "m2", "m3", "m4"], refreshed: true });
+      expect(page.owner.scrollTop).toBe(3000);
+    });
+
+    it("shows a finished reader their place, then the first new message", async () => {
+      leaveAt(2400);
+      const page = openPage(LONG, { refreshed: false });
+      expect(page.result.current.initialScrollReady).toBe(true);
+      expect(page.owner.scrollTop).toBe(2400);
+
+      await refreshWith(page, { m3: [800], m4: [900] });
+      expect(page.owner.scrollTop).toBe(3000);
+    });
+
+    it("stays put when the refresh brings nothing new", async () => {
+      leaveAt(2400);
+      const page = openPage(LONG, { refreshed: false });
+      await refreshWith(page, {});
+      expect(page.owner.scrollTop).toBe(2400);
+    });
+
+    it("does not move a reader who has already scrolled", async () => {
+      leaveAt(2400);
+      const page = openPage(LONG, { refreshed: false });
+      page.owner.scrollTop = 500;
+      page.owner.dispatchEvent(new Event("scroll"));
+
+      await refreshWith(page, { m3: [800] });
+      expect(page.owner.scrollTop).toBe(500);
+      act(() => intersect(false));
+      expect(page.result.current.hasNewMessagesBelow).toBe(true);
+    });
   });
 
   it("returns to the same block when content above it has changed height", () => {
@@ -243,8 +296,6 @@ describe("returning to a conversation", () => {
     it("finishes restoring once it appears, then stops for good", async () => {
       leaveInLateBlock();
       const { owner, result } = openPage({ ...LONG, m2: [50] });
-      expect(result.current.initialScrollReady).toBe(false);
-      act(() => vi.advanceTimersByTime(2300));
       expect(result.current.initialScrollReady).toBe(true);
 
       await loadReport(owner);
@@ -259,7 +310,6 @@ describe("returning to a conversation", () => {
     it("leaves the reader alone if they scroll first", async () => {
       leaveInLateBlock();
       const { owner } = openPage({ ...LONG, m2: [50] });
-      act(() => vi.advanceTimersByTime(2300));
       owner.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
       owner.scrollTop = 80;
       await loadReport(owner);
@@ -269,7 +319,6 @@ describe("returning to a conversation", () => {
     it("leaves the reader alone however they scrolled", async () => {
       leaveInLateBlock();
       const { owner } = openPage({ ...LONG, m2: [50] });
-      act(() => vi.advanceTimersByTime(2300));
       // A scrollbar or find in page gives no wheel, touch or key event.
       owner.scrollTop = 80;
       owner.dispatchEvent(new Event("scroll"));

@@ -102,6 +102,9 @@ async function startOver() {
   await wait(150);
 }
 
+const isShown = () =>
+  element("#timeline").dataset.ready === "true" ? 0 : Infinity;
+
 const TWELVE = Array.from({ length: 12 }, (_, index) => String(index));
 
 /** Each returns how far, in pixels, the page is from where it should be. */
@@ -143,8 +146,7 @@ const returnChecks: Record<string, () => Promise<number[]>> = {
   async lateReport() {
     read(FINDING_LINE, -7);
     await visit({ reportLoaded: false });
-    await wait(2500);
-    const shown = element("#timeline").dataset.ready === "true" ? 0 : Infinity;
+    const shown = isShown();
     change({ reportLoaded: true });
     await nextLayout();
     return [shown, topOf(FINDING_LINE) + 7];
@@ -152,7 +154,6 @@ const returnChecks: Record<string, () => Promise<number[]>> = {
   async readerScrollsBeforeLateReport() {
     read(FINDING_LINE, -7);
     await visit({ reportLoaded: false });
-    await wait(2500);
     const owner = element("#owner");
     owner.dispatchEvent(new WheelEvent("wheel", { deltaY: -50 }));
     owner.scrollTop = 120;
@@ -206,6 +207,35 @@ const returnChecks: Record<string, () => Promise<number[]>> = {
     element("#owner").scrollTop = 1e6;
     await visit({ ids: [...TWELVE, "12", "13"] });
     return [topOf(messageSelector("12")), button() ? Infinity : 0];
+  },
+  async firstOpenBeforeRefresh() {
+    await visit({ conversationId: "cached", refreshed: false });
+    const cached = [isShown(), topOf(messageSelector("11"))];
+    change({ ids: [...TWELVE, "12"], refreshed: true });
+    await nextLayout();
+    return [...cached, topOf(messageSelector("12"))];
+  },
+  async reachedEndBeforeRefresh() {
+    const owner = element("#owner");
+    owner.scrollTop = 1e6;
+    const end = owner.scrollTop;
+    await visit({ refreshed: false });
+    const cached = [isShown(), element("#owner").scrollTop - end];
+    change({ expanded: true });
+    await nextLayout();
+    change({ ids: [...TWELVE, "12", "13"], refreshed: true });
+    await nextLayout();
+    return [...cached, topOf(messageSelector("12")), button() ? Infinity : 0];
+  },
+  async readerScrollsBeforeRefresh() {
+    element("#owner").scrollTop = 1e6;
+    await visit({ refreshed: false });
+    const owner = element("#owner");
+    owner.scrollTop = 700;
+    await nextLayout();
+    change({ ids: [...TWELVE, "12", "13"], refreshed: true });
+    await wait(100);
+    return [owner.scrollTop - 700, button() ? 0 : Infinity];
   },
   async rememberedMessageNotLoaded() {
     read(FINDING_LINE, -7);
