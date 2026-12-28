@@ -20,3 +20,13 @@ export const selectTestRunServices = (
     : linkedServiceIds;
   return [...new Set(needed)].filter((id) => boundServiceIds.includes(id));
 };
+
+/**
+ * The admitted Services recorded as testing the checked code, where the run may
+ * write a script, so the person chooses where they work. Normally one; empty
+ * when it is not known yet, and the access card then asks for its place.
+ */
+export const selectTestingServices = (
+  needs: TestRunServiceNeeds | null,
+  runServiceIds: readonly string[],
+): string[] => runServiceIds.filter((id) => needs?.testerIds.includes(id));

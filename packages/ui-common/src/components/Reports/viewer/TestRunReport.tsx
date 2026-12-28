@@ -18,6 +18,51 @@ const outcomeLabels = {
   SETUP_NEEDED: "testRun.outcomeSetupNeeded",
 } as const;
 
+const originLabels = {
+  FOUND: "testRun.scriptFound",
+  BROUGHT_OVER: "testRun.scriptBroughtOver",
+  WRITTEN: "testRun.scriptWritten",
+} as const;
+
+/** What is known about the Test wording the script came from, when it was not the current one. */
+type ScriptWording =
+  { state: "OLDER"; version?: string } | { state: "UNKNOWN" };
+
+/**
+ * Read from the script that ran, because the check before a run cannot see the
+ * branch it works on. Reports saved before the origin was recorded have only
+ * that check to go by.
+ */
+const readScriptWording = ({
+  script,
+  freshness,
+  ranAnyway,
+}: TestReportPayload): ScriptWording | null => {
+  if (!freshness || script?.origin === "WRITTEN") {
+    return null;
+  }
+
+  if (script?.origin && script.wordingFingerprint) {
+    return script.wordingFingerprint === freshness.wordingFingerprint
+      ? null
+      : { state: "OLDER", version: script.testVersion };
+  }
+
+  if (script?.origin) {
+    const checkedAsCurrent =
+      freshness.scriptState === "CURRENT" &&
+      freshness.scriptVersion === script.testVersion;
+    return checkedAsCurrent ? null : { state: "UNKNOWN" };
+  }
+
+  if (ranAnyway && freshness.scriptState === "OLDER") {
+    return { state: "OLDER", version: freshness.scriptVersion };
+  }
+  return ranAnyway && freshness.scriptState === "UNKNOWN"
+    ? { state: "UNKNOWN" }
+    : null;
+};
+
 export function TestRunReport({
   report,
   payload,
@@ -26,36 +71,40 @@ export function TestRunReport({
   payload: TestReportPayload;
 }) {
   const { t } = useTranslation();
-  const { failedStep, requirementsInDoubt } = payload;
+  const { failedStep, requirementsInDoubt, script } = payload;
+  const scriptWording = readScriptWording(payload);
+  const changedItems = payload.freshness?.changedItems ?? [];
+  // Running anyway is not running behind when the script that ran was current after all.
+  const ranBehind =
+    changedItems.length > 0 ||
+    scriptWording !== null ||
+    (payload.ranAnyway && !script?.origin);
   return (
     <Stack spacing={1.5} data-testid="test-run-report">
-      {payload.freshness &&
-        (payload.ranAnyway || payload.freshness.changedItems.length > 0) && (
-          <Alert severity="warning">
-            <Typography>Ran while behind</Typography>
+      {payload.freshness && ranBehind && (
+        <Alert severity="warning" data-testid="test-run-report-behind">
+          <Typography>Ran while behind</Typography>
+          {(payload.ranAnyway || changedItems.length > 0) && (
             <Typography>
               {payload.ranAnyway
                 ? t("testRun.choseRunAnyway")
                 : t("testRun.regenerated")}
             </Typography>
-            {payload.freshness.changedItems.map(({ label, item }) => (
-              <Typography key={JSON.stringify(item)}>
-                {t("testRun.changedItem", { label })}
-              </Typography>
-            ))}
-            {payload.ranAnyway && payload.freshness.scriptState === "OLDER" && (
-              <Typography>
-                {t("testRun.scriptOlder", {
-                  version: payload.freshness.scriptVersion,
-                })}
-              </Typography>
-            )}
-            {payload.ranAnyway &&
-              payload.freshness.scriptState === "UNKNOWN" && (
-                <Typography>{t("testRun.scriptUnknown")}</Typography>
-              )}
-          </Alert>
-        )}
+          )}
+          {changedItems.map(({ label, item }) => (
+            <Typography key={JSON.stringify(item)}>
+              {t("testRun.changedItem", { label })}
+            </Typography>
+          ))}
+          {scriptWording && (
+            <Typography data-testid="test-run-report-script-wording">
+              {scriptWording.state === "OLDER"
+                ? t("testRun.scriptOlder", { version: scriptWording.version })
+                : t("testRun.scriptUnknown")}
+            </Typography>
+          )}
+        </Alert>
+      )}
       <Typography fontWeight={600}>
         {t(outcomeLabels[payload.outcome])}
       </Typography>
@@ -102,6 +151,19 @@ export function TestRunReport({
           label={t("testRun.target")}
           value={payload.target}
           testId="test-run-report-target"
+        />
+      )}
+      {script?.origin && (
+        <ReportLabeledText
+          label={t("testRun.scriptUsed")}
+          value={[
+            script.path,
+            t(originLabels[script.origin]),
+            script.commit
+              ? t("testRun.scriptCommitted", { commit: script.commit })
+              : t("testRun.scriptNotSaved"),
+          ].join(" · ")}
+          testId="test-run-report-script"
         />
       )}
       {payload.guidance && (

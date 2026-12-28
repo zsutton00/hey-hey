@@ -3,7 +3,11 @@ import { z } from 'zod';
 
 const script = z.object({
   path: z.string().min(1),
-  commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i),
+  /** Absent when the script that ran was not saved to a branch. */
+  commit: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i)
+    .optional(),
   testVersion: z.string().datetime({ offset: true }),
   wordingFingerprint: z
     .string()

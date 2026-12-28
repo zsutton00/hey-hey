@@ -7,6 +7,7 @@ import {
   DialogTitle,
   Link,
   MenuItem,
+  Skeleton,
   Stack,
   TextField,
   Typography,
@@ -14,6 +15,7 @@ import {
 import { WebPathService } from "../../services/webPathService";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
+import { ServicesWorkIn } from "../AgentSession/ServicesWorkIn";
 import type { LeafTestRunState } from "./useLeafTestRun";
 import { TestReviewButtons } from "./TestReviewButtons";
 import { TestRunRuntimeChoice } from "./TestRunRuntimeChoice";
@@ -34,9 +36,11 @@ export function TestRunDialog({
   run,
 }: TestRunDialogProps) {
   const { t } = useTranslation();
-  const { behind, launching } = run;
+  const { behind, launching, regenerating, place } = run;
+  // A run that regenerates has already settled the script.
   const scriptBehind =
-    behind?.scriptState === "OLDER" || behind?.scriptState === "UNKNOWN";
+    !regenerating &&
+    (behind?.scriptState === "OLDER" || behind?.scriptState === "UNKNOWN");
 
   return (
     <Dialog
@@ -59,12 +63,12 @@ export function TestRunDialog({
                 {t("testRun.changedItem", { label })}
               </Typography>
             ))}
-            {behind.scriptState === "OLDER" && (
+            {scriptBehind && behind.scriptState === "OLDER" && (
               <Typography>
                 {t("testRun.scriptOlder", { version: behind.scriptVersion })}
               </Typography>
             )}
-            {behind.scriptState === "UNKNOWN" && (
+            {scriptBehind && behind.scriptState === "UNKNOWN" && (
               <Typography>{t("testRun.scriptUnknown")}</Typography>
             )}
             <TestReviewButtons run={run} comparison={behind} />
@@ -81,7 +85,7 @@ export function TestRunDialog({
                 label={t("testRun.machine")}
                 value={run.machineId ?? ""}
                 onChange={(event) =>
-                  run.machine.setSelectedMachineId(event.target.value)
+                  run.handleMachineChange(event.target.value)
                 }
                 data-testid="test-run-machine"
                 disabled={launching}
@@ -97,6 +101,27 @@ export function TestRunDialog({
               <Typography variant="body2">{run.unavailableReason}</Typography>
             ) : (
               <TestRunRuntimeChoice run={run} />
+            )}
+            {run.machineId && place.loading && (
+              <Skeleton
+                variant="rounded"
+                height={40}
+                data-testid="test-run-place-loading"
+              />
+            )}
+            {run.machineId && !place.loading && place.services.length > 0 && (
+              <ServicesWorkIn
+                organizationId={place.organizationId}
+                projectId={place.projectId}
+                machineId={run.machineId}
+                services={place.services}
+                choices={place.choices}
+                disabled={launching}
+                workItemName={taskName}
+                registerOpenNameField={place.registerOpenNameField}
+                onChange={place.onChange}
+                onUnavailableChange={place.onUnavailableChange}
+              />
             )}
             <TextField
               multiline
@@ -142,8 +167,9 @@ export function TestRunDialog({
             <Button disabled={launching} onClick={run.closeDialog}>
               {t("testRun.reviewFirst")}
             </Button>
-            {scriptBehind && (
+            {(scriptBehind || regenerating) && (
               <Button
+                variant={regenerating ? "contained" : "text"}
                 disabled={launching}
                 data-testid="test-run-regenerate"
                 onClick={() => void run.handleRun("regenerate")}
@@ -151,17 +177,19 @@ export function TestRunDialog({
                 {t("testRun.regenerateAndRun")}
               </Button>
             )}
-            <Button
-              variant="contained"
-              data-testid="test-run-anyway"
-              disabled={
-                launching ||
-                (behind.scriptState === "UNKNOWN" && !behind.scriptCommit)
-              }
-              onClick={() => void run.handleRun("run")}
-            >
-              {t("testRun.runAnyway")}
-            </Button>
+            {!regenerating && (
+              <Button
+                variant="contained"
+                data-testid="test-run-anyway"
+                disabled={
+                  launching ||
+                  (behind.scriptState === "UNKNOWN" && !behind.scriptPath)
+                }
+                onClick={() => void run.handleRun("run")}
+              >
+                {t("testRun.runAnyway")}
+              </Button>
+            )}
           </>
         ) : (
           <>

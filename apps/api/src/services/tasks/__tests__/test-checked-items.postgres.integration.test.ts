@@ -516,6 +516,71 @@ describe('Test checked items on real stored data', () => {
       scriptVersion,
     });
 
+    // Later runs record the script they used, saved to a branch or not.
+    const recordRun = (script: Record<string, string>) =>
+      prisma.report.create({
+        data: {
+          organizationId,
+          projectId,
+          reportType: 'TEST_REPORT',
+          audience: 'PROJECT_VISIBLE',
+          payload: { freshness: withScript, script },
+          reportEntities: {
+            create: {
+              entityType: 'TASK',
+              entityId: testId,
+              relation: 'PRIMARY',
+            },
+          },
+        },
+      });
+    const currentWording = (await check()).wordingFingerprint;
+    const found = {
+      path: 'tests/vat.spec.ts',
+      commit: 'c'.repeat(40),
+      testVersion: scriptVersion,
+      wordingFingerprint: first.wordingFingerprint,
+      origin: 'FOUND',
+    };
+    const uncommitted = {
+      path: 'tests/vat.spec.ts',
+      testVersion: scriptVersion,
+      wordingFingerprint: currentWording,
+      origin: 'WRITTEN',
+    };
+    const fixedReport = await recordRun(found);
+    expect(await check()).toMatchObject({
+      scriptState: 'OLDER',
+      scriptCommit: 'c'.repeat(40),
+    });
+    // Nothing holds this wording yet, so there is no commit to bring over.
+    const unsavedReport = await recordRun(uncommitted);
+    const unsaved = await check();
+    expect(unsaved).toMatchObject({
+      scriptState: 'CURRENT',
+      scriptPath: 'tests/vat.spec.ts',
+    });
+    expect(unsaved).not.toHaveProperty('scriptCommit');
+    await prisma.report.update({
+      where: { id: fixedReport.id },
+      data: {
+        payload: {
+          freshness: withScript,
+          script: { ...found, wordingFingerprint: currentWording },
+        },
+      },
+    });
+    expect(await check()).toMatchObject({
+      scriptState: 'CURRENT',
+      scriptCommit: 'c'.repeat(40),
+    });
+    for (const { id } of [fixedReport, unsavedReport]) {
+      await prisma.report.update({
+        where: { id },
+        data: { payload: { freshness: withScript } },
+      });
+    }
+
     await setSection(
       featureId,
       'requirements',

@@ -202,3 +202,80 @@ it("leaves a report without media as it was, without contacting the CLI", () => 
   expect(screen.queryByLabelText("Video and screenshots")).toBeNull();
   expect(localCli).not.toHaveBeenCalled();
 });
+
+const currentWording = `sha256:${"1".repeat(64)}`;
+const checkedAs = (
+  scriptState: "CURRENT" | "OLDER",
+): Partial<TestReportPayload> => ({
+  freshness: {
+    revision: "v1",
+    wordingFingerprint: currentWording,
+    changedItems: [],
+    scriptState,
+    scriptVersion: "2026-12-20T10:00:00.000Z",
+  },
+});
+
+it.each([
+  {
+    happened: "wrote a script with no branch to save it to",
+    payload: {
+      ...checkedAs("OLDER"),
+      ranAnyway: true,
+      script: {
+        path: "tests/pay.spec.ts",
+        testVersion: "2026-12-27T10:00:00.000Z",
+        wordingFingerprint: currentWording,
+        origin: "WRITTEN" as const,
+      },
+    },
+    shown: [
+      "tests/pay.spec.ts",
+      "Written by this run",
+      "Not saved to a branch",
+    ],
+    behind: false,
+  },
+  {
+    happened: "found an older script the check before the run called current",
+    payload: {
+      ...checkedAs("CURRENT"),
+      ranAnyway: false,
+      script: {
+        path: "tests/pay.spec.ts",
+        commit: "4f2a91c",
+        testVersion: "2026-12-01T10:00:00.000Z",
+        wordingFingerprint: `sha256:${"2".repeat(64)}`,
+        origin: "FOUND" as const,
+      },
+    },
+    shown: ["tests/pay.spec.ts", "Used the script already there", "4f2a91c"],
+    behind: true,
+  },
+])("says what happened to the script when the run $happened", (example) => {
+  renderReport(example.payload);
+
+  const script = screen.getByTestId("test-run-report-script");
+  for (const text of example.shown) {
+    expect(script).toHaveTextContent(text);
+  }
+  expect(screen.queryByTestId("test-run-report-script-wording") !== null).toBe(
+    example.behind,
+  );
+});
+
+it("shows a report saved before script origins as it was", () => {
+  renderReport({
+    ...checkedAs("OLDER"),
+    ranAnyway: true,
+    script: {
+      path: "tests/pay.spec.ts",
+      commit: "4f2a91c",
+      testVersion: "2026-12-20T10:00:00.000Z",
+      wordingFingerprint: currentWording,
+    },
+  });
+
+  expect(screen.queryByTestId("test-run-report-script")).toBeNull();
+  expect(screen.getByTestId("test-run-report-script-wording")).toBeVisible();
+});

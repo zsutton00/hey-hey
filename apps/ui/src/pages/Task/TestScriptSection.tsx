@@ -31,7 +31,12 @@ export function TestScriptSection() {
   const rows = [
     { label: t("testPage.scriptFile"), value: freshness.scriptPath },
     { label: t("testPage.scriptMadeFrom"), value: madeFrom },
-    { label: t("testPage.scriptCommit"), value: freshness.scriptCommit },
+    {
+      label: t("testPage.scriptCommit"),
+      value:
+        freshness.scriptCommit ??
+        (freshness.scriptPath ? t("testRun.scriptNotSaved") : undefined),
+    },
   ];
 
   return (
@@ -85,8 +90,8 @@ export function TestScriptSection() {
               size="small"
               variant="outlined"
               data-testid="test-script-regenerate"
-              disabled={!run.canRun || run.launching}
-              onClick={() => run.handleRegenerate(freshness)}
+              disabled={!run.canOpen || run.launching}
+              onClick={run.handleRegenerate}
             >
               {t("testPage.regenerate")}
             </Button>

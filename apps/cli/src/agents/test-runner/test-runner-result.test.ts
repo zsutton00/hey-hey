@@ -233,7 +233,7 @@ describe('Test runner reporting', () => {
       };
       const report = reportFor(script);
       expect(report).toMatchObject({ outcome: 'PASSED', script });
-      expect(report.script).not.toHaveProperty('commit');
+      expect(report).not.toHaveProperty('script.commit');
       expect(report.summary).toContain('not saved to a branch');
     });
 
@@ -846,12 +846,12 @@ describe('where a run works', () => {
       monitored: true,
       places: {
         services,
-        worktree: { enabled: true, branch: worktree.branch },
+        worktree: { enabled: true as const, branch: worktree.branch },
         worktreeState: { [billingId]: worktree },
       },
       told: 'worktree `/code/billing/.worktrees/tests`, on branch `tests/nightly`',
     },
-  ])('tells the runner it works in $place', async ({ places, monitored, told }) => {
+  ])('tells the runner it works in $place', async ({ places, monitored = false, told }) => {
     const cli = await startTestRun({ places, monitored });
     expect(cli.prompt).toContain(`\`${billingId}\`: ${told}`);
     cli.run.activeTurn?.abort();

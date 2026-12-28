@@ -5093,18 +5093,21 @@ export class TaskService {
       section('expectedOutcome'),
       section('assumptions'),
     );
+    const testReports = {
+      organizationId,
+      projectId,
+      reportType: 'TEST_REPORT',
+      reportEntities: {
+        some: {
+          entityId: workItemId,
+          entityType: 'TASK',
+          relation: 'PRIMARY',
+        },
+      },
+    } satisfies Prisma.ReportWhereInput;
     const previous = await this.prisma.db.report.findFirst({
       where: restrictReportWhere({
-        organizationId,
-        projectId,
-        reportType: 'TEST_REPORT',
-        reportEntities: {
-          some: {
-            entityId: workItemId,
-            entityType: 'TASK',
-            relation: 'PRIMARY',
-          },
-        },
+        ...testReports,
         OR: [
           { payload: { path: ['script'], not: Prisma.AnyNull } },
           {
@@ -5123,7 +5126,39 @@ export class TaskService {
       : undefined;
     const scriptVersion = script?.testVersion;
     const scriptPath = script?.path;
-    const scriptCommit = script?.commit;
+    // An uncommitted script can still be brought over from an earlier commit of the same wording.
+    const committed =
+      script && !script.commit && script.wordingFingerprint
+        ? await this.prisma.db.report.findFirst({
+            where: restrictReportWhere({
+              ...testReports,
+              AND: [
+                {
+                  payload: { path: ['script', 'commit'], not: Prisma.AnyNull },
+                },
+                {
+                  payload: {
+                    path: ['script', 'path'],
+                    equals: script.path,
+                  },
+                },
+                {
+                  payload: {
+                    path: ['script', 'wordingFingerprint'],
+                    equals: script.wordingFingerprint,
+                  },
+                },
+              ],
+            }),
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            select: { payload: true },
+          })
+        : null;
+    const scriptCommit =
+      script?.commit ??
+      (committed
+        ? readRecordedTestScript(committed.payload)?.commit
+        : undefined);
     const matchesLegacy =
       script &&
       !script.wordingFingerprint &&
@@ -5157,6 +5192,7 @@ export class TaskService {
           wordingFingerprint,
           script ?? null,
           scriptState,
+          ...(committed ? [scriptCommit] : []),
         ]),
       )
       .digest('hex');

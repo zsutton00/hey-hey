@@ -3,9 +3,7 @@ import {
   AlertTitle,
   Button,
   Link,
-  MenuItem,
   Stack,
-  TextField,
   Typography,
 } from "@mui/material";
 import { WebPathService } from "@hey-hey/ui-common/services";
@@ -80,33 +78,13 @@ export function LeafTestBanners({ projectId }: { projectId: string }) {
                 ? t("testRun.scriptOlder", { version: freshness.scriptVersion })
                 : t("testRun.scriptUnknown")}
             </Typography>
-            {startAgentSessions &&
-              run.machine.executionReadyMachines.length > 1 && (
-                <TextField
-                  select
-                  size="small"
-                  label={t("testRun.machine")}
-                  value={run.machineId ?? ""}
-                  onChange={(event) =>
-                    run.machine.setSelectedMachineId(event.target.value)
-                  }
-                  disabled={run.launching}
-                  sx={{ minWidth: 200 }}
-                >
-                  {run.machine.executionReadyMachines.map((item) => (
-                    <MenuItem key={item.machineId} value={item.machineId}>
-                      {item.name}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              )}
             {startAgentSessions && (
               <Button
                 size="small"
                 variant="outlined"
                 data-testid="test-script-banner-regenerate"
-                disabled={!run.canRun || run.launching}
-                onClick={() => run.handleRegenerate(freshness)}
+                disabled={!run.canOpen || run.launching}
+                onClick={run.handleRegenerate}
               >
                 {t("testPage.regenerate")}
               </Button>

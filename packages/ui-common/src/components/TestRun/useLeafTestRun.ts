@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { selectTestRunServices } from "./testRunServices";
+import {
+  selectTestRunServices,
+  selectTestingServices,
+} from "./testRunServices";
 import {
   AgentSessionConfigV2TypeEnum,
   AgentSessionConfigV2VersionEnum,
@@ -10,7 +13,9 @@ import {
   ReportRelatedEntityType,
   ReportType,
   WorkflowName,
+  type AgentSessionConfigV2,
   type RunCreatePayloadTestRunner,
+  type ServicePlaceChoice,
   type TestRunFreshness,
 } from "../../api";
 import { useAgentSessionCurrentState } from "../../data/hooks/useAgentSessionCurrentState";
@@ -23,7 +28,10 @@ import {
   useTestRunFreshness,
 } from "../../data/hooks/useTestRunFreshness";
 import { useProposalStartUpdates } from "../../data/hooks/useProposalStart";
-import { useTestRunServiceNeedsReader } from "../../data/hooks/useTestRunServiceNeeds";
+import {
+  useTestRunServiceNeedsReader,
+  type TestRunServiceNeeds,
+} from "../../data/hooks/useTestRunServiceNeeds";
 import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import { toOpenApiProposalId } from "../../clients/contractIdentifierAdapters";
 import { WebPathService } from "../../services/webPathService";
@@ -31,6 +39,8 @@ import { TEST_HISTORY_PAGE_SIZE } from "../../utils/testResults";
 import type { AgentSessionLaunchBinding } from "../AgentSession/operations/launchAgentSession";
 import { useLaunchAgentSession } from "../AgentSession/operations/useLaunchAgentSession";
 import { supportsFastMode } from "../AgentSession/capabilityCatalog";
+import { buildLaunchPlaces } from "../AgentSession/launchPlaceChoices";
+import { useOpenNameFields } from "../AgentSession/useOpenNameFields";
 import { useMachineResolution } from "../AgentSession/runtime/coding/useMachineResolution";
 import {
   buildDefaultSurfaceSelection,
@@ -75,9 +85,9 @@ const EMPTY_CHOICE: RuntimeChoice = {
 
 /**
  * What a run launches with: the picked runtime, or the machine's default when
- * nothing has been picked (the Test tab's Regenerate starts without the
- * picker). Null while the catalog or limits load, or when the pick is not one
- * Test runs allow. Fast mode is sent only where the model supports it.
+ * nothing has been picked. Null while the catalog or limits load, or when the
+ * pick is not one Test runs allow. Fast mode is sent only where the model
+ * supports it.
  */
 const resolveRuntime = (
   ready: boolean,
@@ -117,6 +127,14 @@ const resolveRuntime = (
       : undefined,
   };
 };
+
+/** Where the person chose the testing Services work, on the machine they chose it for. */
+interface PlaceSelection {
+  machineId: string | undefined;
+  choices: Readonly<Record<string, ServicePlaceChoice>>;
+}
+
+const NO_PLACES: PlaceSelection = { machineId: undefined, choices: {} };
 
 /** Whether a comparison leaves the Test or its script behind. */
 export const isBehind = (comparison: TestRunFreshness): boolean =>
@@ -161,8 +179,37 @@ export function useLeafTestRun({
   const checking = useRef(false);
   const acceptedRevision = useRef<string | undefined>(undefined);
   const regenerate = useRef(false);
+  // The dialog was opened from Regenerate script, so its run regenerates.
+  const [regenerating, setRegenerating] = useState(false);
   const machine = useMachineResolution(null, undefined, 2000);
   const machineId = machine.selectedMachine?.machineId;
+  const { setSelectedMachineId } = machine;
+  // Undefined until read for this opening; null inside when they cannot be read.
+  const [serviceNeeds, setServiceNeeds] = useState<{
+    needs: TestRunServiceNeeds | null;
+  }>();
+  const [placeSelection, setPlaceSelection] =
+    useState<PlaceSelection>(NO_PLACES);
+  const [placesUnavailable, setPlacesUnavailable] = useState(false);
+  const { nameOpen, registerOpenNameField } = useOpenNameFields();
+  useEffect(() => {
+    if (!dialogOpen) {
+      return;
+    }
+
+    let current = true;
+    void readServiceNeeds({ organizationId, projectId }, taskId).then(
+      (needs) => {
+        if (current) {
+          setServiceNeeds({ needs });
+        }
+      },
+    );
+    return () => {
+      current = false;
+      setServiceNeeds(undefined);
+    };
+  }, [dialogOpen, organizationId, projectId, readServiceNeeds, taskId]);
   const source = useMemo(
     () => (machineId ? { organizationId, projectId, machineId } : null),
     [organizationId, projectId, machineId],
@@ -315,60 +362,87 @@ export function useLeafTestRun({
   const boundServiceIds = services
     .filter((service) => boundIds.has(service.id))
     .map((service) => service.id);
+  // Only the Services the run is known to need, the testing Service first as the launch Service.
+  const runServiceIds = serviceNeeds
+    ? selectTestRunServices(
+        serviceNeeds.needs,
+        boundServiceIds,
+        preferredServiceIds,
+      )
+    : [];
+  const testingServiceIds = selectTestingServices(
+    serviceNeeds?.needs ?? null,
+    runServiceIds,
+  );
+  // A place belongs to one machine's folders, so another machine starts again.
+  const placeChoices =
+    placeSelection.machineId === machineId ? placeSelection.choices : {};
+  const handlePlaceChange = (choice: ServicePlaceChoice) =>
+    setPlaceSelection({
+      machineId,
+      choices: { ...placeChoices, [choice.serviceId]: choice },
+    });
+  const handleMachineChange = (nextMachineId: string) => {
+    setPlaceSelection(NO_PLACES);
+    setSelectedMachineId(nextMachineId);
+  };
+
   const title = t("testRun.sessionTitle", { name: taskName });
-  const binding: AgentSessionLaunchBinding | null = runtime
+  const runtimeConfig: AgentSessionConfigV2 | null = runtime
     ? {
-        organizationId,
-        projectId,
-        session: {
-          title,
-          entityType: EntityType.Task,
-          entityId: taskId,
-        },
-        runtime: {
-          provider: runtime.provider,
-          model: runtime.model,
-          ...(runtime.reasoningEffort
-            ? { reasoningEffort: runtime.reasoningEffort }
-            : {}),
-          ...(runtime.fastMode === undefined
-            ? {}
-            : { fastMode: runtime.fastMode }),
-          config: {
-            type: AgentSessionConfigV2TypeEnum.CodingSession,
-            version: AgentSessionConfigV2VersionEnum.V2,
+        type: AgentSessionConfigV2TypeEnum.CodingSession,
+        version: AgentSessionConfigV2VersionEnum.V2,
+        model: runtime.model,
+        ...(runtime.reasoningEffort ? { effort: runtime.reasoningEffort } : {}),
+        ...(runtime.fastMode === undefined
+          ? {}
+          : { fastMode: runtime.fastMode }),
+      }
+    : null;
+  const binding: AgentSessionLaunchBinding | null =
+    runtime && runtimeConfig
+      ? {
+          organizationId,
+          projectId,
+          session: {
+            title,
+            entityType: EntityType.Task,
+            entityId: taskId,
+          },
+          runtime: {
+            provider: runtime.provider,
             model: runtime.model,
             ...(runtime.reasoningEffort
-              ? { effort: runtime.reasoningEffort }
+              ? { reasoningEffort: runtime.reasoningEffort }
               : {}),
             ...(runtime.fastMode === undefined
               ? {}
               : { fastMode: runtime.fastMode }),
+            config: runtimeConfig,
           },
-        },
-        conversation: {
-          kind: "new",
-          body: { workflowType: WorkflowName.AgentSession, title },
-        },
-        start: {
-          handlerPromptType: "test_runner",
-          payload: (prompt) =>
-            ({
-              promptType: "test_runner",
-              testRun: {
-                targetItemId: taskId,
-                ...(regenerate.current
-                  ? { scriptAction: "REGENERATE" as const }
-                  : {}),
-                ...(acceptedRevision.current
-                  ? { acceptedFreshnessRevision: acceptedRevision.current }
-                  : {}),
-                ...(prompt ? { guidance: prompt } : {}),
-              },
-            }) satisfies RunCreatePayloadTestRunner,
-        },
-      }
-    : null;
+          conversation: {
+            kind: "new",
+            body: { workflowType: WorkflowName.AgentSession, title },
+          },
+          start: {
+            handlerPromptType: "test_runner",
+            payload: (prompt) =>
+              ({
+                promptType: "test_runner",
+                testRun: {
+                  targetItemId: taskId,
+                  ...(regenerate.current
+                    ? { scriptAction: "REGENERATE" as const }
+                    : {}),
+                  ...(acceptedRevision.current
+                    ? { acceptedFreshnessRevision: acceptedRevision.current }
+                    : {}),
+                  ...(prompt ? { guidance: prompt } : {}),
+                },
+              }) satisfies RunCreatePayloadTestRunner,
+          },
+        }
+      : null;
   const confirm = useConfirmTestFreshness();
   // Updating the Test is not a run: it gets every bound Service, the Test's own first.
   const authoringServiceIds = [
@@ -434,15 +508,14 @@ export function useLeafTestRun({
   };
   const launcher = useLaunchAgentSession(binding ?? undefined);
 
-  const handleRun = async (
-    choice?: "run" | "regenerate",
-    reviewedRevision = behind?.revision,
-  ) => {
+  const handleRun = async (choice?: "run" | "regenerate") => {
     if (
       checking.current ||
       launching ||
       !machineId ||
       !binding ||
+      !runtimeConfig ||
+      !serviceNeeds ||
       servicesLoading
     ) {
       return;
@@ -452,29 +525,27 @@ export function useLeafTestRun({
     setError(null);
     try {
       const comparison = await getFreshness(organizationId, projectId, taskId);
-      const needsDecision = isBehind(comparison);
+      // Regenerating already settles the script; only what the Test checks is left to ask about.
+      const needsDecision = regenerating
+        ? comparison.changedItems.length > 0
+        : isBehind(comparison);
       if (
         needsDecision &&
-        (!choice || reviewedRevision !== comparison.revision)
+        (!choice || behind?.revision !== comparison.revision)
       ) {
         setBehind(comparison);
         return;
       }
-      acceptedRevision.current = needsDecision
-        ? comparison.revision
-        : undefined;
-      regenerate.current = choice === "regenerate";
+      regenerate.current = regenerating || choice === "regenerate";
+      // The CLI requires the current comparison for every regeneration, behind or not.
+      acceptedRevision.current =
+        needsDecision || regenerate.current ? comparison.revision : undefined;
       setBehind(undefined);
-      // Only the Services the run is known to need, the testing Service first as the launch Service.
-      const needs = await readServiceNeeds(
-        { organizationId, projectId },
-        taskId,
-      );
-      const runServiceIds = selectTestRunServices(
-        needs,
-        boundServiceIds,
-        preferredServiceIds,
-      );
+      const places = buildLaunchPlaces(runServiceIds, {
+        sessionChoice: null,
+        perServiceChoices: placeChoices,
+        lockedBranch: null,
+      });
       const runBinding: AgentSessionLaunchBinding = {
         ...binding,
         ...(sourceProposalId
@@ -492,6 +563,11 @@ export function useLeafTestRun({
                 serviceIds: runServiceIds,
                 launchServiceId: runServiceIds[0],
               },
+              runtime: {
+                ...binding.runtime,
+                config: { ...runtimeConfig, ...places },
+              },
+              places,
             }
           : {}),
       };
@@ -533,17 +609,18 @@ export function useLeafTestRun({
     }
   };
 
-  /** Regenerates the script and runs, from the Test tab rather than the dialog. */
-  const handleRegenerate = (reviewed: TestRunFreshness) => {
-    setDialogOpen(true);
-    void handleRun("regenerate", reviewed.revision);
-  };
-
-  // Each opening starts again from the machine's default.
+  // Each opening starts again from the machine's default and its main folder.
   const openDialog = useCallback(() => {
     setSelection(EMPTY_CHOICE);
+    setPlaceSelection(NO_PLACES);
+    setRegenerating(false);
     setDialogOpen(true);
   }, []);
+  /** Opens the dialog for a run that regenerates the script; nothing starts until Run. */
+  const handleRegenerate = () => {
+    openDialog();
+    setRegenerating(true);
+  };
   const closeDialog = () => {
     if (launching) {
       return;
@@ -570,10 +647,31 @@ export function useLeafTestRun({
     error,
     // The dialog opens without a runtime so an unreadable-limits retry is reachable.
     canOpen: Boolean(machineId && !servicesLoading),
-    canRun: Boolean(machineId && runtime && !servicesLoading),
+    canRun: Boolean(
+      machineId &&
+      runtime &&
+      !servicesLoading &&
+      serviceNeeds &&
+      !placesUnavailable &&
+      !nameOpen,
+    ),
     unavailableReason,
     machine,
     machineId,
+    handleMachineChange,
+    regenerating,
+    place: {
+      organizationId,
+      projectId,
+      loading: !serviceNeeds || servicesLoading,
+      services: services
+        .filter(({ id }) => testingServiceIds.includes(id))
+        .map(({ id, name }) => ({ serviceId: id, name })),
+      choices: placeChoices,
+      registerOpenNameField,
+      onChange: handlePlaceChange,
+      onUnavailableChange: setPlacesUnavailable,
+    },
     runtimeChoice,
     runtime,
     binding,

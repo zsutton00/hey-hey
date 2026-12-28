@@ -72,7 +72,7 @@ export function TestMonitorFreshnessSettings({
     if (
       action === "RUN_ANYWAY" &&
       comparison.scriptState === "UNKNOWN" &&
-      !comparison.scriptCommit
+      !comparison.scriptPath
     ) {
       missingScript = true;
     }
