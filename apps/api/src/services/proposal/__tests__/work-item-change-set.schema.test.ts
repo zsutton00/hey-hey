@@ -1,5 +1,8 @@
 import type { WorkItemChangeSetOperation } from '@hey-hey/contracts/api/models';
-import { workItemChangeSetValidationRequestSchema } from '../work-item-change-set.schema';
+import {
+  relationshipDecisionSchema,
+  workItemChangeSetValidationRequestSchema,
+} from '../work-item-change-set.schema';
 
 const root = {
   refType: 'existing' as const,
@@ -250,7 +253,90 @@ describe('workItemChangeSetValidationRequestSchema', () => {
     },
   );
 
-  it('rejects a LOOP relationship with a non-portable predicate', () => {
+  describe('branch labels', () => {
+    const otherWorkItem = { refType: 'existing', id: root.id };
+    const existingRelationship = {
+      refType: 'existing',
+      id: '7a1f0c52-3c1e-4d8b-9a55-1d2f6f0b7c11',
+    };
+    const parseOnEveryPath = (predicate: string) => ({
+      create: workItemChangeSetValidationRequestSchema.safeParse({
+        root,
+        operations: [
+          {
+            op: 'relationship.create',
+            ref: temporaryRelationship,
+            source: root,
+            target: temporaryWorkItem,
+            edgeType: 'CONDITIONAL',
+            category: 'flow',
+            direction: 'forward',
+            predicate,
+          },
+        ],
+      }),
+      update: workItemChangeSetValidationRequestSchema.safeParse({
+        root,
+        operations: [
+          { op: 'relationship.update', ref: existingRelationship, predicate },
+        ],
+      }),
+      replace: relationshipDecisionSchema.safeParse({
+        relationship: existingRelationship,
+        decision: 'replace',
+        replacement: {
+          source: otherWorkItem,
+          target: otherWorkItem,
+          edgeType: 'CONDITIONAL',
+          category: 'flow',
+          direction: 'forward',
+          predicate,
+        },
+      }),
+    });
+
+    it.each([
+      'No script in either place, or regenerating',
+      'Nothing is behind, or only the script is and the dialog was opened from Regenerate script',
+      `Isn't "ready"? Größe – 50%; retry`,
+    ])('accepts ordinary punctuation on every path: %s', (label) => {
+      const { create, update, replace } = parseOnEveryPath(label);
+
+      expect([create.success, update.success, replace.success]).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    });
+
+    it.each([
+      ['blank', '   '],
+      ['multi-line', 'retry\nnow'],
+      ['over 200 characters', 'a'.repeat(201)],
+    ])('returns a %s label to the author on every path', (_case, label) => {
+      for (const result of Object.values(parseOnEveryPath(label))) {
+        expect(result.success).toBe(false);
+        expect(JSON.stringify(result.error?.issues)).toContain('predicate');
+      }
+    });
+
+    it('lets an update clear a label', () => {
+      expect(
+        workItemChangeSetValidationRequestSchema.safeParse({
+          root,
+          operations: [
+            {
+              op: 'relationship.update',
+              ref: existingRelationship,
+              predicate: null,
+            },
+          ],
+        }).success,
+      ).toBe(true);
+    });
+  });
+
+  it('rejects a multi-line LOOP label', () => {
     expect(
       workItemChangeSetValidationRequestSchema.safeParse({
         root,

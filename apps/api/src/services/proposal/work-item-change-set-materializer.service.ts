@@ -181,6 +181,7 @@ import {
 } from './work-item-change-set-projector.service';
 import {
   parseProposalApprovalFailure,
+  REQUEST_FIELD_REJECTED,
   proposalApprovalFailureMessage,
   serializeProposalApprovalFailure,
   toProposalApprovalFailureDiagnostic,
@@ -2987,10 +2988,16 @@ export class WorkItemChangeSetMaterializerService {
     operation: WorkItemChangeSetOperation,
   ): PersistedProposalApprovalFailure {
     const failure = normalizedFailure(error);
+    const operationPath = this.operationFieldPath(operationIndex, operation);
+    failure.diagnostic.issues = failure.diagnostic.issues.map((issue) =>
+      issue.code === REQUEST_FIELD_REJECTED
+        ? { ...issue, field: `${operationPath}.${issue.field}` }
+        : issue,
+    );
     if (failure.diagnostic.issues.length === 0) {
       failure.diagnostic.issues = [
         {
-          field: this.operationFieldPath(operationIndex, operation),
+          field: operationPath,
           code: 'CHECKPOINT_APPLICATION_FAILED',
           reason: failure.message,
           layer: 'structural',
