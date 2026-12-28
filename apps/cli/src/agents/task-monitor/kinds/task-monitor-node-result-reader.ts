@@ -23,13 +23,19 @@ export interface TaskMonitorNodeResultScope {
 
 /**
  * A node's durable normalized result: accepted, failed with a reason, needing setup with a reason,
- * or not available. Only an `ACCEPTED` result counts as done; anything else, including a missing
- * result, never does.
+ * not run with a reason and the person's step, or not available. Only an `ACCEPTED` result counts
+ * as done; anything else, including a missing result, never does.
  */
 export type TaskMonitorNodeResult =
   | { readonly outcome: 'ACCEPTED'; readonly reportId: string }
   | { readonly outcome: 'FAILED'; readonly reportId: string; readonly reason: string }
   | { readonly outcome: 'SETUP_NEEDED'; readonly reportId: string; readonly reason: string }
+  | {
+      readonly outcome: 'NOT_RUN';
+      readonly reportId: string;
+      readonly reason: string;
+      readonly step?: string;
+    }
   | { readonly outcome: 'MISSING'; readonly reason: string };
 
 export interface TaskMonitorNodeResultReaderDependencies {
@@ -51,8 +57,13 @@ const nodeResultPayloadSchema = z
     nodeId: z.string().uuid(),
     outcome: z.nativeEnum(MonitorNodeResultOutcome),
     reason: z.string().min(1),
+    step: z.string().min(1).optional(),
   })
-  .strict() satisfies z.ZodType<MonitorNodeResultReportPayload>;
+  .strict()
+  .transform(({ step, ...payload }) => ({
+    ...payload,
+    ...(step ? { step } : {}),
+  })) satisfies z.ZodType<MonitorNodeResultReportPayload, z.ZodTypeDef, unknown>;
 
 /**
  * Reads a node's normalized result: the newest MONITOR_NODE_RESULT report linked to the node's
@@ -100,6 +111,13 @@ export class TaskMonitorNodeResultReader {
           return { outcome: 'ACCEPTED', reportId: report.id };
         case MonitorNodeResultOutcome.SetupNeeded:
           return { outcome: 'SETUP_NEEDED', reportId: report.id, reason: payload.data.reason };
+        case MonitorNodeResultOutcome.NotRun:
+          return {
+            outcome: 'NOT_RUN',
+            reportId: report.id,
+            reason: payload.data.reason,
+            ...(payload.data.step ? { step: payload.data.step } : {}),
+          };
         case MonitorNodeResultOutcome.Failed:
           return { outcome: 'FAILED', reportId: report.id, reason: payload.data.reason };
       }

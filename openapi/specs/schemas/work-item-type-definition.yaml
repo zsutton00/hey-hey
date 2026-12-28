@@ -1971,12 +1971,12 @@ WorkItemTypeMonitorKindDisplay:
     verdicts:
       type: array
       minItems: 3
-      maxItems: 4
+      maxItems: 5
       description: >
         What each verdict the monitor records on a node is called and means.
         ACCEPTED, FAILED and BLOCKED are each declared exactly once;
-        SETUP_NEEDED may be declared at most once by a kind whose nodes can
-        report it. Run summaries and counts are generated from these entries.
+        SETUP_NEEDED and NOT_RUN may each be declared at most once by a kind
+        whose nodes can report them. Run summaries and counts are generated from these entries.
       items:
         $ref: "#/WorkItemTypeMonitorVerdict"
     resultReport:
@@ -1986,14 +1986,16 @@ WorkItemTypeMonitorNodeVerdict:
   type: string
   description: >
     Verdict the monitor records on a node. ACCEPTED means the node was accepted,
-    FAILED that it failed, SETUP_NEEDED that it did not run because what it
-    needs isn't set up (it never satisfies a dependency), BLOCKED that it did
-    not run because a node it depends on failed or needs setup.
+    FAILED that it failed, SETUP_NEEDED that it did not run because the Service
+    it checks has no working setup, NOT_RUN that something else stopped it
+    before it ran, BLOCKED that it did not run because a node it depends on was
+    not accepted. Only ACCEPTED satisfies a dependency.
   enum:
     - ACCEPTED
     - FAILED
     - BLOCKED
     - SETUP_NEEDED
+    - NOT_RUN
 
 WorkItemTypeMonitorVerdictMeaning:
   type: string

@@ -10,6 +10,7 @@ import {
 import {
   ReportAudience,
   ReportType,
+  AgentSessionServicePlaceKind,
   type RequirementTestSetupService,
 } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from '../../server/logger';
@@ -25,6 +26,8 @@ import {
 } from '../test-setup/test-setup';
 import { pendingQuestions } from '../../run/pending-question-store';
 import type { Run } from '../../run/run';
+import { activeServicePlace } from '../../run/service-active-place';
+import type { AgenticSession } from '../../session/types';
 import { askTestRunnerQuestionTool } from './ask-test-runner-question-tool';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import {
@@ -41,12 +44,22 @@ import {
 } from './test-run-services';
 
 export const testRunProgress = new TestRunProgressStore();
+
+/** One admitted Service and the checkout this run works in for it. */
+interface TestRunRepository {
+  serviceId: string;
+  path: string;
+  kind: AgentSessionServicePlaceKind;
+  /** Null when no branch is checked out, undefined when it could not be read. */
+  branch: string | null | undefined;
+}
+
 const preparedTests = new WeakMap<
   object,
   {
     runId: string;
     progress: TestRunProgress;
-    repositories: { serviceId: string; path: string }[];
+    repositories: TestRunRepository[];
     /** Services the Test likely checks and what tests them; null when they could not be read. */
     needs: TestRunServiceNeeds | null;
     /** The person's message, or what the setup card asks of this turn. */
@@ -119,6 +132,74 @@ const readLinkedServiceIds = async (
     });
     return [];
   }
+};
+
+/** Where the run works for each admitted Service, as the Run holds it. */
+const readRepositories = (run: AgenticSession): TestRunRepository[] =>
+  run.services.map(({ id, path }) => {
+    const place = activeServicePlace(run, id);
+    return {
+      serviceId: id,
+      path: place.kind === AgentSessionServicePlaceKind.Worktree ? place.worktreePath : path,
+      kind: place.kind,
+      branch: place.branch,
+    };
+  });
+
+const describeBranch = (branch: TestRunRepository['branch']): string => {
+  if (branch === undefined) {
+    return 'its branch could not be read';
+  }
+  return branch === null ? 'no branch checked out' : `on branch \`${branch}\``;
+};
+
+const describeRepositories = (repositories: readonly TestRunRepository[]): string =>
+  repositories.length === 0
+    ? 'No repository is admitted yet.'
+    : repositories
+        .map(({ serviceId, path, kind, branch }) => {
+          const folder =
+            kind === AgentSessionServicePlaceKind.Worktree ? 'worktree' : 'main folder';
+          return `- \`${serviceId}\`: ${folder} \`${path}\`, ${describeBranch(branch)}`;
+        })
+        .join('\n');
+
+/** What to do about the script: where to look for it, and what to write or bring over. */
+const describeScriptSteps = ({ test }: TestRunProgress): string => {
+  const { freshness, regenerate, testId } = test;
+  const { scriptPath, scriptCommit, scriptVersion, scriptState } = freshness ?? {};
+  const writing =
+    "Write a permanent test script in the testing Service's normal test location, following the runner's conventions and the existing tests there, from the captured assumptions, steps and expected outcome. When no existing spec or helper performs a step the way the Test words it, implement that step in the new script.";
+  const findByTrailer = `\`git log -F --grep="Hey-Hey-Test: ${testId}"\` finds the commits that saved it, and their \`Hey-Hey-Script\` trailer names its path`;
+
+  if (regenerate) {
+    return `The person chose to regenerate this Test's script. ${writing} ${
+      scriptPath
+        ? `Write it at its existing path, \`${scriptPath}\`.`
+        : `If a script for this Test already exists there, write it at that path: ${findByTrailer}.`
+    } If that file already has uncommitted changes, or is not tracked by git, change nothing: the run is blocked, and the person's step is to commit or discard that file, which you name. Its origin is \`WRITTEN\`.`;
+  }
+
+  const recordedPath = scriptPath ? `at its recorded path, \`${scriptPath}\`, or ` : '';
+  const bringOver =
+    scriptPath && scriptCommit
+      ? `If it is not there, but \`git cat-file -e "${scriptCommit}:${scriptPath}"\` shows its recorded commit is on this machine, bring that file over unchanged with \`git restore --source=${scriptCommit} --worktree -- "${scriptPath}"\`. Bring over any helper or fixture it needs that is also missing there the same way, and never replace one that exists. Do not fetch from a remote. Its origin is \`BROUGHT_OVER\`.`
+      : 'No earlier commit of it is recorded, so there is nothing to bring over.';
+  const recordedVersion = scriptVersion
+    ? ` For an untracked script at the recorded path, use Test version ${scriptVersion}, ${
+        scriptState === 'CURRENT'
+          ? `with wording fingerprint ${freshness?.wordingFingerprint}, because the check before this run found it current`
+          : 'and leave its wording fingerprint out'
+      }.`
+    : '';
+
+  return `Use the first of these that applies:
+
+1. Look for this Test's script where you work, ${recordedPath}through git: ${findByTrailer}. If the file is there, run it as it is, including fixes made since it was written. Don't rewrite it or commit it. Its origin is \`FOUND\`.
+2. ${bringOver}
+3. If neither exists, write one. ${writing} Its origin is \`WRITTEN\`.
+
+A script you found or brought over keeps the Test version and wording it came from. Read both from the \`Hey-Hey-Test-Version\` and \`Hey-Hey-Test-Wording\` trailers of the newest commit of that file that has them; a later fix may have none.${recordedVersion} Never guess the wording fingerprint: leave it out when you can't establish it. An older script still runs, and Hey Hey notes that in the Test report.`;
 };
 
 const describeMissingTester = (testedService: RequirementTestSetupService): string =>
@@ -269,7 +350,7 @@ export const testRunnerHandler = {
       ) {
         throw new Error('The Test ID does not match the session’s work item.');
       }
-      const repositories = run.services.map(({ id, path }) => ({ serviceId: id, path }));
+      const repositories = readRepositories(run);
       const preparedPayload = { ...payload };
       const configuration = new Configuration({
         accessToken: () => deps.auth.getAccessToken(),
@@ -326,7 +407,11 @@ export const testRunnerHandler = {
         deps.logger.debug('test_runner.prepared', {
           runId,
           taskId,
-          repositoryCount: repositories.length,
+          repositories: repositories.map(({ serviceId, kind, branch }) => ({
+            serviceId,
+            kind,
+            branch: branch === undefined ? 'unreadable' : branch,
+          })),
           servicesUnderTest: needs?.underTest ?? null,
           monitored,
         });
@@ -427,17 +512,23 @@ export const testRunnerHandler = {
 
   buildPrompt(payload) {
     const { progress, repositories, needs, reply, monitored } = readPreparedTest(payload);
-    const newScript =
-      (progress.test.regenerate ?? false) || progress.test.freshness?.scriptState === 'NONE';
     return `# Test runner
 
 Run this one Test and verify its written expected outcome with the test runner the project already uses for what the Test checks. Hey Hey records where tests live as tested-by relationships between Services; use them instead of searching repositories for a test setup.
 
 ## Where the Test runs
 
-1. Work out which Services the Test checks. Start from the Services below and match them to the Test's steps, expected outcome and cited items. Not every Service listed is necessarily checked, and the Test may check one that is not listed; \`list_services\` names the project's Services. When you cannot tell which Service it checks, ask with \`ask_test_runner_question\`, one option per candidate Service, then finish your turn without recording a result.
+1. Work out which Services the Test checks. Start from the Services below and match them to the Test's steps, expected outcome and cited items. Not every Service listed is necessarily checked, and the Test may check one that is not listed; \`list_services\` names the project's Services. When you cannot tell which Service it checks, ${
+      monitored
+        ? "don't ask: submit \`blocked\` (see below), with the question and the candidate Services as the person's \`step\`."
+        : 'ask with \`ask_test_runner_question\`, one option per candidate Service, then finish your turn without recording a result.'
+    }
 2. The tested-by relationships recorded for the listed Services are below. Each names a Service that holds tests for another, possibly the same Service, and its description says what those tests are and how they run, including the runner (Playwright, Cypress, Vitest or any other). For a Service the Test checks that is not listed, read what tests it with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and the Services as seeds (\`entityType: "SERVICE"\`, up to 10 per call).
-3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Asking shows the question and ends your turn: finish your turn without recording a result. The person's answer arrives as your next message; continue the run from there with the setup they chose.
+3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ${
+      monitored
+        ? "don't ask: submit \`blocked\` (see below), with the question and each candidate's testing Service and runner as the person's \`step\`."
+        : "ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Asking shows the question and ends your turn: finish your turn without recording a result. The person's answer arrives as your next message; continue the run from there with the setup they chose."
+    }
 4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration and authentication, and build on its existing fixtures and helpers. Do not search other repositories for a test setup, and do not run or write in them. The run is given only the Services it is expected to need, which may be none; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. Reading the code under test needs no access, so do not request it for that. If the testing Service is still not admitted and no check has run, the run is blocked (see below).
 
 The listed Services' recorded testing choices are below; for a Service that is not listed, the same \`get_edges\` read returns \`testingByService\`: a Service's recorded testing choice, in the person's words, with the date and who recorded it (\`not_wanted\`, wholly or for the parts its scope names; or \`not_yet\`; \`unreadable\` means unknown). A choice only stops setup offers the person did not ask for. This Test was run on purpose, so a recorded choice does not change what you do when nothing tests a Service the Test checks: show the setup card as below, and say in the card's context that the person recorded "not yet" or "not wanted" and when, so they can answer quickly. Use the wording and date with judgement; it is not a rule.
@@ -459,7 +550,7 @@ Setup needed describes a Service, never this Test or this session. It means one 
 
 Everything else that stops the run before a check has run is a blocker, not Setup needed and not a failure: the session's sandbox, an app that isn't running, sign-in that fails, refused access, an assumption that can't be met, missing written steps or expected outcome, or a script that couldn't be committed.
 
-1. Do everything you can first. Install packages that aren't installed yet with the project's own install command. Write any missing script, helper or fixture, and commit the script, even when you can't run it here. Work through what you can another way.
+1. Do everything you can first. Install packages that aren't installed yet with the project's own install command. Write any missing script, helper or fixture, and commit them as described under Script, even when you can't run the script here. Work through what you can another way.
 2. When only the person can do what is left, call \`create_report\` with target null, failureReason null, an empty evidence array and \`blocked\`: \`reason\` is what stops the run, in plain words, and \`step\` is the exact step or command for the person, including where to run it. Record no pass or fail for a check you didn't run. The Test gets no new result and keeps its previous one.
 3. ${
       monitored
@@ -473,18 +564,35 @@ ${describeNeeds(needs)}
 
 ${codingWorktreeAttachGuidance}
 
+## Where you work
+
+This run works in these folders, which the person chose or approved:
+
+${describeRepositories(repositories)}
+
+For a Service approved later, work in the editing folder its approval message names. Find, write, run and commit the script only in the testing Service's folder; read the others. Never create or switch a branch or worktree, and never work in another checkout of the same repository. A script that is missing here is no reason to ask to move.
+
 ## Script
 
-${
-  newScript
-    ? `Write a permanent test script in the testing Service's normal test location, following the runner's conventions and the existing tests there, from the captured assumptions, steps and expected outcome. When no existing spec or helper performs a step the way the Test words it, implement that step in the new script. Execute it once and inspect the output. Commit only the script on the run branch, including when its assertion fails. Include these Git trailers:
+${describeScriptSteps(progress)}
+
+### Committing it
+
+Execute the script once and inspect the output. Commit a script you wrote or brought over, including when its assertion fails:
+
+1. Read the branch checked out now, with \`git symbolic-ref --short -q HEAD\` in that folder. Commit on that branch, whatever its name.
+2. Commit only the files this run wrote or brought over: the script, and any helper or fixture it created or brought over for it. Name each path: \`git add -- <paths>\`, then \`git commit --only -- <paths>\`. Everything else in the folder, staged or not, belongs to the person: don't commit, stage, unstage, stash or change it.
+3. Include these Git trailers:
 Hey-Hey-Test: ${progress.test.testId}
 Hey-Hey-Test-Version: ${progress.test.testVersion}
 Hey-Hey-Script: <repository-relative path>
 Hey-Hey-Test-Wording: ${progress.test.freshness?.wordingFingerprint}
-Verify that the committed tree contains the script at that path. Include the path, full commit hash, Test version and wording fingerprint in the script field of the report submission.`
-    : `Run the previously committed script from the repository at the exact revision recorded in the pre-run check: ${progress.test.freshness?.scriptPath ?? 'see earlier Test report'} at ${progress.test.freshness?.scriptCommit ?? 'see earlier Test report'}. Verify its source Test version and wording fingerprint from the commit. Include its original path, commit, Test version and fingerprint (when recorded) in the report, including when it is out of date. If the script is unavailable, don't write another: the run is blocked, and the person's step is to choose Regenerate script for this Test.`
-}
+For a script you brought over, use its original version and wording in the trailers instead, and leave the wording out when it is unknown.
+4. Verify that the committed tree contains the script at that path.
+
+When no branch is checked out, a commit would belong to no branch and be lost. Run the Test anyway, make no commit, leave the files where you wrote them and record the result. That is neither a blocker nor a failure.
+
+In the report's \`script\` field, give \`path\`, \`origin\`, \`testVersion\`, \`wordingFingerprint\` when known, and \`commit\`: the full hash of the newest commit of that file on the branch, holding exactly what you ran. Leave \`commit\` out when what you ran is not committed, so the Test report says it was not saved to a branch.
 
 Use the runner only to execute the selected script. If committing or verifying fails after a check ran, record the cause in failureReason; before that, the run is blocked. Preserve the Test and application code.
 
@@ -502,7 +610,7 @@ Only run from admitted repositories: those listed below and any approved later. 
 
 Add the video and screenshots the runner saved to \`media\`, as an array of absolute file paths, whether the run passed or failed. Find them in the runner's output, which usually prints where it saved them, or in its configured output folders, and take only the files this run made. When the person ran the command and pasted its output, take the paths from what they pasted and resolve relative ones against the folder they ran it in. Images (PNG, JPEG, WebP, GIF) and videos (MP4, WebM) can be shown. Hey Hey keeps its own copy with this run on this computer and nothing is uploaded, so submit the files where they are: don't copy, convert or upload them, and never write a local path in \`evidence\`, a check's detail or \`failureReason\`. Leave \`media\` out when the runner saved none; don't change the project's runner configuration to record some.
 
-Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, except after a pass or a fail of a setup chosen on the card, where \`record_test_setup\` comes after it as described above and is your last action. Supply payload fields target, failureReason and evidence, media when the runner saved any, setupNeeded or blocked only as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
+Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, except after a pass or a fail of a setup chosen on the card, where \`record_test_setup\` comes after it as described above and is your last action. Supply payload fields target, failureReason, evidence and script, media when the runner saved any, setupNeeded or blocked only as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
 
 Captured Test, run guidance and admitted repositories:
 ${JSON.stringify({ ...progress, repositories }, null, 2)}${reply ?? ''}`;

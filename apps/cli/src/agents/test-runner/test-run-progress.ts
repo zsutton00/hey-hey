@@ -58,18 +58,27 @@ export const testCheckResult = z.strictObject({
   outcome: z.enum(['PASSED', 'FAILED', 'NOT_RUN']),
   detail: text,
 });
-export const testRunConclusion = z.object({
-  script: z
-    .strictObject({
-      path: text,
-      commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
-      testVersion: z.iso.datetime({ offset: true }),
-      wordingFingerprint: z
-        .string()
-        .regex(/^sha256:[0-9a-f]{64}$/)
-        .optional(),
-    })
+const executedScript = z.strictObject({
+  path: text,
+  /** Absent when what ran was not saved to a branch. */
+  commit: z
+    .string()
+    .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
     .optional(),
+  testVersion: z.iso.datetime({ offset: true }),
+  /** Absent when the wording the script came from could not be established. */
+  wordingFingerprint: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/)
+    .optional(),
+  origin: z.enum(
+    ['FOUND', 'BROUGHT_OVER', 'WRITTEN'],
+    'Say where the script came from: FOUND where the run works, BROUGHT_OVER from its recorded commit, or WRITTEN by this run.',
+  ),
+});
+
+export const testRunConclusion = z.object({
+  script: executedScript.optional(),
   target: text.nullable(),
   failureReason: text.nullable(),
   evidence: z.array(z.strictObject({ label: text, url: z.url({ protocol: /^https?$/ }) })),
@@ -123,6 +132,8 @@ const keptMedia = z.strictObject({
  * Service, or from the agent's submission. A blocked run has no conclusion, so it is never saved.
  */
 const savedConclusion = testRunConclusion.omit({ blocked: true }).extend({
+  /** Runs saved before the origin was recorded have none. */
+  script: executedScript.partial({ origin: true }).optional(),
   setupNeeded: text.optional(),
   /** The Run's own copies of `media`. Absent until they are made, null when there are none. */
   keptMedia: keptMedia.nullable().optional(),

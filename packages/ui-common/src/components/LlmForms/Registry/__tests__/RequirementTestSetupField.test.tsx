@@ -309,6 +309,40 @@ it("shows a proven run with its command and outcome, and offers to keep fixing a
     ),
   );
 
+  // Something other than setup blocks the run: the card gives the person's step.
+  rerender(
+    card({
+      idempotencyToken: "asked-for-a-step",
+      run: {
+        ...run,
+        outcome: "NOT_RUN",
+        detail: "The tests can't sign in.",
+        step: "Run pnpm auth:refresh, then tell me what it says.",
+      },
+    }),
+  );
+  expect(screen.getByText("The tests can't sign in.")).toBeInTheDocument();
+  expect(
+    screen.getByText("Run pnpm auth:refresh, then tell me what it says."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Setup needed/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Stop for now" }));
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idempotencyToken: "asked-for-a-step",
+        answers: { choice: "skipped" },
+      }),
+    ),
+  );
+  rerender(
+    card({
+      answer: { choice: "skipped" },
+      run: { ...run, outcome: "NOT_RUN" },
+    }),
+  );
+  expect(screen.getByText(/^Stopped for now/)).toBeInTheDocument();
+
   rerender(
     card({
       answer: { choice: "needs_setup" },

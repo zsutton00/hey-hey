@@ -539,7 +539,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
         const recorded = node?.outcome?.status;
         if (
           node?.agentSessionId === effect.agentSessionId &&
-          (recorded === 'FAILED' || recorded === 'SETUP_NEEDED')
+          (recorded === 'FAILED' || recorded === 'SETUP_NEEDED' || recorded === 'NOT_RUN')
         ) {
           return this.continueAfterNodeFailure(effect, monitor);
         }
@@ -977,7 +977,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
         outcome: verdict.outcome,
         reason: verdict.reason,
       });
-      return this.recordFailedNode(effect, nodeId, verdict.reason, verdict.outcome);
+      return this.recordFailedNode(effect, nodeId, verdict.reason, verdict.outcome, verdict.step);
     }
 
     this.dependencies.logger.info('task_monitor.supervision.direct.accepted', {
@@ -994,11 +994,12 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     effect: EvaluateTaskMonitorSettledRunEffect,
     taskId: string,
     reason: string,
-    status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
+    status: 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN' = 'FAILED',
+    step?: string,
   ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
     const runtime = this.dependencies.taskMonitorStartRuntime;
     const monitor = await runtime.readMonitor({ ...effect, monitorId: effect.taskMonitorId });
-    const updated = await runtime.persistNodeFailure(monitor, taskId, reason, status);
+    const updated = await runtime.persistNodeFailure(monitor, taskId, reason, status, step);
     this.dependencies.logger.warn('task_monitor.node.failed', {
       monitorId: effect.taskMonitorId,
       taskId,

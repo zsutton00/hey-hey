@@ -71,7 +71,8 @@ const runFollowUpPayloadSchema = z.discriminatedUnion('origin', [
         promptType: z.literal(LocalPromptType.TestRunner),
         testRun: z.object({
           targetItemId: z.string().min(1),
-          guidance: z.string().min(1),
+          /** Empty when the Test is running without guidance. */
+          guidance: z.string(),
           setupRequestId: z.string().min(1),
         }),
       }),

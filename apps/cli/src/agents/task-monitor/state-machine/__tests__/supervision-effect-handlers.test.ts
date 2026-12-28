@@ -256,13 +256,20 @@ describe('Task Monitor settled-Run evaluation', () => {
         source: TaskMonitorStartMonitor,
         taskId: string,
         reason: string,
-        status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
+        status: 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN' = 'FAILED',
+        step?: string,
       ): Promise<TaskMonitorStartMonitor> => ({
         ...source,
         definition: {
           ...source.definition,
           executionPlan: source.definition.executionPlan.map((node) =>
-            node.taskId === taskId ? { ...node, outcome: { status, reason } } : node,
+            node.taskId === taskId
+              ? {
+                  ...node,
+                  outcome:
+                    status === 'NOT_RUN' && step ? { status, reason, step } : { status, reason },
+                }
+              : node,
           ),
         },
       }),
@@ -703,6 +710,18 @@ describe('Task Monitor settled-Run evaluation', () => {
         status: 'SETUP_NEEDED',
       },
       {
+        case: 'a not-run result',
+        nodeResults: [
+          turnResult({
+            ...nodeResultPayload(settledNode, 'NOT_RUN', "The payments app isn't running."),
+            step: 'Run `pnpm dev:payments`.',
+          }),
+        ],
+        reason: "The payments app isn't running.",
+        status: 'NOT_RUN',
+        step: 'Run `pnpm dev:payments`.',
+      },
+      {
         case: 'a result for another node',
         nodeResults: [turnResult(nodeResultPayload(nextNode, 'ACCEPTED'))],
         reason: `No valid MONITOR_NODE_RESULT report for node ${settledNode}`,
@@ -728,7 +747,7 @@ describe('Task Monitor settled-Run evaluation', () => {
       { case: 'no result', nodeResults: [], reason: 'No valid MONITOR_NODE_RESULT report' },
     ])(
       'records the reason and continues without a coordinator run on $case',
-      async ({ nodeResults, reason, status = 'FAILED' }) => {
+      async ({ nodeResults, reason, status = 'FAILED', step }) => {
         const { handler, runTaskMonitor, completeMonitor, haltMonitor } = await decisionHarness(
           TaskMonitorReviewMode.AgentDecides,
           { action: 'WAIT', rationale: 'unused' },
@@ -742,7 +761,11 @@ describe('Task Monitor settled-Run evaluation', () => {
             executionPlan: [
               expect.objectContaining({
                 taskId: settledNode,
-                outcome: { status, reason: expect.stringContaining(reason) },
+                outcome: {
+                  status,
+                  reason: expect.stringContaining(reason),
+                  ...(step ? { step } : {}),
+                },
               }),
             ],
           },

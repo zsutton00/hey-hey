@@ -63,15 +63,17 @@ export type TaskMonitorAcceptanceResult =
   | { readonly accepted: false; readonly reason: string };
 
 /**
- * What direct acceptance hands the monitor: accept the node, or record it as failed or needing
- * setup with a reason. Neither of the latter is done.
+ * What direct acceptance hands the monitor: accept the node, or record it as failed, needing setup
+ * or not run, with a reason. None of the latter is done.
  */
 export type TaskMonitorDirectVerdict =
   | { readonly accept: true }
   | {
       readonly accept: false;
-      readonly outcome: 'FAILED' | 'SETUP_NEEDED';
+      readonly outcome: 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN';
       readonly reason: string;
+      /** For NOT_RUN, what the person can do so the node can run. */
+      readonly step?: string;
     };
 
 /** A kind whose every policy is declared and whose policies form a supported combination. */
@@ -306,8 +308,8 @@ export class TaskMonitorKind {
 
   /**
    * Direct acceptance's verdict on a node: its durable normalized result. At settlement, pass the
-   * Turn's report IDs so only a result that Turn produced can settle it. A setup-needed result
-   * keeps that outcome; a missing, failed or malformed result fails the node.
+   * Turn's report IDs so only a result that Turn produced can settle it. A setup-needed or not-run
+   * result keeps that outcome; a missing, failed or malformed result fails the node.
    */
   public async judgeSettled(scope: TaskMonitorNodeResultScope): Promise<TaskMonitorDirectVerdict> {
     const result = await this.dependencies.results.read(scope);
@@ -316,6 +318,13 @@ export class TaskMonitorKind {
         return { accept: true };
       case 'SETUP_NEEDED':
         return { accept: false, outcome: 'SETUP_NEEDED', reason: result.reason };
+      case 'NOT_RUN':
+        return {
+          accept: false,
+          outcome: 'NOT_RUN',
+          reason: result.reason,
+          ...(result.step ? { step: result.step } : {}),
+        };
       case 'FAILED':
       case 'MISSING':
         return { accept: false, outcome: 'FAILED', reason: result.reason };

@@ -1,14 +1,17 @@
 import { TestFreshnessIndicator } from "./TestFreshnessIndicator";
 import {
   ButtonBase,
+  Box,
   Button,
   Checkbox,
   Chip,
+  Link,
   Stack,
   Typography,
 } from "@mui/material";
 import { useState, type ReactNode } from "react";
 import {
+  WorkItemTypeMonitorNodeVerdict,
   WorkItemTypeMonitorVerdictMeaning,
   type TaskMonitorExecutionDefinition,
   type TaskMonitorExecutionNodeLaunchConfiguration,
@@ -16,9 +19,12 @@ import {
   type WorkItemTypeMonitorKindDisplay,
 } from "../../api";
 import upperFirst from "lodash/upperFirst.js";
+import { usePathService } from "../../contexts/PathServiceContext";
+import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import {
   monitorNodeStates,
   monitorProgressSummary,
+  monitorVerdictDisplay,
   monitorWords,
   type MonitorNodeState,
 } from "./monitorKindDisplay";
@@ -337,6 +343,11 @@ function describeBlocked(
       ? `Waiting on ${rootName}, which needs setup.`
       : `Waiting on an earlier item that needs setup. ${reason}`;
   }
+  if (rootStatus === "NOT_RUN") {
+    return rootName
+      ? `Waiting on ${rootName}, which did not run.`
+      : `Waiting on an earlier item that did not run. ${reason}`;
+  }
   return `Blocked by ${rootName ?? "an earlier failure"}. ${reason}`;
 }
 
@@ -367,9 +378,9 @@ function VerdictRow({
 }) {
   const { node, entry, verdict, pending } = state;
   const words = monitorWords(display);
-  const declared = display.verdicts.find(
-    (candidate) => candidate.verdict === verdict,
-  );
+  const shown = verdict ? monitorVerdictDisplay(display, verdict) : null;
+  const notRun = verdict === WorkItemTypeMonitorNodeVerdict.NotRun;
+  const paths = usePathService();
   const outcome = entry.outcome;
   const name = names.get(node.taskId);
 
@@ -421,8 +432,9 @@ function VerdictRow({
           <Chip
             size="small"
             data-testid="task-monitor-verdict"
-            label={declared ? upperFirst(declared.label) : pending}
-            color={declared ? CHIP_COLORS[declared.meaning] : "default"}
+            label={shown ? upperFirst(shown.label) : pending}
+            color={shown ? CHIP_COLORS[shown.meaning] : "default"}
+            variant={notRun ? "outlined" : "filled"}
           />
         )}
       </Stack>
@@ -441,9 +453,30 @@ function VerdictRow({
             : outcome.reason}
         </Typography>
       ) : null}
+      {outcome?.status === "NOT_RUN" && outcome.step ? (
+        <Box data-testid="task-monitor-verdict-step">
+          <MarkdownRenderer
+            sx={{ typography: "body2", overflowWrap: "anywhere" }}
+          >{`**Your step:** ${outcome.step}`}</MarkdownRenderer>
+        </Box>
+      ) : null}
+      {notRun && entry.agentSessionId ? (
+        <Link
+          variant="body2"
+          href={paths.agentSession({
+            projectId,
+            agentSessionId: entry.agentSessionId,
+          })}
+          data-testid="task-monitor-not-run-session"
+          sx={{ alignSelf: "flex-start" }}
+        >
+          Open session
+        </Link>
+      ) : null}
       {!setup &&
-      declared &&
-      declared.meaning !== WorkItemTypeMonitorVerdictMeaning.Blocked &&
+      shown &&
+      !notRun &&
+      shown.meaning !== WorkItemTypeMonitorVerdictMeaning.Blocked &&
       display.resultReport ? (
         <TaskMonitorNodeReport
           organizationId={organizationId}

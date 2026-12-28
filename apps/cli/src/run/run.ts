@@ -132,6 +132,7 @@ import { ActivePlatformToolCatalog } from '../agents/platform-mcp-proxy/catalog'
 import {
   RequirementTestSetup,
   type RequirementTestSetupDependencies,
+  type TestSetupRunReport,
 } from '../agents/test-setup/test-setup';
 import { ToolQuestion } from './tool-question';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
@@ -2898,6 +2899,18 @@ export class Run {
     }
   }
 
+  /**
+   * Shows what blocks a setup run and the person's step on a new copy of its card, as the whole
+   * reply for this turn. Returns false when no card could be shown.
+   */
+  async showBlockedTestSetup(requestId: string, report: TestSetupRunReport): Promise<boolean> {
+    const shown = (await this.requirementTestSetup?.conclude(this, requestId, report)) ?? false;
+    if (shown && this.activeTurn) {
+      this.activeTurn.repliesWithCard = true;
+    }
+    return shown;
+  }
+
   /** Accepts a person's answer to a test setup card this Run showed. */
   answerRequirementTestSetup(input: QuestionAnswerInput) {
     if (!this.requirementTestSetup) {
@@ -2952,11 +2965,15 @@ export class Run {
     });
   }
 
-  /** Starts the next turn as the general Test runner, to prove a setup chosen while authoring. */
+  /**
+   * Starts the next turn as the general Test runner, to prove a setup chosen while authoring or to
+   * settle a blocked run the person stopped.
+   */
   async admitTestSetupRun(input: {
     requestId: string;
     userId: string;
     testId: string;
+    /** Empty when the Test is running without guidance. */
     guidance: string;
     /** The card answer being proven. A corrected answer runs the same Test again. */
     round: string;
