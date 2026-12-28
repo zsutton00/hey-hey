@@ -2,7 +2,7 @@ import type {
   MonitorNodeResultReportPayload,
   TestReportPayload,
 } from '@hey-hey/contracts/api/models';
-import type { FinishedTestRun } from './test-run-progress';
+import type { FinishedTestRun, TestRunBlocker } from './test-run-progress';
 
 function checkScriptProvenance(run: FinishedTestRun): string | null {
   const { freshness, regenerate } = run.test;
@@ -31,8 +31,22 @@ function checkScriptProvenance(run: FinishedTestRun): string | null {
 }
 
 /**
- * A run that could not start because tests aren't set up never executed, so both its Test result
- * and its node result are Setup needed, never a pass or a failure.
+ * What a Test monitor records for a run something other than setup blocked. There is no Test report,
+ * so the Test keeps its previous result.
+ */
+export const buildNotRunResult = (testId: string, { reason, step }: TestRunBlocker) =>
+  ({
+    reportType: 'MONITOR_NODE_RESULT',
+    summary: `Not run: ${reason}`,
+    nodeId: testId,
+    outcome: 'NOT_RUN',
+    reason,
+    step,
+  }) satisfies MonitorNodeResultReportPayload;
+
+/**
+ * A run whose Service has no working test setup never executed, so both its Test result and its
+ * node result are Setup needed, never a pass or a failure.
  */
 function buildSetupNeededReports(run: FinishedTestRun, reason: string) {
   const { testId, testVersion, requirements, guidance } = run.test;
@@ -121,6 +135,7 @@ export function buildTestRunReports(run: FinishedTestRun) {
     guidance,
     target,
     evidence,
+    ...(run.conclusion.keptMedia ? { media: run.conclusion.keptMedia } : {}),
     steps,
     reportType: 'TEST_REPORT',
     ...(freshness ? { freshness, ranAnyway: ranAnyway ?? false } : {}),

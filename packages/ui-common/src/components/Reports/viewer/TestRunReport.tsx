@@ -4,6 +4,7 @@ import type { ReportDto, TestReportPayload } from "../../../api";
 import { TestRequirementCitationsSection } from "../../shared/TestRequirementCitationsSection";
 import { CheckedByPerson } from "../../TestResults/CheckedByPerson";
 import { ReportLabeledText } from "./reportPrimitives";
+import { TestRunMediaSection } from "./TestRunMediaSection";
 
 const stepLabels = {
   PASSED: "testRun.stepPassed",
@@ -76,6 +77,7 @@ export function TestRunReport({
           testId="test-run-report-failed-step"
         />
       )}
+      {payload.media && <TestRunMediaSection media={payload.media} />}
       {requirementsInDoubt &&
         requirementsInDoubt.length > 0 &&
         report.projectId && (

@@ -195,6 +195,7 @@ export const createProjectModeLaunchResumeProbeDependencies = async (
     const agentRuntime = new AgentApplicationRuntime({
       runStore: infrastructure.runStore,
       oauthClient: infrastructure.oauthClient,
+      keyPairStore: infrastructure.keyPairStore,
       signInInstruction: infrastructure.signInInstruction,
       apiBaseUrl: infrastructure.normalizedApiBaseUrl,
       logger: infrastructure.logger.child({ component: 'mode-probe.agents' }),

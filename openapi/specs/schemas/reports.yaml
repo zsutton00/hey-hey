@@ -2586,12 +2586,13 @@ MonitorNodeResultOutcome:
     - ACCEPTED
     - FAILED
     - SETUP_NEEDED
+    - NOT_RUN
   description: >
-    The normalized verdict on one monitor node: accept it, fail it, or record
-    that it could not run because what it needs isn't set up. Only ACCEPTED
-    makes the node done under a normalized-result monitor kind; SETUP_NEEDED
-    carries a reason the same way FAILED does and never satisfies a
-    dependency.
+    The normalized verdict on one monitor node: accept it, fail it, record
+    that the Service it checks has no working setup (SETUP_NEEDED), or record
+    that something else stopped it before it ran (NOT_RUN). Only ACCEPTED makes
+    the node done under a normalized-result monitor kind; the others carry a
+    reason and never satisfy a dependency.
 
 MonitorNodeResultReportPayload:
   description: >
@@ -2625,8 +2626,14 @@ MonitorNodeResultReportPayload:
           type: string
           minLength: 1
           description: >
-            Why the node was accepted, failed or needs setup. A failure's or
-            setup-needed reason is shown on the node's row.
+            Why the node was accepted, failed, needs setup or did not run. Any
+            reason but an acceptance's is shown on the node's row.
+        step:
+          type: string
+          minLength: 1
+          description: >
+            For NOT_RUN, the exact step or command the person can take so the
+            node can run.
 
 TestReportCheckedBy:
   type: object
@@ -2737,9 +2744,10 @@ TestReportPayload:
           type: string
           enum: [PASSED, FAILED, SETUP_NEEDED]
           description: >
-            PASSED and FAILED mean the Test ran. SETUP_NEEDED means it could
-            not run because tests for what it checks are not set up yet; it is
-            never a pass.
+            PASSED and FAILED mean the Test ran. SETUP_NEEDED means no Service
+            is recorded as testing the one it checks, or the testing Service
+            has no test runner set up; it is never a pass. A run stopped by
+            anything else before a check ran saves no Test report.
         failureReason:
           type: string
           minLength: 1
@@ -2772,6 +2780,58 @@ TestReportPayload:
               url:
                 type: string
                 format: uri
+        media:
+          $ref: "#/TestReportMedia"
+
+TestReportMedia:
+  type: object
+  description: >
+    The video and screenshots one Test run saved. The files stay on the
+    computer that ran the Test; this names them and where they are held, and
+    never carries their contents or a local path.
+  additionalProperties: false
+  required: [runId, machineId, files]
+  properties:
+    runId:
+      type: string
+      format: uuid
+      description: The Run that keeps the files.
+    machineId:
+      type: string
+      minLength: 1
+      description: The paired machine that holds that Run.
+    files:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/TestReportMediaFile"
+
+TestReportMediaFile:
+  type: object
+  additionalProperties: false
+  required: [mediaId, fileName, mediaType]
+  properties:
+    mediaId:
+      type: string
+      format: uuid
+      nullable: true
+      description: Identifies the Run's copy, or null when the file could not be copied.
+    fileName:
+      type: string
+      minLength: 1
+      description: Plain file name, without a directory.
+    mediaType:
+      $ref: "#/TestReportMediaType"
+
+TestReportMediaType:
+  type: string
+  enum:
+    - image/png
+    - image/jpeg
+    - image/webp
+    - image/gif
+    - video/mp4
+    - video/webm
 
 FeatureSyncHandoffReportNote:
   type: object

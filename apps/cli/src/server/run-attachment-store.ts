@@ -129,6 +129,30 @@ export class RunAttachmentStore {
     }
   }
 
+  /** Copies a file already on this computer into the Run's storage and returns its new id. */
+  public async copyIn(runId: string, sourcePath: string): Promise<string> {
+    const fileName = path.basename(sourcePath);
+    if (!isAttachmentRunId(runId) || !isPlainAttachmentName(fileName)) {
+      throw new Error('Invalid attachment input');
+    }
+
+    const attachmentId = randomUUID();
+    const directory = path.join(this.baseDir, 'run-attachments', runId, attachmentId);
+    try {
+      await fs.mkdir(directory, { recursive: true });
+      // Clones where the file system can, so a large video costs no time or space.
+      await fs.copyFile(
+        sourcePath,
+        path.join(directory, fileName),
+        fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
+      );
+      return attachmentId;
+    } catch (error) {
+      await fs.rm(directory, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
   public async saveStaged(
     fileName: string,
     bytes: Buffer,

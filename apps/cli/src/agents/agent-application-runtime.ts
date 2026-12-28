@@ -24,10 +24,15 @@ import { PlanSubmissionAdmissionClient } from './plan-shaping/plan-submission-ad
 import { raiseUncertaintyTool } from './submission-tools/raise-uncertainty-tool';
 import { createJevClient, type JevClient } from '../jev/client';
 import type { DecisionModel } from './context-trimming/context-trimmer';
+import type { KeyPairStore } from '../credentials';
+import { RunAttachmentStore } from '../server/run-attachment-store';
+import { TestRunMedia } from './test-runner/test-run-media';
 
 export interface AgentApplicationRuntimeDependencies {
   runStore?: RunStore;
   oauthClient: OAuthClient;
+  /** Names the computer that keeps a Test run's video and screenshots. */
+  keyPairStore: Pick<KeyPairStore, 'loadCurrentMachineId'>;
   /** How a person signs this CLI in again, for its profile and environment. */
   signInInstruction: string;
   apiBaseUrl: string;
@@ -143,7 +148,18 @@ export class AgentApplicationRuntime {
       }),
     });
     this.baseSubmissionTools = [
-      new CreateReportTool(this.createReportProxy, undefined, dependencies.logger),
+      new CreateReportTool(
+        this.createReportProxy,
+        undefined,
+        dependencies.logger,
+        undefined,
+        undefined,
+        new TestRunMedia(
+          dependencies.keyPairStore,
+          dependencies.logger.child({ component: 'test-runner.media' }),
+          new RunAttachmentStore(dependencies.runStore?.getDataDirectory()),
+        ),
+      ),
       suggestFeatureVerificationTool,
       raiseUncertaintyTool,
     ];

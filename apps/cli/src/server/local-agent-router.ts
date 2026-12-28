@@ -6,6 +6,7 @@ import { createStagedRunAttachmentsRouter } from './routes/staged-run-attachment
 import { createWalkthroughSourceRouter } from './routes/walkthrough-source';
 import { RunAttachmentStore } from './run-attachment-store';
 import { createRunAttachmentsRouter } from './routes/run-attachments';
+import { createRunMediaRouter } from './routes/run-media';
 import express from 'express';
 import type { BrowserToolsHttpController } from '../agents/browser-tools/http-mcp';
 import { createBrowserToolsRouter } from './routes/browser-tools';
@@ -73,6 +74,15 @@ export class LocalAgentRouter {
         keyPairStore,
         logger,
         restoreCoordinator: runReadRestoreCoordinator,
+        attachmentStore: new RunAttachmentStore(this.dependencies.dataDirectory),
+      }),
+    );
+    this.app.use(
+      '/api/local/runs',
+      createRunMediaRouter({
+        allowedOrigins,
+        keyPairStore,
+        logger,
         attachmentStore: new RunAttachmentStore(this.dependencies.dataDirectory),
       }),
     );
