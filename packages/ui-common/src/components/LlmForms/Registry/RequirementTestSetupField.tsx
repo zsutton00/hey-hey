@@ -24,6 +24,7 @@ import {
 import { useSubmitControllerAuthorizedQuestionAnswer } from "../../../data/hooks/useSubmitControllerAuthorizedQuestionAnswer";
 import { getErrorMessage } from "../../../utils/errorUtils";
 import { ConversationCard } from "../../Conversation/Card/ConversationCard";
+import { MarkdownRenderer } from "../../shared/MarkdownRenderer";
 import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
 import type { FieldComponentProps, FieldConfig } from "./types";
 import { useProjectAccess } from "../../ProjectAccess";
@@ -87,7 +88,8 @@ function TestSetupCard({
 
   const { answer, run, testedService, recording } = payload;
   const serviceName = testedService.name;
-  const blocked = run?.outcome === "SETUP_NEEDED" && answer === undefined;
+  const blocked =
+    run !== undefined && !provesSetup(run) && answer === undefined;
   const completed =
     conversationMessage?.message.status === MessageStatus.Completed;
   // A Couldn't record copy waits for Try again or Stop for now until the CLI settles it.
@@ -384,6 +386,10 @@ function TestSetupCard({
   );
 }
 
+/** Passed and Failed both prove the setup; otherwise no check ran. */
+const provesSetup = ({ outcome }: RequirementTestSetupRun) =>
+  outcome === "PASSED" || outcome === "FAILED";
+
 const serviceNameOf = (
   payload: RequirementTestSetupPayload,
   serviceId: string | undefined,
@@ -397,6 +403,40 @@ function BlockedRun({
   run: RequirementTestSetupRun;
 }) {
   const where = serviceNameOf(payload, run.testingServiceId);
+  if (run.outcome === "NOT_RUN") {
+    return (
+      <>
+        <Typography variant="subtitle1" fontWeight={600}>
+          I need your help to finish this run{where ? ` in ${where}` : ""}.
+        </Typography>
+        {run.detail && (
+          <Box>
+            <Typography variant="subtitle2" fontWeight={600}>
+              What’s blocking it
+            </Typography>
+            <MarkdownRenderer sx={{ typography: "body2" }}>
+              {run.detail}
+            </MarkdownRenderer>
+          </Box>
+        )}
+        {run.step && (
+          <Box data-testid="requirement-test-setup-step">
+            <Typography variant="subtitle2" fontWeight={600}>
+              Your step
+            </Typography>
+            <MarkdownRenderer sx={{ typography: "body2" }}>
+              {run.step}
+            </MarkdownRenderer>
+          </Box>
+        )}
+        <Typography variant="body2" color="text.secondary">
+          “{run.testName}” has no new result until a check runs. I’ll record the
+          setup once it passes or fails.
+        </Typography>
+      </>
+    );
+  }
+
   return (
     <>
       {payload.lead && (
@@ -495,7 +535,7 @@ function SettledCard({
   const { answer, run, lead, setupGuide, recording } = payload;
   const serviceName = payload.testedService.name;
 
-  if (run && run.outcome !== "SETUP_NEEDED") {
+  if (run && provesSetup(run)) {
     return (
       <>
         <ProvenRun payload={payload} run={run} recording={recording} />
@@ -543,7 +583,13 @@ function SettledCard({
           </Typography>
         );
       case RequirementTestSetupChoice.Skipped:
-        return <Typography variant="body2">Skipped for now.</Typography>;
+        return (
+          <Typography variant="body2">
+            {run
+              ? `Stopped for now. Nothing is recorded as testing ${serviceName}.`
+              : "Skipped for now."}
+          </Typography>
+        );
       default:
         return (
           <Typography variant="body2">

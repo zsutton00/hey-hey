@@ -77,8 +77,14 @@ export const buildTestSetupGuide = (testedServiceName: string): RequirementTestS
 const SHOWN_AGAIN_LEAD =
   'Still waiting for your answer. This card is shown again here so you do not have to scroll back to find it.';
 
+/** Tells the runner to settle a blocked run the person chose to stop. */
+export const stoppedSetupInstruction = (testedServiceName: string) =>
+  `The person chose Stop for now on the setup card. Run nothing. Submit setupNeeded now with this reason: No Service is recorded as testing ${testedServiceName}. What blocked the run is not the reason.`;
+
 const nothingRecorded =
   'Nothing is recorded yet: a Test has to run with this setup and pass or fail first. Never tell the person to run it again.';
+
+const keepFixing = `The person wants to keep fixing the blocked run with you, using this setup. ${nothingRecorded}`;
 
 /** Codes the agent and the card show when recording a proven setup fails. */
 type RecordingFailureCode = 'PLATFORM_UNAVAILABLE' | 'PLATFORM_REJECTED';
@@ -240,10 +246,14 @@ export const proveTestSetupTool: PassThroughSubmissionToolDeclaration = {
 
 /** How a run with the chosen setup ended. */
 export interface TestSetupRunReport {
-  outcome: 'PASSED' | 'FAILED' | 'SETUP_NEEDED';
+  outcome: 'PASSED' | 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN';
   testName: string;
+  testId?: string;
+  guidance?: string;
   /** The failed check, or what blocks the run. */
   detail?: string;
+  /** What the person can do so a run that something blocked can start. */
+  step?: string;
   command?: string;
   /** Named by the run when the card did not: the person asked for help setting up. */
   testingServiceId?: string;
@@ -260,7 +270,12 @@ export interface RequirementTestSetupDependencies {
 /** The Run a setup card answer is applied to. */
 type AnsweringRun = Pick<
   Run,
-  'organizationId' | 'projectId' | 'conversationId' | 'mcpSessionContext' | 'admitQuestionAnswer'
+  | 'organizationId'
+  | 'projectId'
+  | 'conversationId'
+  | 'mcpSessionContext'
+  | 'admitQuestionAnswer'
+  | 'admitTestSetupRun'
 >;
 
 /** Answers being applied, so a repeated delivery waits instead of applying them twice. */
@@ -399,7 +414,7 @@ export class RequirementTestSetup {
     if (recordingAction.success) {
       return this.acceptRecordingAction(run, saved, recordingAction.data.action, input.userId);
     }
-    if (saved.answer) {
+    if (saved.answer && !saved.awaitingBlockedRun) {
       // A repeated delivery finishes whatever the first one could not.
       void this.apply(run, saved, input.userId);
       return { outcome: 'duplicate' };
@@ -409,17 +424,23 @@ export class RequirementTestSetup {
       return { outcome: 'failed', reason: 'invalid_test_setup_answer' };
     }
 
+    const stopped = input.answers['choice'] === RequirementTestSetupChoice.Skipped;
     const answer = {
-      answers: input.answers,
+      // Keep fixing a blocked run continues with the setup already chosen.
+      answers: stopped ? input.answers : (saved.answer?.answers ?? input.answers),
       answeredAt: new Date().toISOString(),
       userId: input.userId,
     };
     const answered = await this.dependencies.questions.update(requestId, (current) => {
-      if (current?.answer) {
+      if (current?.answer && !current.awaitingBlockedRun) {
         return current;
       }
-      const next = { ...(current ?? saved), answer, cardClosed: false };
-      delete next.testRun;
+      const next: PendingQuestion = { ...(current ?? saved), answer, cardClosed: false };
+      // Stop for now still needs the blocked run, to settle that Test's result.
+      if (!(stopped && next.awaitingBlockedRun)) {
+        delete next.testRun;
+      }
+      delete next.awaitingBlockedRun;
       return next;
     });
     void this.apply(run, answered, input.userId);
@@ -497,6 +518,23 @@ export class RequirementTestSetup {
       await this.showCard(run, record);
     }
 
+    const { testRun } = record;
+    if (
+      answer.choice === RequirementTestSetupChoice.Skipped &&
+      testRun?.outcome === 'NOT_RUN' &&
+      testRun.testId
+    ) {
+      // The runner settles its own Test, whichever agent owns this session.
+      await run.admitTestSetupRun({
+        requestId: record.requestId,
+        userId,
+        round: record.idempotencyToken,
+        testId: testRun.testId,
+        guidance: testRun.guidance ?? '',
+      });
+      return;
+    }
+
     const testingService =
       answer.choice === RequirementTestSetupChoice.Existing
         ? question.services.find(({ id }) => id === answer.testingServiceId)
@@ -511,7 +549,7 @@ export class RequirementTestSetup {
         : {}),
       ...(answer.choice === RequirementTestSetupChoice.Skipped
         ? {}
-        : { nextStep: nothingRecorded }),
+        : { nextStep: record.reopened ? keepFixing : nothingRecorded }),
     };
     await run.admitQuestionAnswer({
       requestId: record.requestId,
@@ -597,16 +635,21 @@ export class RequirementTestSetup {
 
   /**
    * Saves how the run with the chosen setup ended. A pass or a fail proves the setup, which the
-   * agent then records itself with `record_test_setup`; nothing is recorded here. A blocked run
-   * asks the person again whether to keep fixing it.
+   * agent then records itself with `record_test_setup`; nothing is recorded here. A run that could
+   * not start asks the person whether to keep fixing it; one blocked by something other than setup
+   * keeps the chosen setup meanwhile. Returns whether a new copy of the card was shown.
    */
-  async conclude(run: AnsweringRun, requestId: string, report: TestSetupRunReport): Promise<void> {
+  async conclude(
+    run: AnsweringRun,
+    requestId: string,
+    report: TestSetupRunReport,
+  ): Promise<boolean> {
     const { questions } = this.dependencies;
     const saved = await questions.read(requestId);
     const selection = await this.selection(requestId);
     // A setup already recorded, or proposed before agents recorded setups, stays as it is.
     if (!saved || !selection || saved.proposalId || saved.recording?.state === 'RECORDED') {
-      return;
+      return false;
     }
 
     const { answer } = selection;
@@ -617,10 +660,14 @@ export class RequirementTestSetup {
     const testRun = {
       outcome: report.outcome,
       testName: report.testName,
+      ...(report.testId ? { testId: report.testId } : {}),
+      ...(report.guidance ? { guidance: report.guidance } : {}),
       ...(chosen.testingServiceId ? { testingServiceId: chosen.testingServiceId } : {}),
       ...(report.command ? { command: report.command } : {}),
       ...(report.detail ? { detail: report.detail } : {}),
+      ...(report.step ? { step: report.step } : {}),
     };
+    const couldNotStart = report.outcome === 'SETUP_NEEDED' || report.outcome === 'NOT_RUN';
 
     const record = await questions.update(requestId, (current) => {
       const next: PendingQuestion = { ...(current ?? saved), testRun };
@@ -628,11 +675,19 @@ export class RequirementTestSetup {
       delete next.provenSetup;
       delete next.recording;
       delete next.recordingAction;
-      if (report.outcome === 'SETUP_NEEDED') {
-        delete next.answer;
-        next.reopened = true;
+      if (couldNotStart || next.awaitingBlockedRun) {
+        // An earlier copy still waiting on the blocked run can no longer be answered.
         next.idempotencyToken = randomUUID();
+      }
+      delete next.awaitingBlockedRun;
+      if (couldNotStart) {
+        next.reopened = true;
         next.cardClosed = false;
+        if (report.outcome === 'NOT_RUN') {
+          next.awaitingBlockedRun = true;
+        } else {
+          delete next.answer;
+        }
         return next;
       }
       const { testingServiceId, description } = chosen;
@@ -643,15 +698,15 @@ export class RequirementTestSetup {
     });
 
     // The agent's recording posts the next copy of the card after a pass or a fail.
-    if (report.outcome === 'SETUP_NEEDED') {
-      await this.showCard(run, record);
-    }
+    const shown = couldNotStart && (await this.showCard(run, record));
     this.logger.info('test_setup.run_concluded', {
       requestId,
       runId: this.runId,
       outcome: report.outcome,
       provenSetup: record.provenSetup !== undefined,
+      cardShown: shown,
     });
+    return shown;
   }
 
   /**
@@ -828,18 +883,22 @@ export class RequirementTestSetup {
   /**
    * Posts the card's latest state as a new message at the bottom of the conversation; earlier
    * copies are never edited. A failure is logged and left for the next delivery of the answer to
-   * retry; it never holds back the agent.
+   * retry; it never holds back the agent. Returns whether it was posted.
    */
   private async showCard(
     scope: { organizationId: string; projectId: string; conversationId: string },
     record: PendingQuestion,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { question } = record;
     if (question.kind !== 'test_setup') {
-      return;
+      return false;
     }
 
-    const answer = record.answer ? setupAnswer.parse(record.answer.answers) : undefined;
+    // A blocked run's card waits for the person, so it does not show the setup it kept.
+    const answer =
+      record.answer && !record.awaitingBlockedRun
+        ? setupAnswer.parse(record.answer.answers)
+        : undefined;
     // A Couldn't record copy waits for Try again or Stop for now until one is chosen.
     const awaitsRecordingAction = record.recording?.state === 'FAILED' && !record.recordingAction;
     try {
@@ -860,6 +919,7 @@ export class RequirementTestSetup {
         messageId,
         cardClosed: true,
       }));
+      return true;
     } catch (error) {
       this.logger.error('local.question_card.close_failed', {
         requestId: record.requestId,
@@ -867,6 +927,7 @@ export class RequirementTestSetup {
         messageId: record.messageId,
         error,
       });
+      return false;
     }
   }
 
@@ -923,12 +984,14 @@ const toCardRun = ({
   testingServiceId,
   command,
   detail,
+  step,
 }: NonNullable<PendingQuestion['testRun']>): RequirementTestSetupRun => ({
   outcome,
   testName,
   ...(testingServiceId ? { testingServiceId } : {}),
   ...(command ? { command } : {}),
   ...(detail ? { detail } : {}),
+  ...(step ? { step } : {}),
 });
 
 const serviceName = (

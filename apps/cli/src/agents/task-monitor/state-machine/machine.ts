@@ -206,6 +206,13 @@ const nodeFailureOutcomeSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('FAILED'), reason: z.string().min(1) }).strict(),
   z.object({ status: z.literal('SETUP_NEEDED'), reason: z.string().min(1) }).strict(),
   z
+    .object({
+      status: z.literal('NOT_RUN'),
+      reason: z.string().min(1),
+      step: z.string().min(1).optional(),
+    })
+    .strict(),
+  z
     .object({ status: z.literal('BLOCKED'), reason: z.string().min(1), failedTaskId: z.string() })
     .strict(),
 ]);

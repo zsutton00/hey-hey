@@ -21,6 +21,7 @@ import {
   TaskMonitorTaskActivityState,
   WorkStatus,
   type CreateSystemMessage,
+  type TaskMonitorNodeFailureOutcome,
   type TaskMonitorTaskActivitySystemMessageData,
 } from '@hey-hey/contracts/api/models';
 import type { ServerLogger } from '../../../server/logger';
@@ -491,7 +492,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
       // Exhausted work needs no kind, so a finished monitor never reads its type definition.
       const kind = startCursor < executionPlan.length ? await this.runtime.kindFor(effect) : null;
       const nodes = new Map(executionPlan.map((node) => [node.taskId, node]));
-      const blocked = new Map<string, NonNullable<TaskMonitorExecutionNode['outcome']>>();
+      const blocked = new Map<string, TaskMonitorNodeFailureOutcome>();
       const failureOf = (taskId: string) => blocked.get(taskId) ?? nodes.get(taskId)?.outcome;
       const persistProgress = async (cursor: number) => {
         if (blocked.size === 0 && !executionPlan.some((node) => node.outcome)) {
@@ -520,7 +521,7 @@ export class TaskMonitorCoordinationEffectHandler implements EffectHandler<
         for (const dependencyId of entry.dependsOnTaskIds) {
           const failure = failureOf(dependencyId);
           if (!failure) continue;
-          // A failed or setup-needed node is the root cause; a blocked one names its own root.
+          // A failed, setup-needed or not-run node is the root cause; a blocked one names its own root.
           const failedTaskId = failure.status === 'BLOCKED' ? failure.failedTaskId : dependencyId;
           blocked.set(entry.taskId, {
             status: 'BLOCKED',

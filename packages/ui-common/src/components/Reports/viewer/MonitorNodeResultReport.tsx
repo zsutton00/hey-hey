@@ -10,6 +10,7 @@ const OUTCOME_LABELS: Record<
   ACCEPTED: "Accepted",
   FAILED: "Failed",
   SETUP_NEEDED: "Setup needed",
+  NOT_RUN: "Not run",
 };
 
 export const MonitorNodeResultReport: ReportRenderer<
@@ -27,6 +28,14 @@ export const MonitorNodeResultReport: ReportRenderer<
       testId={`${reportTestId}-monitor-node-result-reason`}
       value={payload.reason}
     />
+    {payload.step ? (
+      <ReportLabeledText
+        label="Your step"
+        renderMentions
+        testId={`${reportTestId}-monitor-node-result-step`}
+        value={payload.step}
+      />
+    ) : null}
     <ReportLabeledText
       label="Summary"
       renderMentions

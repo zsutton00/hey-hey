@@ -58,11 +58,21 @@ const testKind = (() => {
     "V2026.12.13.072231__declare_test_monitor_setup_needed_verdict.sql",
     "verdict",
   ) as WorkItemTypeMonitorVerdict;
+  const notRun = publishedJson(
+    "V2026.12.27.193000__declare_test_monitor_not_run_verdict.sql",
+    "verdict",
+  ) as WorkItemTypeMonitorVerdict;
   return {
     ...kind,
     display: {
       ...kind.display!,
-      verdicts: [...kind.display!.verdicts, setupNeeded],
+      // The migration lists Not run just before Blocked.
+      verdicts: [
+        ...kind.display!.verdicts.flatMap((declared) =>
+          declared.verdict === "BLOCKED" ? [notRun, declared] : [declared],
+        ),
+        setupNeeded,
+      ],
     },
   };
 })();
@@ -656,14 +666,17 @@ describe("Test monitor", () => {
       "Done with 2 unexpected",
     );
     expect(screen.getByTestId("task-monitor-run-counts")).toHaveTextContent(
-      "3 Tests: 1 reproduced, 2 unexpected, 0 setup needed, 0 blocked.",
+      "3 Tests: 1 reproduced, 2 unexpected, 0 setup needed, 0 not run, 0 blocked.",
     );
     await waitFor(() =>
       expect(
         screen
           .getAllByTestId("task-monitor-suite-result")
           .map((line) => line.textContent),
-      ).toEqual(["Checkout: 1 of 2 reproduced", "Login: 0 of 1 reproduced"]),
+      ).toEqual([
+        "Checkout: 1 of 2 reproduced · 1 unexpected",
+        "Login: 0 of 1 reproduced · 1 unexpected",
+      ]),
     );
   });
 
@@ -688,7 +701,7 @@ describe("Test monitor", () => {
         screen
           .getAllByTestId("task-monitor-suite-result")
           .map((line) => line.textContent),
-      ).toEqual(["Checkout: 1 of 2 passed", "Login: 1 of 1 passed"]),
+      ).toEqual(["Checkout: 1 of 2 passed · 1 failed", "Login: 1 of 1 passed"]),
     );
     expect(rows().map((row) => row.dataset.taskId)).toEqual([
       SAVED_CARD,
@@ -720,7 +733,7 @@ describe("Test monitor", () => {
       "Done with 1 failed",
     );
     expect(screen.getByTestId("task-monitor-run-counts")).toHaveTextContent(
-      "3 Tests: 2 passed, 1 failed, 0 setup needed, 0 blocked.",
+      "3 Tests: 2 passed, 1 failed, 0 setup needed, 0 not run, 0 blocked.",
     );
     expect(rows().map((row) => row.dataset.verdict)).toEqual([
       "ACCEPTED",
@@ -743,7 +756,7 @@ describe("Test monitor", () => {
         screen
           .getAllByTestId("task-monitor-suite-result")
           .map((line) => line.textContent),
-      ).toEqual(["Checkout: 1 of 2 passed", "Login: 1 of 1 passed"]),
+      ).toEqual(["Checkout: 1 of 2 passed · 1 failed", "Login: 1 of 1 passed"]),
     );
   });
 
@@ -774,7 +787,7 @@ describe("Test monitor", () => {
       "Done with 1 setup needed and 1 blocked",
     );
     expect(screen.getByTestId("task-monitor-run-counts")).toHaveTextContent(
-      "3 Tests: 1 passed, 0 failed, 1 setup needed, 1 blocked.",
+      "3 Tests: 1 passed, 0 failed, 1 setup needed, 0 not run, 1 blocked.",
     );
     expect(rows().map((row) => row.dataset.verdict)).toEqual([
       "ACCEPTED",
@@ -793,4 +806,83 @@ describe("Test monitor", () => {
       within(rows()[2]).getByTestId("task-monitor-verdict-reason"),
     ).toHaveTextContent(/^Waiting on .+, which needs setup\.$/);
   });
+
+  it.each([
+    { definitionOwner: "the shipped definition", declaresNotRun: true },
+    {
+      definitionOwner: "a project definition that doesn't declare it",
+      declaresNotRun: false,
+    },
+  ])(
+    "finishes with a Test that did not run, its step and the Test waiting on it, under $definitionOwner",
+    async ({ declaresNotRun }) => {
+      const display = testKind.display!;
+      const shippedVerdicts = display.verdicts;
+      if (!declaresNotRun) {
+        display.verdicts = shippedVerdicts.filter(
+          ({ verdict }) => verdict !== "NOT_RUN" && verdict !== "SETUP_NEEDED",
+        );
+      }
+      const reason = "The payments sandbox app isn't running.";
+      const step = "Start it with `pnpm dev:payments`.";
+      try {
+        renderWorkspace(
+          definition(
+            (_taskId, index) => ({
+              agentSessionId: index === 2 ? null : sessionIds[index],
+              ...(index === 1
+                ? { outcome: { status: "NOT_RUN", reason, step } }
+                : index === 2
+                  ? {
+                      outcome: {
+                        status: "BLOCKED",
+                        reason,
+                        failedTaskId: EXPIRED_CARD,
+                      },
+                    }
+                  : {}),
+            }),
+            3,
+          ),
+          { executionState: executionState("DONE_WITH_FAILURES") },
+        );
+
+        expect(
+          screen.getByTestId("task-monitor-run-summary"),
+        ).toHaveTextContent("Done with 1 not run and 1 blocked");
+        expect(screen.getByTestId("task-monitor-run-counts")).toHaveTextContent(
+          declaresNotRun
+            ? "3 Tests: 1 passed, 0 failed, 0 setup needed, 1 not run, 1 blocked."
+            : "3 Tests: 1 passed, 0 failed, 1 not run, 1 blocked.",
+        );
+        const notRun = within(rows()[1]);
+        expect(notRun.getByTestId("task-monitor-verdict")).toHaveTextContent(
+          "Not run",
+        );
+        expect(notRun.getByText(reason)).toBeInTheDocument();
+        expect(
+          notRun.getByTestId("task-monitor-verdict-step"),
+        ).toHaveTextContent(step);
+        expect(
+          notRun.getByRole("link", { name: "Open session" }),
+        ).toHaveAttribute("href", expect.stringContaining(sessionIds[1]));
+        expect(notRun.queryByText(/Test report/)).not.toBeInTheDocument();
+        expect(
+          within(rows()[2]).getByTestId("task-monitor-verdict-reason"),
+        ).toHaveTextContent(/^Waiting on .+, which did not run\.$/);
+        await waitFor(() =>
+          expect(
+            screen
+              .getAllByTestId("task-monitor-suite-result")
+              .map((line) => line.textContent),
+          ).toEqual([
+            "Checkout: 1 of 2 passed · 1 not run",
+            "Login: 0 of 1 passed · 1 blocked",
+          ]),
+        );
+      } finally {
+        display.verdicts = shippedVerdicts;
+      }
+    },
+  );
 });

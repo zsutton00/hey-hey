@@ -2696,12 +2696,24 @@ TestReportPayload:
         script:
           type: object
           additionalProperties: false
-          required: [path, commit, testVersion, wordingFingerprint]
+          required: [path, testVersion]
+          description: The script this run executed.
           properties:
             path: { type: string }
-            commit: { type: string }
+            commit:
+              type: string
+              description: The commit holding the script that ran. Absent when it was not saved to a branch.
             testVersion: { type: string }
-            wordingFingerprint: { type: string }
+            wordingFingerprint:
+              type: string
+              description: Fingerprint of the Test wording the script came from. Absent when it could not be established.
+            origin:
+              type: string
+              enum: [FOUND, BROUGHT_OVER, WRITTEN]
+              description: >
+                Whether the run used the script already where it worked, brought
+                it over from its recorded commit, or wrote it. Absent on reports
+                saved before this was recorded.
         reportType:
           type: string
           enum: [TEST_REPORT]

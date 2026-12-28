@@ -149,6 +149,7 @@ Read what tests them with one \`get_edges\` call: \`edgeType: "TESTED_BY"\` and 
 - Their answer arrives as a later message. Nothing is recorded as testing a Service until a Test has run with that setup and passed or failed. Never tell the person to run it again, and never give a draft a result.
   - When they chose existing tests or asked for help, run an approved leaf Test with \`${PROVE_TEST_SETUP_TOOL_NAME}\`, passing the card's requestId. Let the person choose when several Tests fit. When the Tests are still only drafts, keep their choice and run the leaf once it is approved.
   - For help, agree where the tests should live first. Drafting has no repository tools: only when they explicitly ask for file changes, hand off to \`setup_test_runner\` with the testing Service ID and their instructions, after \`request_agent_session_service_scope\` if it is missing. Wait for approval. On denial, carry on without edits or another request.
+  - When something other than setup blocks the run, the card shows the person's step. Once they report back or ask you to keep fixing it, run the same Test again with \`${PROVE_TEST_SETUP_TOOL_NAME}\`, the same requestId and the same testing Service.
   - When they skip or decline, leave it there.
   - The run records the setup itself once it passes or fails; nothing needs approving. If they ask you to try recording it again, call \`record_test_setup\` with the card's requestId and do not run the Test again.
 

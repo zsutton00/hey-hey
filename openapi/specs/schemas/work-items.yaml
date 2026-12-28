@@ -1043,12 +1043,14 @@ TaskMonitorNodeFailureOutcome:
   oneOf:
     - $ref: "#/TaskMonitorFailedNode"
     - $ref: "#/TaskMonitorSetupNeededNode"
+    - $ref: "#/TaskMonitorNotRunNode"
     - $ref: "#/TaskMonitorBlockedNode"
   discriminator:
     propertyName: status
     mapping:
       FAILED: "#/TaskMonitorFailedNode"
       SETUP_NEEDED: "#/TaskMonitorSetupNeededNode"
+      NOT_RUN: "#/TaskMonitorNotRunNode"
       BLOCKED: "#/TaskMonitorBlockedNode"
 
 TaskMonitorFailedNode:
@@ -1067,8 +1069,8 @@ TaskMonitorSetupNeededNode:
   type: object
   additionalProperties: false
   description: >
-    The node did not run because what it needs isn't set up. It is never done,
-    so nodes that depend on it are blocked.
+    The node did not run because the Service it checks has no working setup. It
+    is never done, so nodes that depend on it are blocked.
   required: [status, reason]
   properties:
     status:
@@ -1077,6 +1079,26 @@ TaskMonitorSetupNeededNode:
     reason:
       type: string
       minLength: 1
+
+TaskMonitorNotRunNode:
+  type: object
+  additionalProperties: false
+  description: >
+    Something other than missing setup stopped the node before it ran, so it has
+    no new result. It is never done, so nodes that depend on it are blocked.
+  required: [status, reason]
+  properties:
+    status:
+      type: string
+      enum: [NOT_RUN]
+    reason:
+      type: string
+      minLength: 1
+      description: What stopped the node.
+    step:
+      type: string
+      minLength: 1
+      description: The exact step or command the person can take so it can run.
 
 TaskMonitorBlockedNode:
   type: object
@@ -1093,8 +1115,8 @@ TaskMonitorBlockedNode:
       type: string
       format: uuid
       description: >
-        The prerequisite that failed or needs setup, reached through direct or
-        transitive dependencies.
+        The prerequisite that failed, needs setup or did not run, reached
+        through direct or transitive dependencies.
 
 TaskMonitorOperationEvidence:
   type: object

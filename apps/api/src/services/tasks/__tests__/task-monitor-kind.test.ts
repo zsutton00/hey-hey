@@ -197,7 +197,7 @@ describe('task monitor kind', () => {
     },
   );
 
-  it('accepts the shipped Task kind without Setup needed and the shipped Test kind with it', () => {
+  it('accepts the shipped Task kind without the optional verdicts and the shipped Test kind with them', () => {
     const parsed = workItemTypeCapabilitiesSchema.parse({
       monitorKinds: shippedTaskMonitorKinds(),
     });
@@ -210,6 +210,7 @@ describe('task monitor kind', () => {
     expect(verdictsOf('test')).toEqual([
       'ACCEPTED',
       'FAILED',
+      'NOT_RUN',
       'BLOCKED',
       'SETUP_NEEDED',
     ]);

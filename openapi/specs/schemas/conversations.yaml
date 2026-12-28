@@ -7240,12 +7240,15 @@ RequirementTestSetupRun:
   type: object
   description: >
     The latest run of a Test with the setup chosen on the card. Passed and Failed
-    both prove the setup. Setup needed means the run could not start.
+    both prove the setup. Not run means something stopped the run before a check
+    ran, so the Test has no new result and the person has a step to take. Setup
+    needed means the Service has no working test setup; cards saved before Not
+    run existed also use it for other blockers.
   required: [outcome, testName]
   properties:
     outcome:
       type: string
-      enum: [PASSED, FAILED, SETUP_NEEDED]
+      enum: [PASSED, FAILED, SETUP_NEEDED, NOT_RUN]
     testName:
       type: string
     testingServiceId:
@@ -7257,6 +7260,9 @@ RequirementTestSetupRun:
     detail:
       type: string
       description: The failed check, or what blocks the run.
+    step:
+      type: string
+      description: For NOT_RUN, the exact step or command the person can take.
 
 RequirementTestSetupGuide:
   type: object
