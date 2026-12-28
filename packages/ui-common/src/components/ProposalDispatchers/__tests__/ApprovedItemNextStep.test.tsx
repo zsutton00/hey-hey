@@ -215,9 +215,10 @@ vi.mock("../../../data/hooks/useTestRunFreshness", () => {
     useConfirmTestFreshness: () => vi.fn(),
   };
 });
-vi.mock("../../../data/hooks/useTestRunServiceNeeds", () => ({
-  useTestRunServiceNeedsReader: () => async () => null,
-}));
+vi.mock("../../../data/hooks/useTestRunServiceNeeds", () => {
+  const readNothing = async () => null;
+  return { useTestRunServiceNeedsReader: () => readNothing };
+});
 vi.mock("../../../data/hooks/useReportHistory", () => ({
   useReportHistory: () => ({ reports: [], markStale: vi.fn() }),
 }));
