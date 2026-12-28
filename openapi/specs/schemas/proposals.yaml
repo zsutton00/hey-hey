@@ -1893,7 +1893,8 @@ WorkItemRelationshipUpdateOperation:
       nullable: true
       $ref: "./agent-edges.yaml#/AgentEdgeDirection"
     predicate:
-      type: string
+      allOf:
+        - $ref: "./agent-edges.yaml#/WorkflowEdgePredicate"
       nullable: true
     actionLabel:
       allOf:
@@ -2161,7 +2162,8 @@ RelationshipReplacement:
       nullable: true
       $ref: "./agent-edges.yaml#/AgentEdgeDirection"
     predicate:
-      type: string
+      allOf:
+        - $ref: "./agent-edges.yaml#/WorkflowEdgePredicate"
       nullable: true
     actionLabel:
       allOf:

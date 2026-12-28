@@ -30,7 +30,33 @@ function isDiagnosticLayer(value: unknown): value is DiagnosticIssue['layer'] {
   );
 }
 
+/** A field refused by a downstream service's own request validation. */
+type RequestFieldError = {
+  objectName: string;
+  field: string;
+  defaultMessage: string;
+};
+
+export const REQUEST_FIELD_REJECTED = 'REQUEST_FIELD_REJECTED';
+
+function isRequestFieldError(value: unknown): value is RequestFieldError {
+  return (
+    isRecord(value) &&
+    typeof value.objectName === 'string' &&
+    typeof value.field === 'string' &&
+    typeof value.defaultMessage === 'string'
+  );
+}
+
 function toDiagnosticIssue(value: unknown): DiagnosticIssue | undefined {
+  if (isRequestFieldError(value)) {
+    return {
+      field: boundedText(value.field),
+      code: REQUEST_FIELD_REJECTED,
+      reason: boundedText(`${value.field} ${value.defaultMessage}`),
+      layer: ProjectedWorkItemChangeSetIssue.LayerEnum.Structural,
+    };
+  }
   if (!isRecord(value)) return undefined;
   if (
     typeof value.field !== 'string' ||
@@ -171,6 +197,15 @@ export function toProposalApprovalFailureDiagnostic(
 }
 
 export function proposalApprovalFailureMessage(error: unknown): string {
+  const fieldErrors = findIssueValues(error).filter(isRequestFieldError);
+  if (fieldErrors.length > 0) {
+    // The accompanying message only counts the errors; name them instead.
+    const reasons = fieldErrors.map(
+      ({ field, defaultMessage }) => `${field} ${defaultMessage}`,
+    );
+    return boundedText(`The change was refused: ${reasons.join('; ')}`);
+  }
+
   const payload = responsePayload(error);
   if (isRecord(payload)) {
     const message = payload.message;
