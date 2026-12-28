@@ -5075,6 +5075,7 @@ UIElement:
         - $ref: "#/AgentRequestReviewFileScopePayload"
         - $ref: "#/AgentQuestionPayload"
         - $ref: "#/RequirementTestSetupPayload"
+        - $ref: "#/TestsCardPayload"
         - $ref: "#/FileDiffPayload"
         - $ref: "#/PlanGenerationFinalizePayload"
         - $ref: "#/PlanGenerationJourneyReviewPayload"
