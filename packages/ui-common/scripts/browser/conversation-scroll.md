@@ -33,7 +33,7 @@ After the change, an earlier mockup hydrated above the visible region during 30 
 
 ## Opening and returning — 2026-12-25
 
-**Verify opening and returning** drives the production hook through a first open, a return to a finding (including after content above it grew or a report loaded late), new messages after leaving partway or at the end, a remembered message that is not loaded, and the opt-out. An offset above 1px fails the check. **Verify reload** needs a second press after the page reloads. Add `?mode=dark` for the dark theme.
+**Verify opening and returning** drives the production hook through a first open, a return to a finding (including after content above it grew or a report loaded late), new messages after leaving partway or at the end, a remembered message that is not loaded, cached messages shown before a slow refresh, and the opt-out. An offset above 1px fails the check. **Verify reload** needs a second press after the page reloads. Add `?mode=dark` for the dark theme.
 
 | Check                                                      | Chrome 158                                                   | Safari 26.6 |
 | ---------------------------------------------------------- | ------------------------------------------------------------ | ----------- |
@@ -43,3 +43,5 @@ After the change, an earlier mockup hydrated above the visible region during 30 
 | New messages button, light at full width and dark at 375px | Viewed                                                       | Not run     |
 
 Safari WebDriver would not start in the sandbox these checks ran in. The local app was signed out, so nothing was checked on the coding-session page with a Review report, the entity conversation, plan chat, either Task Monitor pane, or the Goal page, in either browser. Leaving by a link and coming back with Back, and a physical trackpad flick, also remain unchecked there.
+
+Rerun on 2026-12-27, after messages stopped being hidden until the landing place is known: 17 cases passed in Chrome 158, maximum 0.3px off, with native anchoring at 0.14px. The three added cases show cached messages at once, move once when the refresh brings newer ones, and leave a reader who scrolled first. Safari and the signed-in pages were again not checked.

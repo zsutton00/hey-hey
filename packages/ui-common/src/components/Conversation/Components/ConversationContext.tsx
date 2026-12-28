@@ -755,6 +755,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       RUNNING_TURN_STATES.includes(agentSessionCurrentState),
   });
 
+  // Loaded messages never wait for the queued-inputs read.
+  const messagesReady = messageQuery.isFetched || messages.length > 0;
   const {
     handleStepClick,
     loadOlderMessages,
@@ -850,7 +852,7 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       return {
         messages,
         messagesError: messageQuery.error,
-        messagesReady: messageQuery.isFetched,
+        messagesReady,
         messagesRefreshed: messageQuery.isRefreshed,
         responseTargetMessageId: targetMessageId,
         initialScrollReady,
@@ -909,7 +911,7 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       // Core Data
       messages,
       messagesError: messageQuery.error,
-      messagesReady: messageQuery.isFetched,
+      messagesReady,
       messagesRefreshed: messageQuery.isRefreshed,
       responseTargetMessageId: targetMessageId,
       initialScrollReady,
@@ -971,7 +973,7 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
     messages,
     responseModel,
     messageQuery.error,
-    messageQuery.isFetched,
+    messagesReady,
     messageQuery.isRefreshed,
     targetMessageId,
     messageQuery.hasOlder,

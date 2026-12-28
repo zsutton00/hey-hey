@@ -9,6 +9,10 @@ import {
 import { http, HttpResponse } from "msw";
 import { initializeBrowserApiRuntime } from "../../../clients/client";
 import { conversationThreadHandlers } from "../../../test/conversationGraphQLHandlers";
+import {
+  createTestGraphQLClient,
+  TestGraphQLProvider,
+} from "../../../test/TestGraphQLProvider";
 import { projectCapabilitiesForRole } from "../../../hooks/auth/useProjectCapabilities";
 import { ProjectAccessContext } from "../../ProjectAccess/ProjectAccessContext";
 import {
@@ -2357,6 +2361,68 @@ describe("canonical Message lifecycle", () => {
       .click(await screen.findByTestId("new-messages-button"));
     expect(topOf(screen.getByTestId("review-update"))).toBe(0);
     expect(screen.queryByTestId("new-messages-button")).toBeNull();
+  });
+
+  it("shows loaded messages at once while the server is slow to answer", async () => {
+    const conversation = { ...metadata, id: "slow-return" };
+    servedThread = [
+      agentMessage(
+        "slow-return-reply",
+        conversation.id,
+        "2026-09-01T00:00:00Z",
+        {
+          response: "Already loaded",
+        },
+      ),
+    ];
+    const ownerRef: { current: HTMLElement | null } = { current: null };
+    // The app keeps one client, so loaded messages outlive a visit.
+    const client = createTestGraphQLClient();
+    const open = () =>
+      render(
+        <TestGraphQLProvider client={client}>
+          <main
+            ref={(owner) => {
+              ownerRef.current = owner;
+              if (owner) {
+                makeScrollable(owner);
+              }
+            }}
+          >
+            <ConversationViewer
+              conversation={conversation}
+              project={project}
+              readOnly
+              animationType="minimal"
+              timelineAnimationMode="none"
+              scrollPolicy={{ mode: "owned", ownerRef }}
+            />
+          </main>
+        </TestGraphQLProvider>,
+        { wrapper: createTestWrapper() },
+      );
+    const firstVisit = open();
+    await waitFor(() =>
+      expect(screen.getByTestId("slow-return-reply")).toBeVisible(),
+    );
+    firstVisit.unmount();
+
+    // Neither the thread nor the queue answers, and the queue is not cached.
+    testQueryClient.clear();
+    let answer = () => {};
+    const stalled = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    onTestFinished(() => answer());
+    queuedInputsRead.mockImplementationOnce(async () => {
+      await stalled;
+      return { data: { data: [] } };
+    });
+    globalThis.mswServer.use(http.post("*/graphql", () => stalled));
+    open();
+    await waitFor(() =>
+      expect(screen.getByTestId("slow-return-reply")).toBeVisible(),
+    );
   });
 
   it("keeps recent history visible when loading an older page fails", async () => {
