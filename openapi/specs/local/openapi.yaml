@@ -14,6 +14,8 @@ tags:
     description: Revalidated source locations in resolved Run workspaces
   - name: RunAttachments
     description: Local Run attachment uploads and pre-Run staging
+  - name: RunMedia
+    description: Images and videos a Run keeps on this computer
   - name: RepositoryBindings
     description: Local repository binding operations
   - name: RunChangedFileDetail
@@ -488,6 +490,61 @@ paths:
               schema:
                 $ref: "#/components/schemas/LocalRunAttachmentOpenErrorResponse"
 
+  /runs/{runId}/media/{mediaId}:
+    get:
+      tags: [RunMedia]
+      operationId: readLocalRunMedia
+      summary: Read one image or video a Run keeps on this computer
+      description: >
+        Approved-origin loopback read after verifying this CLI is the requested
+        machine. Browsers can omit Origin on a GET, so a request without one is
+        rejected. The file is found by Run and media id, never by path, and no
+        local path is returned. Supports byte ranges so video can seek. A file
+        that is no longer stored, or is not a supported image or video, returns
+        MEDIA_NOT_FOUND.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: mediaId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: machineId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: The whole file, with its image or video content type.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "206":
+          description: The requested byte range.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "416":
+          description: The requested range is outside the file.
+        "400":
+          $ref: "#/components/responses/RunMediaFailure"
+        "403":
+          $ref: "#/components/responses/RunMediaFailure"
+        "404":
+          $ref: "#/components/responses/RunMediaFailure"
+        "409":
+          $ref: "#/components/responses/RunMediaFailure"
+        "500":
+          $ref: "#/components/responses/RunMediaFailure"
+        "503":
+          $ref: "#/components/responses/RunMediaFailure"
+
   /runs/{runId}/changed-files/inventory:
     post:
       tags:
@@ -787,6 +844,13 @@ components:
           schema:
             $ref: "../agent-bridge/openapi.yaml#/components/schemas/CliReadRunChangedFilesInventoryErrorResponseDto"
 
+    RunMediaFailure:
+      description: The read was rejected without file content.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/LocalRunMediaErrorResponse"
+
     RunBrowserOpenFailure:
       description: The local open-browser request was rejected or could not be completed.
       content:
@@ -985,6 +1049,29 @@ components:
           properties:
             code:
               $ref: "#/components/schemas/LocalRunAttachmentOpenErrorCode"
+            message: { type: string, minLength: 1 }
+    LocalRunMediaErrorCode:
+      type: string
+      enum:
+        - INVALID_REQUEST
+        - MACHINE_NOT_BOUND
+        - MEDIA_NOT_FOUND
+        - READ_FAILED
+    LocalRunMediaErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [requestId, operation, status, error]
+      properties:
+        requestId: { type: string, format: uuid }
+        operation: { type: string, enum: [run.media.read] }
+        status: { type: string, enum: [error] }
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              $ref: "#/components/schemas/LocalRunMediaErrorCode"
             message: { type: string, minLength: 1 }
     LocalStagedRunAttachmentResult:
       type: object

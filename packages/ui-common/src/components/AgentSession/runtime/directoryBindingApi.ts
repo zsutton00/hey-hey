@@ -593,6 +593,20 @@ export const resolveLocalDirectoryRuntimeBaseUrl = (): string => {
   return `http://localhost:${String(port ?? configuredPort ?? defaultPort)}`;
 };
 
+/**
+ * Where the CLI on this computer serves one image or video a Run keeps. Load it
+ * with `crossOrigin="anonymous"`: the CLI refuses a request without an Origin.
+ */
+export const localRunMediaUrl = (
+  baseUrl: string,
+  runId: string,
+  mediaId: string,
+  machineId: string,
+): string =>
+  `${baseUrl}/api/local/runs/${encodeURIComponent(runId)}/media/${encodeURIComponent(
+    mediaId,
+  )}?${new URLSearchParams({ machineId }).toString()}`;
+
 export interface DirectoryBindingApi {
   baseUrl: string;
   uploadLocalStagedRunAttachment(

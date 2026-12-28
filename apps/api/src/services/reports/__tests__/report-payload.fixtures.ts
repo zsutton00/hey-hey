@@ -320,6 +320,22 @@ export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
           url: 'https://example.com/checkout-trace.zip',
         },
       ],
+      media: {
+        runId: STUB_UUID,
+        machineId: 'machine-1',
+        files: [
+          {
+            mediaId: STUB_UUID,
+            fileName: 'checkout.mp4',
+            mediaType: 'video/mp4',
+          },
+          {
+            mediaId: null,
+            fileName: 'deleted.png',
+            mediaType: 'image/png',
+          },
+        ],
+      },
     },
     SNAPSHOT: { reportType: 'SNAPSHOT', summary: 'Snapshot stub.' },
     PLAN: {
