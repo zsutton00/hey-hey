@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -38,6 +39,7 @@ export class AgentSessionOutputAttentionController {
     private readonly outputAttentionService: AgentSessionOutputAttentionService,
   ) {}
 
+  @NotProjectChange('read')
   @Post('output-attention\\:batch')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Read output attention for Agent Sessions' })
@@ -91,6 +93,7 @@ export class AgentSessionOutputAttentionController {
     );
   }
 
+  @NotProjectChange('personalState')
   @Post(':agentSessionId/output-attention\\:acknowledge')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Acknowledge opening an Agent Session' })

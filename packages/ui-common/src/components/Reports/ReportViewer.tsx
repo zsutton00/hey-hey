@@ -17,6 +17,7 @@ import {
   type ImplementReportPayload,
   type InlineVisualReportPayload,
   type PhaseGroundingReportPayload,
+  type RequirementTestsReportPayload,
   type PlanReportPayload,
   type ReportDto,
   type ReviewReportPayload,
@@ -52,6 +53,7 @@ import {
   InlineVisualReport,
   InteractivePlanReport,
   PhaseGroundingReport,
+  RequirementTestsReport,
   PlanReport,
   ProjectReport,
   ReviewReport,
@@ -208,6 +210,7 @@ export const ReportOpenQuestions: React.FC<{
   }
   return (
     <CodingResearchUncertaintiesSection
+      reportId={report.id}
       reportTestId={testId}
       uncertainties={getCodingResearchUncertainties(payload)}
     />
@@ -324,6 +327,14 @@ const renderReportBody = (
       ) : (
         <PlanReport
           payload={payload as PlanReportPayload}
+          report={report}
+          reportTestId={reportTestId}
+        />
+      );
+    case ReportType.RequirementTests:
+      return (
+        <RequirementTestsReport
+          payload={payload as RequirementTestsReportPayload}
           report={report}
           reportTestId={reportTestId}
         />
@@ -452,7 +463,7 @@ const renderReportBody = (
       );
     case ReportType.TestReport:
       if (payload.reportType === ReportType.TestReport) {
-        return <TestRunReport payload={payload} />;
+        return <TestRunReport report={report} payload={payload} />;
       }
       return (
         <StandardReportContent report={report} reportTestId={reportTestId} />

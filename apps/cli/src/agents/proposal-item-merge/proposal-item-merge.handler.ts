@@ -7,11 +7,14 @@ import type {
 } from '../prompt-type-handler';
 import type { AgenticSession } from '../../session/types';
 import { ItemMergeSubmission, SUBMIT_ITEM_MERGE_TOOL_NAME } from './item-merge-submission';
+import { withoutImageData } from '../entity-context/agent-section-text';
 
 const itemMergeSubmission = new ItemMergeSubmission();
 
 const describeValue = (value: unknown, absent: string): string =>
-  value === undefined ? absent : ['```json', JSON.stringify(value, null, 2), '```'].join('\n');
+  value === undefined
+    ? absent
+    : ['```json', JSON.stringify(withoutImageData(value), null, 2), '```'].join('\n');
 
 /**
  * The first turn carries the item. A reply reaches the owning handler as only the reviewer's
@@ -41,7 +44,7 @@ export function buildProposalItemMergePrompt(payload: LocalProposalItemMergeProm
     '',
     '### The whole proposal, for its intent',
     '```json',
-    JSON.stringify(proposal.updates),
+    JSON.stringify(withoutImageData(proposal.updates)),
     '```',
     '',
     '## How to merge',

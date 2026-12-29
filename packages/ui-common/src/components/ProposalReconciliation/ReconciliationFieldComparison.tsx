@@ -3,6 +3,9 @@ import {
   EVAL_CASE_INPUTS_SCHEMA_REF,
 } from "../shared/EvalCaseInputsSection";
 import { Alert, Stack, Typography } from "@mui/material";
+import { TEST_REQUIREMENT_CITATIONS_SCHEMA_REF } from "../../utils/testItem";
+import type { MarkdownRendererMentionConfig } from "../shared/MarkdownRenderer";
+import { TestRequirementCitationsComparison } from "../shared/TestRequirementCitationsComparison";
 import type { ReconciliationPresentation } from "./reconciliationPresentation";
 import {
   readFeatureRequirementsSection,
@@ -28,7 +31,9 @@ export function ReconciliationFieldComparison({
   after,
   presentation,
   labels,
+  mentionConfig,
 }: {
+  mentionConfig: MarkdownRendererMentionConfig;
   labels: { before: string; after: string };
   path: string;
   before: unknown;
@@ -117,6 +122,16 @@ export function ReconciliationFieldComparison({
     return (
       <ModeSettingsSectionRenderer content={after} previousContent={before} />
     );
+  if (section?.schemaRef === TEST_REQUIREMENT_CITATIONS_SCHEMA_REF) {
+    return (
+      <TestRequirementCitationsComparison
+        before={before}
+        after={after}
+        labels={labels}
+        mentionConfig={mentionConfig}
+      />
+    );
+  }
   if (
     section &&
     (isImageSectionDefinition(section) ||

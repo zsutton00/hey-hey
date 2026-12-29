@@ -20,6 +20,7 @@ import {
 } from '../../../agent-runtime/index';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
 import type { ProjectMaturity, WorkItemTypeDefinitionDto } from '../../../shared/api/index';
+import { tryParsePermissionRequestResponse } from '../../message-mapping';
 import { intentFirstGuidance, takingShapeGuidance } from '../../prompts/common';
 import { renderWorkItemTypeOntologyEntry } from '../../prompts/render-type-ontology';
 import type { RepoMappingStore } from '../../../repo/index';
@@ -2043,6 +2044,81 @@ describe('session-runner-claude', () => {
     await runPromise;
   });
 
+  it('keeps Always Approve for the Agent Session, answering waiting requests and a restarted runner', async () => {
+    const runStore = makeRunStore();
+    vi.mocked(runStore.appendEvent).mockRestore();
+    const session = makeSession();
+    await runStore.initialize();
+    await runStore.createRun(session);
+    const startRunner = async () => {
+      const onAgentOutput = vi.fn<(message: AgentOutputMessage) => void>();
+      const runner = new ClaudeAgentSessionRunner({
+        localAgentEndpoint,
+        submissionToolRegistry,
+        toolRuleStore,
+        runStore,
+        repoStore: makeRepoStore(),
+        agentOutputOwner: createProviderTestAgentOutputOwner(onAgentOutput),
+      });
+      permissionRequestHandler = null;
+      eventHandler = null;
+      const runPromise = runner.runPrompt({ session, prompt: 'Run the commands.' });
+      await waitForPermissionHandler();
+      await waitForEventHandler();
+      const events = (eventType: string) =>
+        onAgentOutput.mock.calls
+          .map(([message]) => message.event)
+          .filter((event) => event.eventType === eventType);
+      const finish = async () => {
+        emitClaudeEvent({ type: 'result' });
+        await runPromise;
+      };
+
+      return { runner, events, finish };
+    };
+
+    const first = await startRunner();
+    const longCommand = `cat ${'/very/long/path'.repeat(30)} | head -5`;
+    const longPending = permissionRequestHandler!('Bash', { command: longCommand });
+    const otherPending = permissionRequestHandler!('Bash', { command: 'pnpm deploy' });
+    await vi.waitFor(() => expect(first.events('permission_request_detected')).toHaveLength(2));
+
+    const cards = first
+      .events('permission_request_detected')
+      .map((event) => tryParsePermissionRequestResponse(JSON.stringify(event.payload))!);
+    // The card carries the whole command.
+    const longCard = cards.find((card) => card.enrichmentMetadata?.['command'] === longCommand)!;
+
+    await first.runner.submitPermissionDecision({
+      session,
+      dispatch: translatePermissionDecisionToDispatch({
+        runId: session.agentic_session_id,
+        sessionId: 'session-1',
+        requestId: longCard.permissionRequest.id,
+        agentType: 'claude',
+        decision: 'always_approve',
+        reason: null,
+        idempotencyToken: 'always-approve',
+        deciderUserId: 'user-1',
+      }),
+    });
+
+    await expect(longPending).resolves.toMatchObject({ behavior: 'allow' });
+    await expect(otherPending).resolves.toMatchObject({ behavior: 'allow' });
+    // Both cards show the answer, so neither keeps live buttons.
+    expect(
+      first.events('permission_decision_ui').map((event) => event.payload['requestId']),
+    ).toEqual(expect.arrayContaining(cards.map((card) => card.permissionRequest.id)));
+    await first.finish();
+
+    const restarted = await startRunner();
+    await expect(
+      permissionRequestHandler!('Bash', { command: 'git status' }),
+    ).resolves.toMatchObject({ behavior: 'allow' });
+    expect(restarted.events('permission_request_detected')).toHaveLength(0);
+    await restarted.finish();
+  });
+
   describe('AskUserQuestion', () => {
     const askInput = {
       questions: [
@@ -2277,6 +2353,9 @@ describe('session-runner-claude', () => {
       };
       // Native sandbox on every platform (macOS included), fail-closed, with
       // no CLI-owned outer launcher around the Claude process.
+      expect(startConfig.workspaceContainment?.settings).toMatchObject({
+        permissions: { allow: ['Read(//**)'] },
+      });
       expect(startConfig.workspaceContainment?.settings.sandbox).toMatchObject({
         enabled: true,
         failIfUnavailable: true,

@@ -49,6 +49,8 @@ export * from "./Services";
 export * from "./TaskList";
 export * from "./TaskMonitor";
 export * from "./TestResults";
+export * from "./TestRun";
+export * from "./VerifyWalkthrough";
 export * from "./Tasks";
 export * from "./Topology";
 export * from "./ThinkingIndicator";
@@ -81,7 +83,6 @@ export type {
 } from "./SmarterTextAreaCard";
 export { MentionBadgeInner } from "./SmarterTextAreaCard";
 export type { EntityMention, MentionMode } from "./SmarterTextAreaCard";
-export { WorkItemEditControls } from "./WorkItemEditControls";
 export { SubmitButton } from "./SubmitButton";
 export { EntityActionButton } from "./EntityActionButton";
 export type {
@@ -96,7 +97,6 @@ export { BreadcrumbLink } from "./BreadcrumbLink";
 export type { BreadcrumbLinkProps } from "./BreadcrumbLink";
 export { Breadcrumbs } from "./Breadcrumbs";
 export type { BreadcrumbsProps } from "./Breadcrumbs";
-export type { WorkItemEditControlsProps } from "./WorkItemEditControls";
 export { WorkItemReadView } from "./shared/WorkItemReadView";
 export { TestRequirementCitationsSection } from "./shared/TestRequirementCitationsSection";
 export { WorkItemMentionInlineRenderer } from "./shared/WorkItemMentionInlineRenderer";

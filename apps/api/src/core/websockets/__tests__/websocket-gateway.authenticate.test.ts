@@ -102,6 +102,7 @@ describe('WebsocketGateway.handleAuthenticate', () => {
       refreshBindingsTtl: jest.fn().mockResolvedValue(undefined),
       setPresence: jest.fn().mockResolvedValue(undefined),
       removePresence: jest.fn().mockResolvedValue(undefined),
+      setCurrentConnection: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<any>;
 
     const websocketAuthorizationService = {
@@ -496,6 +497,7 @@ describe('WebsocketGateway.handleAuthenticate', () => {
       client,
       websocketUserConnectionLifecycle,
       websocketAuthorizationService,
+      machinePresenceService,
       agentOperationDispatchService,
       apiMetrics,
     } = makeHarness('cookie-user', {
@@ -553,7 +555,20 @@ describe('WebsocketGateway.handleAuthenticate', () => {
     const successCall = emit.mock.calls.find(
       ([event]) => event === 'authenticated',
     );
-    expect((successCall![1] as { status: string }).status).toBe('success');
+    expect(successCall![1]).toMatchObject({
+      status: 'success',
+      supportedExecutionStateDetails: ['TASK_MONITOR_USAGE_LIMIT_WAIT'],
+    });
+    // The CLI replays on this reply, so the connection is recorded first.
+    expect(machinePresenceService.setCurrentConnection).toHaveBeenCalledWith(
+      'machine-1',
+      client.id,
+    );
+    expect(
+      machinePresenceService.setCurrentConnection.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      emit.mock.invocationCallOrder[emit.mock.calls.indexOf(successCall!)]!,
+    );
     // Initial announce stamps the durable lastSeen for the verified machine so
     // presence is fresh immediately, not only after the first heartbeat.
     expect(machineChallengeService.recordLastSeen).toHaveBeenCalledWith(

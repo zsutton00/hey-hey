@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { WorkStatus } from '@hey-hey/contracts/api/models';
 import { AdminGuard } from '../auth/guards/admin.guard';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
@@ -185,6 +186,7 @@ class TriggerTopologyScheduleDto {
 
 @ApiTags('Debug/Admin')
 @UseGuards(AdminGuard)
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/debug/topology')
 export class TopologyController {
   private readonly logger = new Logger(TopologyController.name);
@@ -1615,6 +1617,7 @@ type TopologyJsonBlob =
 @ApiTags('Topology')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, ProjectAccessGuard)
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/organizations/:organizationId/projects/:projectId/topology')
 export class TopologyQueryController {
   private readonly logger = new Logger(TopologyQueryController.name);

@@ -320,6 +320,22 @@ export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
           url: 'https://example.com/checkout-trace.zip',
         },
       ],
+      media: {
+        runId: STUB_UUID,
+        machineId: 'machine-1',
+        files: [
+          {
+            mediaId: STUB_UUID,
+            fileName: 'checkout.mp4',
+            mediaType: 'video/mp4',
+          },
+          {
+            mediaId: null,
+            fileName: 'deleted.png',
+            mediaType: 'image/png',
+          },
+        ],
+      },
     },
     SNAPSHOT: { reportType: 'SNAPSHOT', summary: 'Snapshot stub.' },
     PLAN: {
@@ -403,6 +419,39 @@ export const VALID_PAYLOAD_BY_TYPE: Record<ReportSchemaKey, ReportPayloadStub> =
       fidelity: 'sketch',
       html: '<button>Upgrade</button>',
       css: '',
+    },
+    REQUIREMENT_TESTS: {
+      reportType: 'REQUIREMENT_TESTS',
+      summary: '1 Test added, 0 Tests updated, 1 requirement without a Test.',
+      outcome: 'DRAFTED',
+      testsAdded: [{ proposalId: STUB_UUID }],
+      testsUpdated: [],
+      requirementsWithoutTests: [
+        {
+          featureId: STUB_UUID,
+          requirementId: STUB_UUID,
+          reason: 'Nothing a person can see shows this.',
+        },
+      ],
+      unreadableFeatureIds: [],
+    },
+    VALIDATION_PROGRESS: {
+      reportType: 'VALIDATION_PROGRESS',
+      summary: 'Verdicts given in the validation walkthrough.',
+      walkthroughReportId: STUB_UUID,
+      verdicts: [
+        {
+          check: { kind: 'TEST', testId: STUB_UUID },
+          verdict: 'FAILED',
+          decidedAt: NOW,
+          testReportId: STUB_UUID,
+        },
+        {
+          check: { kind: 'ONE_OFF', stepIndex: 0 },
+          verdict: 'SKIPPED',
+          decidedAt: NOW,
+        },
+      ],
     },
     EVAL_HUMAN_REVIEW: {
       reportType: 'EVAL_HUMAN_REVIEW',

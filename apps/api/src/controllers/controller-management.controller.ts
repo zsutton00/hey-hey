@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -39,6 +40,7 @@ import { ControllerManagementService } from '../services/controller-management/c
 import { AuthenticatedMachine } from '../services/machine-pairing/machine-pairing.service';
 
 @ApiTags('Machines')
+@NotProjectChange('accountAction')
 @Controller('api/v1/machines')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()

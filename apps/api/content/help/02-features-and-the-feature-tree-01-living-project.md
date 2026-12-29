@@ -20,6 +20,8 @@ A healthy project changes for good reasons:
 - Implementation reveals that apparently related work belongs in separate areas.
 - A completed feature is extended, replaced, or connected to another part of the product.
 
+When that happens, [move the feature](#help-topic-features-and-the-feature-tree--features-page-and-feature-tree) to where it belongs, or [link it](#help-topic-features-and-the-feature-tree--links-between-items) to what extends or replaces it so the history stays visible.
+
 You are building a durable map of what your product delivers and why. Like the product itself, that map becomes more accurate over time.
 
 **Try it:** Open your feature tree and find one feature whose purpose you could explain clearly to a user of your product.

@@ -233,6 +233,13 @@ const toUniqueEntityIds = (
 const isRenderableReport = (report: Pick<ReportDto, "reportType">): boolean =>
   report.reportType !== ReportType.CodingResearch;
 
+/** A drafting record is read from its own page or a link, never drawn as an attachment. */
+const isRenderableAttachment = (
+  report: Pick<ReportDto, "reportType">,
+): boolean =>
+  isRenderableReport(report) &&
+  report.reportType !== ReportType.RequirementTests;
+
 const getPrimaryTaskIdFromReports = (reports: ReportDto[]): string | null => {
   for (const report of reports) {
     if (!isRenderableReport(report)) {
@@ -448,9 +455,11 @@ export const ProjectActivityPage: React.FC = () => {
       ids.add(selectedActivity.entityId);
     }
 
-    selectedActivity.reports.filter(isRenderableReport).forEach((report) => {
-      ids.add(report.id);
-    });
+    selectedActivity.reports
+      .filter(isRenderableAttachment)
+      .forEach((report) => {
+        ids.add(report.id);
+      });
 
     selectedActivity.linkedEntities.forEach((entity) => {
       if (entity.entityType === EntityType.Report) {

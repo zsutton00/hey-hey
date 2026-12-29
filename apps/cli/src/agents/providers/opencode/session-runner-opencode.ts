@@ -1,6 +1,8 @@
 import type { TokenUsage } from '../../../session/types';
 import type { RunAttachmentContent } from '../../../agent-runtime/index';
+import { runAttachmentImageLabel } from '../../../shared/runtime/utils/run-attachment-format';
 import { RunAttachmentStore } from '../../../server/run-attachment-store';
+import { isRunSectionAssetPath } from '../../platform-mcp-proxy/section-asset-store';
 import { RunAttachmentContentReader } from '../run-attachment-content-reader';
 import { buildBrowserToolsMcpConfig, BROWSER_ALLOWED_TOOLS } from '../../browser-tools/mcp-config';
 import type { BrowserMcpMount } from '../../browser-tools/browser-mcp-access';
@@ -1004,6 +1006,18 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     }
   };
 
+  private isOwnSectionAssetAccess(props: Record<string, unknown>, runId: string): boolean {
+    const request = opencodeExternalDirectoryPermissionAskedProperties.safeParse(props);
+    if (!request.success) {
+      return false;
+    }
+    const baseDir = this.runStore.getDataDirectory();
+    return request.data.patterns.every((pattern) => {
+      const target = externalDirectoryPatternTarget(pattern);
+      return target !== null && isRunSectionAssetPath(baseDir, runId, target);
+    });
+  }
+
   private readonly subscribeToEvents = async (
     handle: OpenCodeServerProcess,
     sessionId: string,
@@ -1248,6 +1262,21 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
         const requestId = readTrimmed(props['id']);
         const permission = readTrimmed(props['permission']) ?? '';
         if (requestId) {
+          if (
+            permission === OPENCODE_EXTERNAL_DIRECTORY_PERMISSION &&
+            this.isOwnSectionAssetAccess(props, agenticSessionId)
+          ) {
+            // The image copies get_section_asset wrote for this Run, and nothing else.
+            requestContext.log(
+              this.logger,
+              'debug',
+              'local.runner.opencode.external_directory.section_assets_allowed',
+              { requestId },
+            );
+            void this.replyPermission(handle, requestId, 'once');
+            await this.persistPermissionDecision(agenticSessionId, requestId, 'allow');
+            return;
+          }
           if (
             permission === OPENCODE_EXTERNAL_DIRECTORY_PERMISSION &&
             this.workspaceWriteBoundary
@@ -1631,11 +1660,8 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     // field; the catalog resolves the unified model id to that pair. A null
     // ref is only the Default row (or no selection): omit and let OpenCode pick
     // its own default. Reasoning effort maps onto OpenCode's per-model
-    // `variant` mechanism — the LocalReasoningEffort vocabulary
-    // (low/medium/high/xhigh/max) is a direct subset of the variant keys
-    // OpenCode's provider transform exposes for OpenAI- and Anthropic-shaped
-    // reasoning models, so a passthrough is correct for the models the
-    // catalog surfaces.
+    // `variant` mechanism: the effort is passed through exactly as the
+    // catalog reported it for the selected model.
     const selectedModel = model ?? session.model;
     const modelRef = resolveOpencodeModelRef(selectedModel);
     this.selectedModelRef = modelRef;
@@ -2522,14 +2548,17 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
 export function opencodeAttachmentParts(
   attachments: readonly RunAttachmentContent[],
 ): OpencodePromptRequest['parts'] {
-  return attachments.map((content) =>
+  return attachments.flatMap((content): OpencodePromptRequest['parts'] =>
     content.kind === 'text'
-      ? { type: 'text', text: 'File: ' + content.fileName + '\n' + content.text }
-      : {
-          type: 'file',
-          mime: content.mediaType,
-          filename: content.fileName,
-          url: 'data:' + content.mediaType + ';base64,' + content.data,
-        },
+      ? [{ type: 'text', text: 'File: ' + content.fileName + '\n' + content.text }]
+      : [
+          { type: 'text', text: runAttachmentImageLabel(content) },
+          {
+            type: 'file',
+            mime: content.mediaType,
+            filename: content.fileName,
+            url: 'data:' + content.mediaType + ';base64,' + content.data,
+          },
+        ],
   );
 }

@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Controller,
   Get,
@@ -36,6 +37,7 @@ import { DEMO_BINDING_COOKIE_NAME } from '../services/demo-sandbox/demo-sandbox.
 import { ProvisionDemoSandboxPipe } from './demo-sandbox.validation';
 
 @ApiTags('DemoSandboxes')
+@NotProjectChange('accountAction')
 @Controller('api/v1/demo-sandboxes')
 export class DemoSandboxController {
   constructor(private readonly admission: DemoSandboxAdmissionService) {}

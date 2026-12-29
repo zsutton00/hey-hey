@@ -12,7 +12,11 @@ import type { PermissionDecision } from "../../AgentSession/runtime/types";
 import { useSubmitControllerAuthorizedPermissionDecision } from "../../../data/hooks/useSubmitControllerAuthorizedPermissionDecision";
 import { getCodeLanguageFromFilePath } from "./codeLanguageUtils";
 import type { FieldComponentProps, FieldConfig } from "./types";
-import { type AgentRequestPermissionPayload } from "../../../api";
+import {
+  type AgentRequestPermissionPayload,
+  MessageStatus,
+} from "../../../api";
+import { useProjectAccess } from "../../ProjectAccess";
 
 type PermissionDeliveryState =
   "idle" | "queued" | "in-flight" | "sent" | "delivered" | "failed";
@@ -135,21 +139,20 @@ const parseEditToolPermissionDetails = (
 const isRedundantReason = (
   reason: string | null,
   permissionType: string,
-  targetFile: string | null,
+  target: string | null,
 ): boolean => {
-  if (!reason || !targetFile) {
+  if (!reason || !target) {
     return false;
   }
 
   const normalizedReason = reason.trim().toLowerCase();
   const normalizedPermissionType = permissionType.trim().toLowerCase();
-  const normalizedTargetFile = targetFile.trim().toLowerCase();
+  const normalizedTarget = target.trim().toLowerCase();
 
   return (
-    normalizedReason === normalizedTargetFile ||
-    normalizedReason ===
-      `${normalizedPermissionType}: ${normalizedTargetFile}` ||
-    normalizedReason === `${normalizedPermissionType} ${normalizedTargetFile}`
+    normalizedReason === normalizedTarget ||
+    normalizedReason === `${normalizedPermissionType}: ${normalizedTarget}` ||
+    normalizedReason === `${normalizedPermissionType} ${normalizedTarget}`
   );
 };
 
@@ -172,6 +175,7 @@ const dedupeStrings = (values: readonly string[]): string[] => {
 const SinglePermissionRequestField: React.FC<
   AgentPermissionRequestFieldProps
 > = ({ config, context, disabled = false, isSubmitted = false }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { organizationId, projectId, agentSessionId } = context;
   const { submit: submitControllerDecision } =
     useSubmitControllerAuthorizedPermissionDecision(
@@ -199,13 +203,17 @@ const SinglePermissionRequestField: React.FC<
   // The persisted decision is the source of truth; fall back to the in-flight
   // submittedDecision for the pre-flush window so the live submit highlights
   // immediately before the message update round-trips.
+  // A card closed without a decision lapsed: nothing is waiting for an answer.
+  const expired =
+    context.messageStatus === MessageStatus.Completed && !payload.decision;
   const resolvedDecision =
     payload.decision ??
-    (deliveryState === "sent" || deliveryState === "failed"
+    (expired || deliveryState === "sent" || deliveryState === "failed"
       ? null
       : submittedDecision);
   const visibleDecision =
-    resolvedDecision ?? (deliveryState === "sent" ? submittedDecision : null);
+    resolvedDecision ??
+    (!expired && deliveryState === "sent" ? submittedDecision : null);
   const editToolDetails = React.useMemo(
     () => parseEditToolPermissionDetails(payload.rawEvent),
     [payload.rawEvent],
@@ -217,12 +225,17 @@ const SinglePermissionRequestField: React.FC<
     : targetFile
       ? `${permissionRequest.permissionType} request for ${targetFile}`
       : `${permissionRequest.permissionType} request`;
-  const shouldShowReason =
-    !isRedundantReason(
+  // The command is already shown in full, so a reason that only repeats it adds
+  // nothing.
+  const repeatsShownTarget = [command, targetFile].some((target) =>
+    isRedundantReason(
       permissionRequest.reason ?? null,
       permissionRequest.permissionType,
-      targetFile,
-    ) && Boolean(permissionRequest.reason);
+      target,
+    ),
+  );
+  const shouldShowReason =
+    !repeatsShownTarget && Boolean(permissionRequest.reason);
   const additionalReferencedFiles = React.useMemo(() => {
     const uniqueFiles = dedupeStrings(permissionRequest.referencedFiles);
     if (!targetFile) {
@@ -244,6 +257,7 @@ const SinglePermissionRequestField: React.FC<
 
   const shouldDisableDecisionButtons =
     disabled ||
+    expired ||
     isSubmitted ||
     resolvedDecision !== null ||
     deliveryState === "queued" ||
@@ -401,69 +415,83 @@ const SinglePermissionRequestField: React.FC<
         ) : null}
       </Stack>
 
-      <Stack direction="row" spacing={1} justifyContent="flex-start">
-        {availableDecisions.includes("approve") && (
-          <Button
-            variant={resolvedDecision === "approve" ? "contained" : "outlined"}
-            color="success"
-            disabled={shouldDisableDecisionButtons}
-            onClick={() => {
-              void handleDecisionClick("approve");
-            }}
-            data-testid={`permission-request-approve-${permissionRequest.id}`}
-          >
-            Approve
-          </Button>
-        )}
-        {availableDecisions.includes("always_approve") && (
-          <Button
-            variant={
-              resolvedDecision === "always_approve" ? "contained" : "outlined"
-            }
-            color="success"
-            disabled={shouldDisableDecisionButtons}
-            onClick={() => {
-              void handleDecisionClick("always_approve");
-            }}
-            data-testid={`permission-request-always-approve-${permissionRequest.id}`}
-          >
-            Always Approve
-          </Button>
-        )}
-        {availableDecisions.includes("whitelist") && (
-          <Button
-            variant={
-              resolvedDecision === "whitelist" ? "contained" : "outlined"
-            }
-            color="success"
-            disabled={shouldDisableDecisionButtons}
-            onClick={() => {
-              void handleDecisionClick("whitelist");
-            }}
-            data-testid={`permission-request-whitelist-${permissionRequest.id}`}
-          >
-            Whitelist
-          </Button>
-        )}
-        {availableDecisions.includes("deny") && (
-          <Button
-            variant={resolvedDecision === "deny" ? "contained" : "outlined"}
-            color="error"
-            disabled={shouldDisableDecisionButtons}
-            onClick={() => {
-              void handleDecisionClick("deny");
-            }}
-            data-testid={`permission-request-deny-${permissionRequest.id}`}
-          >
-            Deny
-          </Button>
-        )}
-      </Stack>
+      {startAgentSessions && (
+        <Stack direction="row" spacing={1} justifyContent="flex-start">
+          {availableDecisions.includes("approve") && (
+            <Button
+              variant={
+                resolvedDecision === "approve" ? "contained" : "outlined"
+              }
+              color="success"
+              disabled={shouldDisableDecisionButtons}
+              onClick={() => {
+                void handleDecisionClick("approve");
+              }}
+              data-testid={`permission-request-approve-${permissionRequest.id}`}
+            >
+              Approve
+            </Button>
+          )}
+          {availableDecisions.includes("always_approve") && (
+            <Button
+              variant={
+                resolvedDecision === "always_approve" ? "contained" : "outlined"
+              }
+              color="success"
+              disabled={shouldDisableDecisionButtons}
+              onClick={() => {
+                void handleDecisionClick("always_approve");
+              }}
+              data-testid={`permission-request-always-approve-${permissionRequest.id}`}
+            >
+              Always Approve
+            </Button>
+          )}
+          {availableDecisions.includes("whitelist") && (
+            <Button
+              variant={
+                resolvedDecision === "whitelist" ? "contained" : "outlined"
+              }
+              color="success"
+              disabled={shouldDisableDecisionButtons}
+              onClick={() => {
+                void handleDecisionClick("whitelist");
+              }}
+              data-testid={`permission-request-whitelist-${permissionRequest.id}`}
+            >
+              Whitelist
+            </Button>
+          )}
+          {availableDecisions.includes("deny") && (
+            <Button
+              variant={resolvedDecision === "deny" ? "contained" : "outlined"}
+              color="error"
+              disabled={shouldDisableDecisionButtons}
+              onClick={() => {
+                void handleDecisionClick("deny");
+              }}
+              data-testid={`permission-request-deny-${permissionRequest.id}`}
+            >
+              Deny
+            </Button>
+          )}
+        </Stack>
+      )}
 
       {availableDecisions.length === 0 && !resolvedDecision ? (
         <Alert severity="warning">
           The provider offered no supported decisions for this request.
         </Alert>
+      ) : null}
+
+      {expired ? (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          data-testid={`permission-request-expired-${permissionRequest.id}`}
+        >
+          Expired
+        </Typography>
       ) : null}
 
       {visibleDecision ? (
@@ -534,6 +562,7 @@ const GroupedPermissionRequestField: React.FC<
     rows: NonNullable<AgentRequestPermissionPayload["groupedRequests"]>;
   }
 > = ({ config, context, rows, disabled = false }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { organizationId, projectId, agentSessionId } = context;
   const { submit: submitControllerDecision } =
     useSubmitControllerAuthorizedPermissionDecision(
@@ -547,10 +576,12 @@ const GroupedPermissionRequestField: React.FC<
   const permissionRequest = config.payload.permissionRequest;
 
   // The persisted decision is the source of truth; the local state covers the
-  // window before the message update round-trips.
+  // window before the message update round-trips. A closed card's undecided
+  // rows lapsed, whatever was clicked here.
+  const closed = context.messageStatus === MessageStatus.Completed;
   const decisionFor = (row: (typeof rows)[number]): PermissionDecision | null =>
     (row.decision as PermissionDecision | null | undefined) ??
-    rowStates[row.requestId]?.decision ??
+    (closed ? null : rowStates[row.requestId]?.decision) ??
     null;
   const undecidedRows = rows.filter((row) => decisionFor(row) === null);
 
@@ -612,6 +643,7 @@ const GroupedPermissionRequestField: React.FC<
 
   const isRowLocked = (row: (typeof rows)[number]): boolean =>
     disabled ||
+    closed ||
     decisionFor(row) !== null ||
     rowStates[row.requestId]?.delivery === "in-flight";
 
@@ -642,12 +674,12 @@ const GroupedPermissionRequestField: React.FC<
         </Typography>
       </Stack>
 
-      {rows.map((row) => {
+      {rows.map((row, rowIndex) => {
         const decision = decisionFor(row);
         const rowState = rowStates[row.requestId];
         return (
           <React.Fragment key={row.requestId}>
-            <Divider />
+            {rowIndex > 0 && <Divider />}
             <Stack
               spacing={1}
               sx={{ p: 2 }}
@@ -674,6 +706,15 @@ const GroupedPermissionRequestField: React.FC<
                   {row.description}
                 </Typography>
                 <Stack direction="row" spacing={1} alignItems="center">
+                  {closed && !decision ? (
+                    <Typography
+                      variant="body2"
+                      color="text.secondary"
+                      data-testid={`permission-request-expired-${row.requestId}`}
+                    >
+                      Expired
+                    </Typography>
+                  ) : null}
                   {decision ? (
                     <Typography
                       variant="body2"
@@ -690,30 +731,36 @@ const GroupedPermissionRequestField: React.FC<
                       }`}
                     </Typography>
                   ) : null}
-                  <Button
-                    size="small"
-                    variant={decision === "approve" ? "contained" : "outlined"}
-                    color="success"
-                    disabled={isRowLocked(row)}
-                    onClick={() => {
-                      void submitRow(row.requestId, "approve");
-                    }}
-                    data-testid={`permission-request-approve-${row.requestId}`}
-                  >
-                    Approve
-                  </Button>
-                  <Button
-                    size="small"
-                    variant={decision === "deny" ? "contained" : "outlined"}
-                    color="error"
-                    disabled={isRowLocked(row)}
-                    onClick={() => {
-                      void submitRow(row.requestId, "deny");
-                    }}
-                    data-testid={`permission-request-deny-${row.requestId}`}
-                  >
-                    Deny
-                  </Button>
+                  {startAgentSessions && (
+                    <Button
+                      size="small"
+                      variant={
+                        decision === "approve" ? "contained" : "outlined"
+                      }
+                      color="success"
+                      disabled={isRowLocked(row)}
+                      onClick={() => {
+                        void submitRow(row.requestId, "approve");
+                      }}
+                      data-testid={`permission-request-approve-${row.requestId}`}
+                    >
+                      Approve
+                    </Button>
+                  )}
+                  {startAgentSessions && (
+                    <Button
+                      size="small"
+                      variant={decision === "deny" ? "contained" : "outlined"}
+                      color="error"
+                      disabled={isRowLocked(row)}
+                      onClick={() => {
+                        void submitRow(row.requestId, "deny");
+                      }}
+                      data-testid={`permission-request-deny-${row.requestId}`}
+                    >
+                      Deny
+                    </Button>
+                  )}
                 </Stack>
               </Stack>
               {rowState?.error ? (
@@ -730,48 +777,50 @@ const GroupedPermissionRequestField: React.FC<
       })}
 
       <Divider />
-      {undecidedRows.length > 0 ? (
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          flexWrap="wrap"
-          useFlexGap
-          sx={{ p: 2, bgcolor: "action.hover" }}
-          data-testid={`permission-request-group-actions-${permissionRequest.id}`}
-        >
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ flex: 1, minWidth: 0 }}
+      {closed && undecidedRows.length > 0 ? null : undecidedRows.length > 0 ? (
+        startAgentSessions && (
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+            sx={{ p: 2, bgcolor: "action.hover" }}
+            data-testid={`permission-request-group-actions-${permissionRequest.id}`}
           >
-            {`Applies to the ${String(undecidedRows.length)} ${
-              undecidedRows.length === 1 ? "request" : "requests"
-            } not yet decided`}
-          </Typography>
-          <Button
-            variant="outlined"
-            color="success"
-            disabled={disabled}
-            onClick={() => {
-              void submitAll("approve");
-            }}
-            data-testid={`permission-request-approve-all-${permissionRequest.id}`}
-          >
-            Approve all
-          </Button>
-          <Button
-            variant="outlined"
-            color="error"
-            disabled={disabled}
-            onClick={() => {
-              void submitAll("deny");
-            }}
-            data-testid={`permission-request-deny-all-${permissionRequest.id}`}
-          >
-            Deny all
-          </Button>
-        </Stack>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ flex: 1, minWidth: 0 }}
+            >
+              {`Applies to the ${String(undecidedRows.length)} ${
+                undecidedRows.length === 1 ? "request" : "requests"
+              } not yet decided`}
+            </Typography>
+            <Button
+              variant="outlined"
+              color="success"
+              disabled={disabled}
+              onClick={() => {
+                void submitAll("approve");
+              }}
+              data-testid={`permission-request-approve-all-${permissionRequest.id}`}
+            >
+              Approve all
+            </Button>
+            <Button
+              variant="outlined"
+              color="error"
+              disabled={disabled}
+              onClick={() => {
+                void submitAll("deny");
+              }}
+              data-testid={`permission-request-deny-all-${permissionRequest.id}`}
+            >
+              Deny all
+            </Button>
+          </Stack>
+        )
       ) : (
         <Typography
           variant="body2"

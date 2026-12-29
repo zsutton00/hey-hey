@@ -68,6 +68,7 @@ describe('ClaudeCodeSdkClient', () => {
         },
         {
           kind: 'image' as const,
+          attachmentId: 'image-attachment',
           fileName: 'image.png',
           mediaType: 'image/png' as const,
           data: 'aW1hZ2U=',
@@ -91,6 +92,7 @@ describe('ClaudeCodeSdkClient', () => {
           expect(message.message.content).toEqual([
             { type: 'text', text: index === 0 ? '  first\n' : '  follow-up\n' },
             { type: 'text', text: 'File: notes.md\n  file contents\n' },
+            { type: 'text', text: 'File: image.png (attachment image-attachment)' },
             {
               type: 'image',
               source: {
@@ -369,10 +371,12 @@ rl.on("line", (line) => {
         builtinTools: ['Read'],
         appendSystemPrompt: platformPrompt,
         ...(resumeSessionId ? { resumeSessionId } : {}),
+        alwaysAskTools: ['Write'],
         workspaceContainment: {
           additionalDirectories: ['/allowed/other'],
           settings: {
             sandbox: sandboxSettings,
+            permissions: { allow: ['Read(//**)'] },
           },
           settingSources: [],
         },
@@ -403,6 +407,7 @@ rl.on("line", (line) => {
       const settings = JSON.parse(launch.args[launch.args.indexOf('--settings') + 1]!);
       expect(settings.fastMode).toBe(false);
       expect(settings.sandbox).toEqual(sandboxSettings);
+      expect(settings.permissions).toEqual({ allow: ['Read(//**)'], ask: ['Write'] });
       expect(Object.keys(settings.hooks).sort()).toEqual([
         'PostToolUse',
         'PostToolUseFailure',

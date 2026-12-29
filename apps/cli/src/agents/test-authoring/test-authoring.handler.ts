@@ -5,7 +5,6 @@ import {
   SessionRole,
   type RunCreatePayloadTestAuthoring,
 } from '@hey-hey/contracts/agent-bridge';
-import { RequirementTestSetupChoice } from '@hey-hey/contracts/api/models';
 import type { AgenticSession } from '../../session/types';
 import {
   defaultAddUserMessage,
@@ -17,26 +16,19 @@ import {
   type UserLaunchablePromptTypeHandler,
 } from '../prompt-type-handler';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
-import { offerTestSetupTool, recordTestSetupTool } from '../test-setup/test-setup';
 import {
-  CHECK_TEST_DRAFTS_TOOL_NAME,
-  PROVE_TEST_SETUP_TOOL_NAME,
-  buildTestAuthoringPrompt,
-} from './prompt';
+  offerTestSetupTool,
+  proveTestSetupTool,
+  recordTestSetupTool,
+} from '../test-setup/test-setup';
+import { CHECK_TEST_DRAFTS_TOOL_NAME, buildTestAuthoringPrompt } from './prompt';
 import {
   TestAuthoringContextReader,
   type InvolvedService,
   type TestAuthoringContext,
   type TestAuthoringScope,
 } from './test-authoring-context';
-import { checkTestDrafts, checkTestDraftsInput } from './test-drafts';
-
-const proveSetupInput = z.strictObject({
-  requestId: z.string().trim().min(1),
-  testId: z.uuid(),
-  testingServiceId: z.uuid().optional(),
-  description: z.string().trim().min(1).optional(),
-});
+import { checkTestDrafts, checkTestDraftsInput, draftedItemIds } from './test-drafts';
 
 const setupInput = z.strictObject({
   serviceId: z.string().trim().min(1),
@@ -74,18 +66,17 @@ interface PreparedAuthoring {
   services: InvolvedService[] | null;
 }
 
-const scopeOf = (run: AgenticSession): TestAuthoringScope => {
-  const { organizationId, projectId } = run.contextMetadata;
+const targetIdOf = (run: AgenticSession): string => {
   const entity = run.entity;
   if (!entity || entity.entityType !== 'TASK') {
     throw new Error('Test authoring starts on a Feature.');
   }
-  return {
-    runId: run.agentic_session_id,
-    organizationId,
-    projectId,
-    featureId: entity.entityId,
-  };
+  return entity.entityId;
+};
+
+const scopeOf = (run: AgenticSession): TestAuthoringScope => {
+  const { organizationId, projectId } = run.contextMetadata;
+  return { runId: run.agentic_session_id, organizationId, projectId };
 };
 
 /**
@@ -127,47 +118,20 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
           throw new Error('Test drafts can only be checked in a prepared Test authoring session.');
         }
         const input = checkTestDraftsInput.parse(ctx.args);
-        const { feature, existingTests } = await prepared.reader.read();
-        const result = checkTestDrafts(feature, existingTests, input);
+        const [{ feature, existingTests }, liveItemTypes] = await Promise.all([
+          prepared.reader
+            .readTarget(prepared.context.feature.id)
+            .then((target) => prepared.reader.read(target)),
+          prepared.reader.readLiveItemTypes(draftedItemIds(input.drafts)),
+        ]);
+        const result = checkTestDrafts(feature, existingTests, input, liveItemTypes);
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       },
     },
     offerTestSetupTool((run) => run.taskId, {
       lead: (serviceName) => `Nothing is recorded as testing ${serviceName} yet.`,
     }),
-    {
-      kind: 'pass_through',
-      name: PROVE_TEST_SETUP_TOOL_NAME,
-      description:
-        'After the person answers a test setup card, run one approved leaf Test with that setup using the general Test runner. Supply the card requestId and the Test. When they asked for help, also supply the testing Service and how its tests run. Finish your turn without writing anything about the run.',
-      inputSchema: z.toJSONSchema(proveSetupInput),
-      execute: async ({ run, args }) => {
-        if (!run?.requirementTestSetup) {
-          throw new Error('Running a Test requires an active authoring Run.');
-        }
-        const input = proveSetupInput.parse(args);
-        const selection = await run.requirementTestSetup.selection(input.requestId);
-        if (!selection?.userId) {
-          throw new Error('That card has no chosen setup to run.');
-        }
-        const { answer, services } = selection;
-        const setup = answer.choice === RequirementTestSetupChoice.Existing ? answer : input;
-        const testingService = services.find(({ id }) => id === setup.testingServiceId);
-        if (!testingService || !setup.description) {
-          throw new Error('Name the testing Service in this project and how its tests run.');
-        }
-        await run.admitTestSetupRun({
-          requestId: input.requestId,
-          userId: selection.userId,
-          round: selection.round,
-          testId: input.testId,
-          guidance: `Use the tests in Service "${testingService.name}" (${testingService.id}): ${setup.description}`,
-        });
-        return {
-          content: [{ type: 'text', text: 'The Test runs next. Finish your turn now.' }],
-        };
-      },
-    },
+    proveTestSetupTool,
     // A Try again on a setup proven in this session comes back to this agent.
     recordTestSetupTool,
     requestAgentSessionServiceScopeTool,
@@ -252,7 +216,7 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
         throw new Error('Test authoring requires an active Turn.');
       }
       const reader = new TestAuthoringContextReader(scopeOf(run), deps);
-      const target = await reader.readTarget();
+      const target = await reader.readTarget(targetIdOf(run));
       if (target.isTestSuite === false) {
         const sections = target.sections?.map(({ key, materializedMarkdown }) => ({
           key,
@@ -262,7 +226,7 @@ export class TestAuthoringHandler implements UserLaunchablePromptTypeHandler<Run
         this.updates.set(
           signal,
           [
-            'Review and update this single existing Test. Read the current content of the items it checks, compare with its steps and expected outcome, and propose the smallest necessary edit with edit_work_item. Keep its identity and checked items unless the evidence calls for a change. Follow project authoring guidance.',
+            'Review and update this single existing Test. Read the current content of the items it checks, compare with its steps and expected outcome, and propose the smallest necessary edit with edit_work_item. Keep its identity and checked items unless the evidence calls for a change. When you edit it, also write a goal (one or two sentences on what it sets out to show) and assumptions (what must be true before step 1) if it has none, and keep them in step with the rest. When it really checks one element of a Diagram, list that element as {"itemId":"<Diagram Element id>","part":"CONTENT"} instead of the whole Diagram. Follow project authoring guidance.',
             JSON.stringify({
               id: target.id,
               name: target.name,

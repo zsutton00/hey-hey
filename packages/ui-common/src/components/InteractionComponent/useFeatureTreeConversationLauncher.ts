@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import {
   AgentSessionType,
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   MessageType,
   WorkflowName,
   type RunCreatePayloadFeatureTreeConversation,
@@ -22,8 +21,7 @@ import { bindGraphConversationAgentSessionMachine } from "./bindGraphConversatio
 
 const DEFAULT_PROVIDER = ConversationStartRunRequestDtoProviderEnum.Claude;
 const DEFAULT_MODEL = "claude-opus-4-7";
-const DEFAULT_REASONING_EFFORT =
-  ConversationStartRunRequestDtoReasoningEffortEnum.Medium;
+const DEFAULT_REASONING_EFFORT = "medium";
 
 export interface UseFeatureTreeConversationLauncherInput {
   organizationId: string;
@@ -134,8 +132,7 @@ export const useFeatureTreeConversationLauncher = ({
               payload,
               model: model ?? DEFAULT_MODEL,
               reasoningEffort:
-                (reasoningEffort as ConversationStartRunRequestDtoReasoningEffortEnum | null) ??
-                DEFAULT_REASONING_EFFORT,
+                (reasoningEffort as string | null) ?? DEFAULT_REASONING_EFFORT,
               provider:
                 (provider as ConversationStartRunRequestDtoProviderEnum | null) ??
                 DEFAULT_PROVIDER,

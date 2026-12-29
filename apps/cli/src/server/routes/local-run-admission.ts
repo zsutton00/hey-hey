@@ -6,6 +6,7 @@ import {
   type CliReadRunToolCallsLatestTurnErrorResponseDto,
   type LocalRunAttachmentErrorResponse,
   type LocalRunAttachmentOpenErrorResponse,
+  type LocalRunMediaErrorResponse,
   type LocalStagedRunAttachmentErrorResponse,
   type CliReadRunChangedFileDetailErrorResponseDto,
   type CliReadRunChangedFilesInventoryErrorResponseDto,
@@ -16,6 +17,7 @@ type LocalRunFailure =
   | CliReadRunToolCallsLatestTurnErrorResponseDto
   | LocalRunAttachmentErrorResponse
   | LocalRunAttachmentOpenErrorResponse
+  | LocalRunMediaErrorResponse
   | LocalStagedRunAttachmentErrorResponse
   | CliReadRunChangedFileDetailErrorResponseDto
   | CliReadRunChangedFilesInventoryErrorResponseDto
@@ -53,9 +55,11 @@ export const createCorsMiddleware = (
               ? 'This browser origin is not allowed to upload local Run attachments.'
               : operation === 'run.attachments.open'
                 ? 'This browser origin is not allowed to open local Run attachments.'
-                : operation === 'run.tool_calls.latest_turn'
-                  ? 'This browser origin is not allowed to read local tool calls.'
-                  : 'This browser origin is not allowed to read local Run changed files.',
+                : operation === 'run.media.read'
+                  ? 'This browser origin is not allowed to read local Run media.'
+                  : operation === 'run.tool_calls.latest_turn'
+                    ? 'This browser origin is not allowed to read local tool calls.'
+                    : 'This browser origin is not allowed to read local Run changed files.',
           ),
         );
       return;

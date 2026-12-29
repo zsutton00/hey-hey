@@ -1,6 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TargetEntityType } from "../../../api";
+import {
+  toOpenApiConversationId,
+  toOpenApiProposalId,
+} from "../../../clients/contractIdentifierAdapters";
 import { ConversationStartRunRequestDtoProviderEnum } from "../../../api";
 
 const startConversationRunMutate = vi.fn();
@@ -192,6 +196,38 @@ describe("useEntityConversationLauncher", () => {
       expect.objectContaining({ conversationId: "conversation-1" }),
     );
   });
+
+  it.each([
+    {
+      kind: "UNCERTAINTY_SESSION" as const,
+      conversationId: toOpenApiConversationId("source-conversation"),
+      suggestionId: "uncertainty:message-1",
+    },
+    {
+      kind: "PROPOSAL_SESSION" as const,
+      proposalId: toOpenApiProposalId("proposal-1"),
+    },
+  ])(
+    "sends the $kind card it is started from with the start",
+    async (sourceCard) => {
+      startConversationRunMutate.mockResolvedValue({
+        ok: true,
+        dispatched: true,
+        triggerMessageId: "trigger-1",
+      });
+      const { result } = renderLauncher();
+
+      await act(async () => {
+        await result.current.launch({ ...launchInput, sourceCard });
+      });
+
+      expect(
+        startConversationRunMutate.mock.calls[0]![0].request,
+      ).toMatchObject({
+        sourceCard,
+      });
+    },
+  );
 
   it("persists the selected provider, model, and optional effort on the session", async () => {
     startConversationRunMutate.mockResolvedValue({

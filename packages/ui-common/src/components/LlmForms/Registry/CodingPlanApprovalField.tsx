@@ -12,6 +12,7 @@ import {
 import { useSurfaceSelection } from "../../AgentSession/useSurfaceSelection";
 import { SmarterTextAreaEditor } from "../../SmarterTextAreaCard/SmarterTextAreaEditor";
 import { getInputBorderSx } from "../../../contexts/ThemeContext";
+import { isUnansweredDiscrepancy } from "../../Conversation/utils/codingPlanConversation";
 import { CodingPlanDiscrepancyCard } from "./CodingPlanDiscrepancyField";
 import { MarkdownRenderer } from "../../shared/MarkdownRenderer";
 import {
@@ -21,6 +22,7 @@ import {
 import { useCodingPlanConversation } from "./useCodingPlanConversation";
 import type { FieldComponentProps } from "./types";
 import { isSubmittedCodingPlanApproval } from "./codingPlanApprovalEvidence";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export function CodingPlanApprovalField({
   config,
@@ -28,6 +30,7 @@ export function CodingPlanApprovalField({
   disabled,
   value,
 }: FieldComponentProps) {
+  const { startAgentSessions } = useProjectAccess();
   const planning = config.payload as CodingPlanVersion;
   const conversation = useCodingPlanConversation(context);
   const submitted =
@@ -35,6 +38,9 @@ export function CodingPlanApprovalField({
     value.versionMessageId === context.messageId
       ? value
       : undefined;
+  const discrepancies = (planning.discrepancies ?? []).filter(
+    isUnansweredDiscrepancy,
+  );
   const [feedback, setFeedback] = useState("");
   const [approvedMessageId, setApproved] = useState<string | null>(null);
   const approved =
@@ -140,20 +146,24 @@ export function CodingPlanApprovalField({
         >
           {planning.markdown}
         </MarkdownRenderer>
-        {Boolean(planning.discrepancies?.length) && (
+        {discrepancies.length > 0 && (
           <Stack
             spacing={2}
             sx={{ mt: 3 }}
             data-testid="coding-plan-discrepancies"
           >
-            {planning.discrepancies?.map((issue, index) => (
+            {discrepancies.map((issue, index) => (
               <CodingPlanDiscrepancyCard key={index} issue={issue} />
             ))}
           </Stack>
         )}
       </Paper>
       <StartupServiceScopeSection review={scope} />
-      {approved || context.codingPlanVersionMessageId === context.messageId ? (
+      {!startAgentSessions &&
+      (approved || context.codingPlanVersionMessageId === context.messageId) ? (
+        approved && <Alert severity="success">Approved</Alert>
+      ) : approved ||
+        context.codingPlanVersionMessageId === context.messageId ? (
         <>
           <RuntimeModelSelector
             testIdPrefix="coding-plan-approval"

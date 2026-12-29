@@ -110,6 +110,43 @@ it('keeps JSON dollar quotes from forming Flyway placeholders', () => {
   }
 });
 
+it('replaces the shipped size test with the cause rule in canonical Mockup and Diagram standards only', () => {
+  const stateCause = migration(
+    'V2026.12.23.071031__decide_user_flow_states_by_cause.sql',
+  );
+  const shipped =
+    mockup + migration('V2026.12.17.000948__teach_user_flow_steps.sql');
+  const pairs = [
+    ...stateCause.matchAll(
+      /\$old\$([\s\S]*?)\$old\$,\s*\$new\$([\s\S]*?)\$new\$/g,
+    ),
+  ].map(([, old, replacement]) => ({ old: old!, replacement: replacement! }));
+
+  expect(pairs).toHaveLength(4);
+  for (const { old } of pairs) {
+    expect(shipped).toContain(old);
+  }
+
+  const replacements = pairs.map(({ replacement }) => replacement).join('\n');
+  expect(replacements).not.toMatch(
+    /substantial state|small state variation|Judge states by size/,
+  );
+  for (const rule of [
+    'Decide states by cause, not size',
+    'even when the screen barely changes',
+    'hover, focus, pressed',
+    'Never stack before-and-after states in one Mockup',
+    'only hover-style variations, needs no flow',
+  ]) {
+    expect(replacements).toContain(rule);
+  }
+
+  expect(stateCause).toContain("WHERE type_key IN ('DIAGRAM', 'mockup')");
+  expect(stateCause).not.toMatch(/UPDATE\s+"?work_item_type"?(?:\s|$)/i);
+  expect(stateCause).not.toMatch(/UPDATE\s+"?task"?(?:\s|$)/i);
+  expect(stateCause).not.toMatch(/\$\{/);
+});
+
 it('appends transition role guidance once to canonical Diagram standards and canonical-derived project copies', () => {
   const transitionRoles = migration(
     'V2026.11.03.224337__teach_diagram_transition_roles.sql',

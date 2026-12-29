@@ -39,6 +39,15 @@ vi.mock("@hey-hey/ui-common/components/ActionsCapsule", () => ({
   ),
 }));
 
+vi.mock(
+  "@hey-hey/ui-common/components/ProjectAccess",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@hey-hey/ui-common/components/ProjectAccess")
+    >()),
+    ProjectAccessProvider: ({ children }: { children: ReactNode }) => children,
+  }),
+);
 vi.mock("@hey-hey/ui-common/components/GuidedWalkthrough", () => ({
   GuidedWalkthroughProvider: ({ children }: { children: ReactNode }) => (
     <div data-testid="guided-walkthrough-provider">{children}</div>

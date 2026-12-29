@@ -30,6 +30,7 @@ export type WorkItemTypeFormField =
   | "sections.key"
   | "sections.label"
   | "sections.writingStandard"
+  | "sections.contentType"
   | "scalarMembership"
   | "edgeTargets.edgeType"
   | "edgeTargets.targetTypeKeys"
@@ -66,6 +67,10 @@ export const WORK_ITEM_TYPE_FIELD_PRESENTATION = {
   "sections.label": {
     label: "Section heading",
     help: "Human-readable heading shown to authors and readers.",
+  },
+  "sections.contentType": {
+    label: "Content type",
+    help: "Text holds writing. Image holds one PNG, JPEG or WebP picture up to 1 MB; larger uploads are shrunk automatically.",
   },
   "sections.writingStandard": {
     label: "Section writing standard",

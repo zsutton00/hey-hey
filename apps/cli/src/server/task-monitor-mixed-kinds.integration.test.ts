@@ -460,6 +460,7 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
         store,
         adapter,
         NOOP_LOGGER,
+        owners.monitorRuntime.taskMonitorMachineOwner.usageLimitWaits,
       );
 
       return { store, runner, settlement, adapter };

@@ -239,7 +239,7 @@ const SCENARIO_ENTRIES: Record<HelpScenarioId, HelpScenarioEntry> = {
     title: "Read the Getting started guide",
     titleEmphasis: "Getting started",
     summary:
-      "Learn what features are, how to turn a question into work, how to create a task, and how to run your first agent session.",
+      "Learn what features are, how to build out your project, how to create a task, and how to run your first coding session.",
     instructions: [],
     callToAction: {
       kind: "navigation",
@@ -263,7 +263,7 @@ const SCENARIO_ENTRIES: Record<HelpScenarioId, HelpScenarioEntry> = {
   },
   "first-agent-session": {
     id: "first-agent-session",
-    title: "Run your first agent session",
+    title: "Run your first coding session",
     summary: "Hand a feature off to a coding agent and watch it work.",
     instructions: [
       "Open a ready task and start an agent session against the service it will change.",

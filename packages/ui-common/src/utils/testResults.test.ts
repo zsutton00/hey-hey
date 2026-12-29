@@ -15,6 +15,7 @@ const testReportFixture = ({
   testVersion,
   outcome,
   target = "https://staging.example.com",
+  checkedBy,
 }: {
   id: string;
   testId: string;
@@ -23,6 +24,7 @@ const testReportFixture = ({
   testVersion: string;
   outcome: TestReportPayload["outcome"];
   target?: string | null;
+  checkedBy?: TestReportPayload["checkedBy"];
 }): ReportDto => {
   const failureReason =
     outcome === "FAILED"
@@ -64,6 +66,7 @@ const testReportFixture = ({
         url: `https://evidence.example.com/${id}/trace.zip`,
       },
     ],
+    ...(checkedBy ? { checkedBy } : {}),
   } satisfies TestReportPayload;
 
   return {
@@ -99,6 +102,7 @@ const testReportFixture = ({
 const CHECKOUT = "3b2f6a52-7f3e-4c1a-9d0e-6f1b2a3c4d5e";
 const CURRENT_VERSION = "2026-11-28T10:00:00.000Z";
 const OLDER_VERSION = "2026-11-20T09:00:00.000Z";
+const PERSON = "5d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
 describe("a Test's result history", () => {
   const singleRun = testReportFixture({
@@ -118,6 +122,16 @@ describe("a Test's result history", () => {
     outcome: "FAILED",
     target: null,
   });
+  const personVerdict = testReportFixture({
+    id: "person-verdict-report",
+    testId: CHECKOUT,
+    sessionId: "validation-session",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    testVersion: CURRENT_VERSION,
+    outcome: "PASSED",
+    target: null,
+    checkedBy: { kind: "PERSON", userId: PERSON },
+  });
   const olderRun = testReportFixture({
     id: "older-version-report",
     testId: CHECKOUT,
@@ -128,13 +142,22 @@ describe("a Test's result history", () => {
     target: "http://localhost:5173",
   });
 
-  it("lists every run from single runs and monitors, newest first, with what each ran against", () => {
+  it("lists every result from people, single runs and monitors, newest first, with who checked and what each ran against", () => {
     const history = buildTestHistory(
-      [olderRun, singleRun, monitorRun],
+      [olderRun, singleRun, personVerdict, monitorRun],
       CURRENT_VERSION,
     );
 
     expect(history).toEqual([
+      {
+        reportId: "person-verdict-report",
+        ranAt: "2026-12-01T10:00:00.000Z",
+        target: null,
+        testVersion: CURRENT_VERSION,
+        outcome: "PASSED",
+        isOlderVersion: false,
+        checkedByUserId: PERSON,
+      },
       {
         reportId: "monitor-run-report",
         ranAt: "2026-11-30T08:00:00.000Z",
@@ -142,6 +165,7 @@ describe("a Test's result history", () => {
         testVersion: CURRENT_VERSION,
         outcome: "FAILED",
         isOlderVersion: false,
+        checkedByUserId: null,
       },
       {
         reportId: "single-run-report",
@@ -150,6 +174,7 @@ describe("a Test's result history", () => {
         testVersion: CURRENT_VERSION,
         outcome: "PASSED",
         isOlderVersion: false,
+        checkedByUserId: null,
       },
       {
         reportId: "older-version-report",
@@ -158,6 +183,7 @@ describe("a Test's result history", () => {
         testVersion: OLDER_VERSION,
         outcome: "PASSED",
         isOlderVersion: true,
+        checkedByUserId: null,
       },
     ]);
   });

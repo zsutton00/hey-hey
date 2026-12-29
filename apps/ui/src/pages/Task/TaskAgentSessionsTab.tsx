@@ -6,6 +6,7 @@ import React, { useCallback } from "react";
 import { PaginatedCodingSessionsFeed } from "../../components/Activity/PaginatedCodingSessionsFeed";
 import { TaskScopedAgentSessionsTab } from "../../components/Tabs/TaskScopedAgentSessionsTab";
 import { buildTaskAgentSessionPath } from "./taskSessionRoutes";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface TaskAgentSessionsTabProps {
   organizationId: string;
@@ -36,6 +37,7 @@ export const TaskAgentSessionsTab: React.FC<TaskAgentSessionsTabProps> = ({
   enableFilters = false,
   onTaskStatusChange,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   // The dependency preflight reads statuses, so they come from the cache.
   const currentRelatedEntities = useRelatedWorkItemRecords(
     organizationId,
@@ -85,7 +87,7 @@ export const TaskAgentSessionsTab: React.FC<TaskAgentSessionsTabProps> = ({
           organizationId={organizationId}
           projectId={projectId}
           taskId={taskId}
-          onSessionDelete={handleDeleteSession}
+          onSessionDelete={startAgentSessions ? handleDeleteSession : undefined}
         />
       }
       buildSessionPath={buildSessionPath}

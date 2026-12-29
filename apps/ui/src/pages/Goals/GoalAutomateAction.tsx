@@ -10,6 +10,7 @@ import { WebPathService } from "@hey-hey/ui-common/services";
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface GoalAutomateActionProps {
   organizationId: string;
@@ -33,6 +34,7 @@ export function GoalAutomateAction({
   trackedTasks,
   isTrackedWorkLoading,
 }: GoalAutomateActionProps) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const handleLaunched = useCallback(
@@ -55,6 +57,10 @@ export function GoalAutomateAction({
     launchRef.current = launch.launch;
   });
   const handleAutomate = useCallback(() => void launchRef.current(), []);
+
+  if (!startAgentSessions) {
+    return null;
+  }
 
   return (
     <>

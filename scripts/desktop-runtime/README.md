@@ -92,7 +92,11 @@ Startup can import `verifyRuntime(runtimeDirectory, expectedRelease)` and `verif
 ## Signed Windows release candidate
 
 Run the **Windows x64 desktop runtime** workflow with an `installer_version`
-such as `1.8.0`. An empty version runs only the runtime checks. The candidate
+such as `1.8.0`. An empty version runs only the runtime checks. A production
+candidate needs an unused version newer than every published Windows release;
+otherwise the run fails before building anything. Staging candidates skip this
+check. To retry a failed promotion, promote the original candidate run again
+instead of building a new one. The candidate
 job waits for the native runtime smoke test and both Valkey conformance jobs,
 then packages the runtime from that same run on a GitHub-hosted Windows runner.
 

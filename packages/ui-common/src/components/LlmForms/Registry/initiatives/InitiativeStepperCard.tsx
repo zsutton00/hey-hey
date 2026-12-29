@@ -6,6 +6,7 @@ import {
   WorkItemStatusChip,
   WorkItemTitleSection,
 } from "../../../shared/WorkItemComponents";
+import { useProjectAccess } from "../../../ProjectAccess";
 
 export interface InitiativeStepperCardProps {
   initiative: InitiativeResponseDto;
@@ -20,6 +21,7 @@ export const InitiativeStepperCard: React.FC<InitiativeStepperCardProps> = ({
   onReject,
   decisionStatus,
 }) => {
+  const { changeContent } = useProjectAccess();
   const isDecided = Boolean(decisionStatus);
   const decisionLabel =
     decisionStatus === "accepted" ? "Added to Roadmap" : "Not for us";
@@ -55,26 +57,30 @@ export const InitiativeStepperCard: React.FC<InitiativeStepperCardProps> = ({
 
       {/* Action buttons - same line, left-aligned */}
       <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
-        <Button
-          variant="contained"
-          color="actionable"
-          size="large"
-          onClick={onKeep}
-          data-testid="keep-initiative-button"
-          disabled={isDecided}
-        >
-          Add to Roadmap
-        </Button>
+        {changeContent && (
+          <Button
+            variant="contained"
+            color="actionable"
+            size="large"
+            onClick={onKeep}
+            data-testid="keep-initiative-button"
+            disabled={isDecided}
+          >
+            Add to Roadmap
+          </Button>
+        )}
 
-        <Button
-          variant="outlined"
-          size="large"
-          onClick={onReject}
-          data-testid="reject-initiative-button"
-          disabled={isDecided}
-        >
-          Not for us
-        </Button>
+        {changeContent && (
+          <Button
+            variant="outlined"
+            size="large"
+            onClick={onReject}
+            data-testid="reject-initiative-button"
+            disabled={isDecided}
+          >
+            Not for us
+          </Button>
+        )}
         {isDecided && (
           <Typography variant="caption" color="text.secondary">
             {decisionLabel}

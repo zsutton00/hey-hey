@@ -169,11 +169,24 @@ export const FEATURE_REQUIREMENT_CONCISION_GUIDANCE = [
   'Keep each requirement as concise as possible. Make its first sentence a self-contained summary of the promised behavior, and keep further detail only where it changes what is delivered. Cite the owning task, design doc or Contract instead of restating its content. Split a requirement that bundles several independent rules into separate requirements, or move the detail to the fulfilling task.',
 ].join('\n');
 
+export const FEATURE_REQUIREMENT_VISUALS_GUIDANCE = [
+  '## Visuals in requirements',
+  '',
+  'Prefer a brief outcome citing a Mockup or Diagram in `designedBy` over describing what it shows. Offer one when showing is much simpler; if declined, write the detail. Behavior the visual does not show stays written.',
+].join('\n');
+
 export const FEATURE_SPLIT_CUE_GUIDANCE = [
   '## Oversized features',
   '',
   'While creating or editing a feature, notice when it is becoming too large to read cheaply when pulled in whole: roughly 16–20 or more requirements, a very long description, or more than one coherent product capability. When it is, tell the user and ask whether to split it. Wait for the answer; never split, block, or truncate the feature on your own, and do not ask when the feature is comfortably small. If the user agrees, propose smaller capability-focused child features under it, keep a short parent body that links to them, and reparent or link the affected tasks.',
 ].join('\n');
+
+const TESTS_NOT_WANTED_GUIDANCE: readonly string[] = [
+  '`testsNotWanted` is `{ reason? }` and says a person does not want Tests for',
+  'that requirement. Only a person makes this choice: suggest it when they',
+  'asked for it or agreed to it. It takes effect once a person approves the',
+  'proposal, and the server records that person and the time.',
+];
 
 const FEATURE_REQUIREMENT_CITE_GUIDANCE = [
   'Each cite is `{ entityType, entityId }`:',
@@ -196,7 +209,10 @@ export const FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE = {
     '',
     'Pass requirements in `initialRequirements`; do not also send a',
     '`requirements` section in `sections[]`. Each record is',
-    '`{ statement, group?, designedBy?, fulfilledBy?, contracts? }`.',
+    '`{ statement, group?, designedBy?, fulfilledBy?, contracts?,',
+    'testsNotWanted? }`.',
+    '',
+    ...TESTS_NOT_WANTED_GUIDANCE,
     '',
     ...FEATURE_REQUIREMENT_CITE_GUIDANCE,
     '',
@@ -212,14 +228,19 @@ export const FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE = {
     '`requirements` section in `sections[]`. Operations apply in order:',
     '',
     '- `add`: `{ op: "add", value: { statement, group?, designedBy?,',
-    '  fulfilledBy?, contracts? }, before? }`. `before` is the durable ID to',
-    '  insert ahead of; without it, or when it is not found, the requirement is',
-    '  appended. New IDs are returned as `mintedRequirementIds`.',
+    '  fulfilledBy?, contracts?, testsNotWanted? }, before? }`. `before` is the',
+    '  durable ID to insert ahead of; without it, or when it is not found, the',
+    '  requirement is appended. New IDs are returned as `mintedRequirementIds`.',
     '- `update`: `{ op: "update", targetId, statement?, group?, designedBy?,',
-    '  fulfilledBy?, contracts? }`. Each cite slot takes `{ add?, remove? }`.',
+    '  fulfilledBy?, contracts?, testsNotWanted? }`. Each cite slot takes',
+    '  `{ add?, remove? }`.',
     '  Changing the statement keeps the durable ID. Omit `group` to keep it,',
     '  send a label to set it, or `null` to clear it.',
     '- `delete`: `{ op: "delete", targetId }`.',
+    '',
+    ...TESTS_NOT_WANTED_GUIDANCE,
+    'On `update`, omit `testsNotWanted` to keep the recorded choice, or send',
+    '`null` to suggest removing it.',
     '',
     ...FEATURE_REQUIREMENT_CITE_GUIDANCE,
     '',
@@ -623,6 +644,7 @@ function buildWorkItemGuidanceBody(
       ? [
           FEATURE_REQUIREMENT_PAYLOAD_GUIDANCE[mode],
           FEATURE_REQUIREMENT_CONCISION_GUIDANCE,
+          FEATURE_REQUIREMENT_VISUALS_GUIDANCE,
           FEATURE_SPLIT_CUE_GUIDANCE,
         ].flatMap((block) =>
           cfg.writingStandards[mode].includes(block) ? [] : ['', block],
@@ -1036,6 +1058,14 @@ export const TOOL_GUIDANCE = {
         '  with `schemaRef`. HTML/CSS sections use `kind: html/css`; structured',
         '  mockups use `kind: structured-mockup`. Both omit `schemaRef`, may declare',
         '  definition-owned size profiles, and keep item content as the single editable authority.',
+        '  An image section is available to every project: declare it as `kind: json`',
+        '  with `schemaRef: #/components/schemas/ImageSectionContent`. It holds one',
+        '  PNG, JPEG or WebP image stored in the item, and an item may have no image.',
+        '  Propose the section on the type; people upload the image itself in the',
+        '  editor, or an agent fills it on an item by sending the section content',
+        '  `{ "imageFile": { "path": "/absolute/file.png" } }` (or `attachmentId` for a',
+        '  file attached to the session). Hosted Hey Hey shrinks uploads over 1,000,000 bytes to fit; a local',
+        '  install keeps them as supplied.',
         '- **Scalar policy:** choose `requiredScalars` and `forbiddenScalars` only',
         '  from the closed `WorkItemTypeScalarField` vocabulary. A scalar in',
         '  neither list is optional; do not invent scalar keys or a per-section',
@@ -1573,8 +1603,10 @@ export const TOOL_GUIDANCE = {
       '',
       'Use `propose_future_revision` when a change to a Feature, Contract,',
       'Diagram, Mockup or Design Doc describes the outcome of implementation',
-      'work that is not yet delivered — for example, "once the migration task',
-      'is done, this Feature should describe the new API". Declare that',
+      'work that is not yet delivered, and you are authoring or syncing a Plan',
+      'as a whole, the user asks for a future, or the user chooses to have the',
+      'change go live once the task ships. Work on a single task uses ordinary',
+      'proposals, whether or not the task belongs to a Plan. Declare that',
       'implementation work as the completion dependencies. Approval stores the',
       'future without touching live content; a user applies it later, once',
       'its completion dependencies are ready.',

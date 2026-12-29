@@ -1430,3 +1430,135 @@ it("reviews a reconciliation refinement with the real shared comparison and appr
   expect(applied).not.toHaveBeenCalled();
   expect(mocks.apply).not.toHaveBeenCalled();
 });
+
+describe("rejecting a conflicted proposal", () => {
+  const conflicted = () =>
+    futureProposal({
+      action: ProposalAction.Update,
+      updates: { name: "Intended" },
+    });
+
+  beforeEach(() => {
+    mocks.realControls = true;
+    mocks.reconciliation.mockResolvedValue({
+      data: {
+        data: {
+          status: "RECONCILIATION_REQUIRED",
+          currentBases: [
+            {
+              entityType: "TASK",
+              entityId: "feature",
+              version: "v2",
+              content: { name: "Current" },
+            },
+          ],
+          revisions: [],
+          conflictingPaths: ["name"],
+          interveningProposals: [],
+          overlaps: [
+            {
+              path: "name",
+              currentValue: "Current",
+              proposedValue: "Intended",
+              interveningProposalId: null,
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  const rejectWithReason = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    fireEvent.change(await screen.findByLabelText(/Reason for rejection/), {
+      target: { value: "Obsolete" },
+    });
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
+  };
+
+  it.each(["proposal page", "conversation"])(
+    "offers only Reject beside the resolution choices on the %s, including in Choose sections",
+    async (surface) => {
+      const onReject = vi.fn();
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <UpdateProposal
+              renderMode={surface === "proposal page" ? "detail" : undefined}
+              proposals={[conflicted()]}
+              onApply={vi.fn()}
+              onReject={onReject}
+              organizationId="org"
+              projectId="project"
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+        { wrapper: themeWrapper },
+      );
+
+      fireEvent.click(
+        await screen.findByTestId("proposal-reconciliation-edit-by-hand"),
+      );
+      expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+      expect(screen.queryByTestId("proposal-approve")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByTestId("proposal-approve")).toBeNull();
+      await rejectWithReason();
+
+      await waitFor(() =>
+        expect(onReject).toHaveBeenCalledWith("future-proposal", "Obsolete"),
+      );
+    },
+  );
+
+  it("offers only Reject to a grouped member", async () => {
+    const onReject = vi.fn().mockResolvedValue(undefined);
+    const proposal = conflicted();
+    const member: ProposalGroupMemberSnapshot = {
+      memberId: "member",
+      memberOrder: 1,
+      proposal,
+      executionState: ProposalGroupMemberExecutionState.PendingApproval,
+      approvalProgress: {
+        requiredApprovals: 1,
+        receivedApprovals: 0,
+        approvalSatisfied: false,
+      },
+      dependencies: [],
+      attempt: null,
+      terminalTimestamps: {
+        appliedAt: null,
+        rejectedAt: null,
+        invalidatedAt: null,
+        failedAt: null,
+      },
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ProposalGroupMemberReview
+            member={member}
+            members={[member]}
+            organizationId="org"
+            projectId="project"
+            journeyFlow={false}
+            isDeciding={false}
+            onApprove={vi.fn()}
+            onReject={onReject}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+      { wrapper: themeWrapper },
+    );
+
+    await screen.findByTestId("proposal-reconciliation-choices");
+    expect(screen.queryByTestId("proposal-group-member-approve")).toBeNull();
+    await rejectWithReason();
+
+    await waitFor(() =>
+      expect(onReject).toHaveBeenCalledWith("future-proposal", "Obsolete"),
+    );
+  });
+});

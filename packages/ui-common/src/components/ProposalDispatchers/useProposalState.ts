@@ -35,6 +35,7 @@ type Action =
   | {
       type: "SET_FAILED";
       id: string;
+      undecided?: boolean;
       error?: string;
       diagnostic?: ProposalItemStatus["diagnostic"];
     };
@@ -70,6 +71,7 @@ function reducer(state: StateMap, action: Action): StateMap {
         ...state,
         [action.id]: {
           state: "failed",
+          ...(action.undecided ? { undecided: true } : {}),
           ...(action.error ? { error: action.error } : {}),
           ...(action.diagnostic ? { diagnostic: action.diagnostic } : {}),
         },
@@ -250,6 +252,7 @@ export function useProposalState(proposals: ProposalLike[]) {
         dispatch({
           type: "SET_FAILED",
           id,
+          undecided: true,
           error: failure.message,
           diagnostic: extractProposalApprovalFailureDiagnostic(failure),
         });
@@ -284,6 +287,7 @@ export function useProposalState(proposals: ProposalLike[]) {
         dispatch({
           type: "SET_FAILED",
           id,
+          undecided: true,
           error: failure.message,
           diagnostic: extractProposalApprovalFailureDiagnostic(failure),
         });

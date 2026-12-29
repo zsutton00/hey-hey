@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../requirement-tests/coding-session-tools';
 import type { AgenticSession } from '../../session/types';
 import type { LocalDebugPromptPayload } from '../../shared/agent-bridge-contract/index';
 import type {
@@ -37,7 +38,11 @@ export const debugHandler: UserLaunchablePromptTypeHandler<LocalDebugPromptPaylo
   runnerKind: 'provider_session',
   providerSessionCountsForContext: true,
   reports: [],
-  submissionTools: [requestAgentSessionServiceScopeTool, requestAgentSessionWorktreeAttachTool],
+  submissionTools: [
+    requestAgentSessionServiceScopeTool,
+    requestAgentSessionWorktreeAttachTool,
+    ...requirementTestTools,
+  ],
 
   async prepare(
     run: AgenticSession,

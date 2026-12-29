@@ -42,6 +42,8 @@ import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { updateProposalTitleLinkSx } from "./updateProposalTitleLinkSx";
 import { ProposalTitle } from "./ProposalTitle";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
+import { getCreatedItem } from "./createdItem";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import {
   staticProposalTypePresentation,
@@ -437,10 +439,11 @@ const ResolvedWorkflowProposalRenderer: React.FC<
   const workItemTypeDefinition = props.workItemTypeDefinition;
   const typeLabel = workItemTypeDefinition.name;
   const pathService = usePathService();
-  const { entityId: resolvedEntityId } = useAppliedProposalTarget(
-    proposal,
-    status.state === "applied" && props.mode === "create",
-  );
+  const { entityId: resolvedEntityId, createdEntityId } =
+    useAppliedProposalTarget(
+      proposal,
+      status.state === "applied" && props.mode === "create",
+    );
 
   const graphData = useMemo(
     () => buildProposedGraphData(proposal, existing, workItemTypeDefinition),
@@ -621,6 +624,17 @@ const ResolvedWorkflowProposalRenderer: React.FC<
                 disabled={disabled}
                 approvalProgress={approvalProgress}
                 applyLabel={overrides?.applyLabel}
+                renderApplied={(completed) => (
+                  <ApprovedItemNextStep
+                    proposal={proposal}
+                    created={
+                      createdEntityId
+                        ? getCreatedItem(proposal, createdEntityId)
+                        : null
+                    }
+                    fallback={completed}
+                  />
+                )}
               />
             </Box>
           )}

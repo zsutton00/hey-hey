@@ -1,9 +1,6 @@
 import { Alert, Stack } from "@mui/material";
 import { useEffect, useMemo } from "react";
-import type {
-  ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-} from "../../api";
+import type { ConversationStartRunRequestDtoProviderEnum } from "../../api";
 import { AntigravityIcon } from "../Activity/providerIcons";
 import {
   activateCapabilityCatalogMachine,
@@ -109,7 +106,7 @@ export type RuntimeModelSelectorProps = Omit<
 > & {
   provider: ConversationStartRunRequestDtoProviderEnum | null;
   model: string | null;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   catalogSource: RuntimeModelCatalogSource | null;
   /** Provider whose default is adopted first when nothing is selected yet. */
   preferredProvider?: ConversationStartRunRequestDtoProviderEnum;

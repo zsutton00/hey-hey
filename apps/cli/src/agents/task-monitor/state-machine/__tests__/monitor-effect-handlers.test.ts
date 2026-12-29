@@ -94,7 +94,7 @@ const executionPlan = [
   {
     taskId: TASK_B_ID,
     dependsOnTaskIds: [TASK_A_ID],
-    method: 'plan' as const,
+    method: 'open' as const,
     provider: 'codex' as const,
     model: 'gpt-6-sol',
     reasoningEffort: 'high' as const,
@@ -570,7 +570,7 @@ describe('Task Monitor launch validation effect', () => {
     const readNode = vi.spyOn(runtime, 'readNodeItem').mockImplementation(async ({ taskId }) => ({
       ...task(taskId, 'ACTIVE'),
       type: kind.allowedNodeTypes[0]!,
-      serviceIds: [],
+      serviceIds: [SERVICE_ID],
     }));
     const executionPlanWithoutMethods = executionPlan.map((entry) => ({
       ...entry,
@@ -736,7 +736,7 @@ describe('Task Monitor launch validation effect', () => {
       ...effect,
       requestedLaunchConfig: {
         taskId: TASK_B_ID,
-        method: 'plan' as const,
+        method: 'open' as const,
         provider: 'claude' as const,
         model: 'claude-sonnet-5-5',
         reasoningEffort: 'high' as const,
@@ -749,6 +749,29 @@ describe('Task Monitor launch validation effect', () => {
       status: 'succeeded',
       outcome: { type: 'LAUNCH_VALIDATED', taskId: TASK_B_ID },
     });
+  });
+
+  it('refuses a saved Plan task before changing anything, naming the allowed methods', async () => {
+    const runtime = makeRuntime();
+    vi.spyOn(runtime, 'readTask').mockImplementation(({ taskId }) =>
+      Promise.resolve(task(taskId, taskId === TASK_B_ID ? 'BACKLOG' : 'COMPLETED')),
+    );
+    vi.spyOn(runtime, 'resolvePlanContext').mockResolvedValue(null);
+    vi.spyOn(runtime, 'readMonitor').mockResolvedValue(monitor(0));
+    const persistTaskStatus = vi.spyOn(runtime, 'persistTaskStatus');
+    const persistCursor = vi.spyOn(runtime, 'persistCursor');
+    const effect = validationEffect();
+
+    const result = await launchValidation(runtime).execute({
+      ...effect,
+      requestedLaunchConfig: { ...effect.requestedLaunchConfig, method: 'plan' },
+      executionPlan: effect.executionPlan.map((node) => ({ ...node, method: 'plan' as const })),
+    });
+
+    expect(result).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(result)).toContain('(allowed: open, quick)');
+    expect(persistTaskStatus).not.toHaveBeenCalled();
+    expect(persistCursor).not.toHaveBeenCalled();
   });
 
   it('activates the canonical Task before the separate monitor projection and returns a projection-only launch', async () => {
@@ -776,7 +799,7 @@ describe('Task Monitor launch validation effect', () => {
         launch: {
           taskMonitorId: MONITOR_ID,
           taskId: TASK_B_ID,
-          method: 'plan',
+          method: 'open',
           provider: 'codex',
           model: 'gpt-6-sol',
           reasoningEffort: 'high',

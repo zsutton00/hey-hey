@@ -3,6 +3,7 @@ import type {
   TestItemCitation,
   TestRequirementCitation,
 } from "../api";
+import { isBuiltInSource } from "./builtInTypes";
 
 /** The canonical key of the built-in Test type. */
 export const BUILT_IN_TEST_TYPE_KEY = "TEST" as const;
@@ -16,13 +17,17 @@ export const isBuiltInTestType = (
   typeKey: string | undefined,
   effectiveSource: string | undefined,
 ): boolean =>
-  typeKey === BUILT_IN_TEST_TYPE_KEY &&
-  (effectiveSource === "CANONICAL" || effectiveSource === "CANONICAL_OVERRIDE");
+  typeKey === BUILT_IN_TEST_TYPE_KEY && isBuiltInSource(effectiveSource);
 export const TEST_REQUIREMENT_CITATIONS_SCHEMA_REF =
   "#/components/schemas/TestRequirementCitations" as const;
 
 /** Sections only a leaf Test (no child Tests) offers. */
-const LEAF_ONLY_SECTION_KEYS: readonly string[] = ["steps", "expectedOutcome"];
+const LEAF_ONLY_SECTION_KEYS: readonly string[] = [
+  "goal",
+  "assumptions",
+  "steps",
+  "expectedOutcome",
+];
 /** Sections only a suite (a Test with child Tests) offers. */
 const SUITE_ONLY_SECTION_KEYS: readonly string[] = ["purpose", "scope"];
 
@@ -145,19 +150,43 @@ export const serializeTestRequirementCitations = (
   citations: readonly TestCheckedItem[],
 ): string => JSON.stringify({ citations });
 
+/** How one version of a Test's checked items differs from another, by entry. */
+export interface CheckedItemsDiff {
+  added: TestCheckedItem[];
+  removed: TestCheckedItem[];
+}
+
 /**
- * What a Test checks, as a reviewer should compare it: every entry without the
- * snapshot Hey Hey stores in it. Snapshots are platform bookkeeping, so a
- * change that only re-took them reads as no change. Unreadable content is
- * returned unchanged so review still shows what was proposed.
+ * The entries added and removed between two versions of what a Test checks.
+ * Snapshots are platform bookkeeping, so a change that only re-took them has
+ * neither. `null` when either version cannot be read, so nothing is claimed
+ * about it.
  */
-export const checkedItemsForReview = (content: string): string => {
-  const state = readTestRequirementCitations(content);
-  if (state.status !== "valid") {
-    return content;
+export const diffCheckedItems = (
+  before: unknown,
+  after: unknown,
+): CheckedItemsDiff | null => {
+  const beforeState = readTestRequirementCitations(before);
+  const afterState = readTestRequirementCitations(after);
+  if (beforeState.status === "invalid" || afterState.status === "invalid") {
+    return null;
   }
-  const citations = state.citations.map(
-    ({ snapshot: _snapshot, ...entry }) => entry,
-  );
-  return JSON.stringify({ citations }, null, 2);
+
+  const beforeKeys = new Set(beforeState.citations.map(checkedItemKey));
+  const afterKeys = new Set(afterState.citations.map(checkedItemKey));
+
+  return {
+    added: afterState.citations.filter(
+      (entry) => !beforeKeys.has(checkedItemKey(entry)),
+    ),
+    removed: beforeState.citations.filter(
+      (entry) => !afterKeys.has(checkedItemKey(entry)),
+    ),
+  };
+};
+
+/** Whether two readable versions list the same entries, whatever their snapshots. */
+export const sameCheckedItems = (before: unknown, after: unknown): boolean => {
+  const diff = diffCheckedItems(before, after);
+  return diff !== null && diff.added.length === 0 && diff.removed.length === 0;
 };

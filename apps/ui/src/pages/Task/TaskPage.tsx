@@ -68,6 +68,7 @@ import { buildTaskNavigationLineage } from "./taskNavigationLineage";
 import { TaskPageView, type TaskPageTabChange } from "./TaskPageView";
 import { isFilesTabSupported } from "../../components/Tabs/WorkItemFilesTab";
 import { useFeatureAncestors } from "../../components/useFeatureAncestors";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface TaskPageProps {
   organizationId: string;
@@ -84,11 +85,14 @@ export const TaskPage: React.FC<TaskPageProps> = ({
   taskId,
   preview = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const navigate = useNavigate();
   const navigateAfterArchive = useArchiveNavigation(projectId);
   const location = useLocation();
   const { isPlatformAdmin } = usePlatformAdminAccess();
-  const [isEditing, setIsEditing] = useState<boolean | null>(null);
+  const [isEditingRequested, setIsEditing] = useState<boolean | null>(null);
+  // Someone who can't change the item reads it, even from an ?editing link.
+  const isEditing = changeContent ? isEditingRequested : false;
   const [isNewTaskModalOpen, setIsNewTaskModalOpen] = useState(false);
   const [isCreatingChildTask, setIsCreatingChildTask] = useState(false);
   const [isUpdatingTaskServices, setIsUpdatingTaskServices] = useState(false);

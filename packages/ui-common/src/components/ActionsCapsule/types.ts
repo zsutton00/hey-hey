@@ -185,7 +185,7 @@ export type CapsuleScreenButton = {
   keepMenuOpen?: boolean;
   onClick: () => void;
   status?: {
-    state: "running" | "paused" | "needs-you" | "done";
+    state: "running" | "waiting" | "paused" | "needs-you" | "done";
     text?: string;
   };
 } & (

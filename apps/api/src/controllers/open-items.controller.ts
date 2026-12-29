@@ -1,3 +1,4 @@
+import { NotProjectChange, ProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -45,6 +46,7 @@ import type { OrganizationId, ProjectId, UserId } from '../types';
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @UseFilters(OpenItemsExceptionFilter)
+@NotProjectChange('personalState')
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/open-items',
 )
@@ -56,6 +58,7 @@ export class OpenItemsController {
     private readonly promotion: OpenItemsGoalPromotionService,
   ) {}
 
+  @ProjectChange({ capability: 'changeProjectContent' })
   @Post('promotions')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: 'promoteGroupToGoal' })

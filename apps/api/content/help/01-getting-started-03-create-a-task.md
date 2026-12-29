@@ -12,7 +12,11 @@ demos:
     presetKey: create-a-task
 ---
 
-- A task is one change an agent can finish in a single session.
+Tasks, and their close relative bugs, are how Hey Hey tracks work. A task sits under the feature it helps deliver and says what should change and how you'll know it's done.
+
 - Write acceptance criteria you can check, not qualities like "clean" or "fast".
-- Add any context you already know, such as files, patterns or constraints. It keeps the agent on track.
-- Or click Discuss on a feature and let Hey Hey draft the tasks. → [Work items](#help-topic-work-items)
+- Add anything you already know, such as files, patterns or constraints.
+- Keep tasks small. A focused task means the agent reads less to do it, so it uses less of your plan.
+- Or click Discuss on a feature and let Hey Hey draft the tasks.
+
+Next, you hand the task to an agent. → [Work items](#help-topic-work-items)

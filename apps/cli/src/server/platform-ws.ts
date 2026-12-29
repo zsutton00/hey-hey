@@ -1,5 +1,6 @@
 import { DeterministicE2EEvidence } from '../run/runners/deterministic-e2e-evidence';
 import type {
+  SupportedExecutionStateDetail,
   WorkItemExecutionStateObservation,
   WorkItemExecutionStateObservationReceipt,
 } from '@hey-hey/contracts/api/models';
@@ -11,6 +12,7 @@ import {
   authResponseRevokedReasonSchema,
   machineChallengeFrameSchema,
   PLATFORM_WS_NON_TRIGGER_SCHEMAS,
+  supportedExecutionStateDetailsSchema,
   workItemExecutionStateReceiptSchema,
 } from './platform-ws-schemas';
 import { MachineChallengeSigner } from './machine-challenge';
@@ -289,6 +291,8 @@ export class PlatformWebSocketManager {
   // The machineId resolved at the most recent authenticate, cached so the
   // synchronous heartbeat emit can tag frames without an async lookup per tick.
   private currentMachineId: string | null = null;
+  // What the platform on this connection accepts; emptied whenever the connection goes.
+  private supportedExecutionStateDetails: ReadonlySet<string> = new Set();
   // Liveness timers, both bound to the connection lifecycle: started only on
   // authenticated success and cleared on every teardown path (disconnect,
   // voluntary close, revocation) so a stale timer from a dead socket can never
@@ -382,6 +386,7 @@ export class PlatformWebSocketManager {
   ): void => {
     if (this.socket !== sock) return;
     this.socket = null;
+    this.supportedExecutionStateDetails = new Set();
     this.clearLivenessTimers();
     if (disconnectSocket) sock.disconnect();
     this.setConnectionState('disconnected');
@@ -476,6 +481,27 @@ export class PlatformWebSocketManager {
       }
     }
   };
+
+  private readonly readSupportedExecutionStateDetails = (listed: unknown): void => {
+    const parsed = supportedExecutionStateDetailsSchema.safeParse(listed);
+    this.supportedExecutionStateDetails = new Set(parsed.data);
+
+    if (listed === undefined) {
+      this.logger.warn('platform-ws.supported-execution-state-details.unavailable', {
+        code: 'LIST_MISSING',
+      });
+    } else if (!parsed.success) {
+      this.logger.warn('platform-ws.supported-execution-state-details.unavailable', {
+        code: 'LIST_UNREADABLE',
+        issues: parsed.error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`),
+      });
+    }
+  };
+
+  /** Whether the connected platform accepts an optional execution-state detail. */
+  public readonly supportsExecutionStateDetail = (
+    detail: `${SupportedExecutionStateDetail}`,
+  ): boolean => this.supportedExecutionStateDetails.has(detail);
 
   private readonly doAuthenticate = async (sock: Socket, organizationId: string): Promise<void> => {
     const tokenResult = await this.oauthClient.getAccessToken();
@@ -807,6 +833,7 @@ export class PlatformWebSocketManager {
     this.closing = true;
     this.clearReconnectTimer();
     this.clearLivenessTimers();
+    this.supportedExecutionStateDetails = new Set();
     this.reconnectAttempts = 0;
     this.logger.info('conversation-updated.subscription.upstream.disconnecting', {
       conversationIds: [...this.conversationIds],
@@ -854,6 +881,7 @@ export class PlatformWebSocketManager {
     if (this.revoked) return;
     this.revoked = true;
     this.setConnectionState('revoked');
+    this.supportedExecutionStateDetails = new Set();
     this.clearReconnectTimer();
     this.clearLivenessTimers();
     this.logger.error('conversation-updated.subscription.upstream.auth_revoked', {
@@ -938,6 +966,7 @@ export class PlatformWebSocketManager {
         });
       }
       this.socket = null;
+      this.supportedExecutionStateDetails = new Set();
     }
 
     this.setConnectionState('connecting');
@@ -1048,8 +1077,11 @@ export class PlatformWebSocketManager {
           conversationIds?: string[];
           initiativeIds?: string[];
           designDocIds?: string[];
+          supportedExecutionStateDetails?: unknown;
         }) => {
           if (response.status === 'success') {
+            // Read before the reconnect replay, which reports in the form this platform accepts.
+            this.readSupportedExecutionStateDetails(response.supportedExecutionStateDetails);
             if (
               !this.controllerRegistryStore &&
               response.userId &&

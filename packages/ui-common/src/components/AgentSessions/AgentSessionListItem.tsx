@@ -4,7 +4,7 @@ import {
   deniedConversations,
   getProjectGraphQLClient,
 } from "../../data/graphql/client";
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
   MessageStatus,
@@ -34,10 +34,12 @@ import {
   MetadataDisclosure,
   type MetadataDisclosureRow,
 } from "../shared/MetadataDisclosure";
+import { visibleReportAttachments } from "../Reports/reportConfig";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { logger } from "../../utils/logger";
 import { RenderErrorBoundary } from "../shared/RenderErrorBoundary";
 import { EntityConversationTitle } from "./EntityConversationTitle";
+import { useProjectAccess } from "../ProjectAccess";
 
 export type AgentSessionListItemVariant = "coding" | "conversations";
 
@@ -149,7 +151,11 @@ const SessionLatestMessage: React.FC<{
   isCoding: boolean;
   itemName: string;
 }> = ({ item, isCoding, itemName }) => {
-  const { agentSession, lastMessage, reports } = item;
+  const { agentSession, lastMessage } = item;
+  const reports = useMemo(
+    () => visibleReportAttachments(item.reports),
+    [item.reports],
+  );
   const userMessageText =
     lastMessage?.type === MessageType.User
       ? (lastMessage.data as UserMessageData).agentInput?.userMessage
@@ -295,6 +301,7 @@ export const AgentSessionListItem: React.FC<AgentSessionListItemProps> = ({
   projectId,
   variant,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { agentSession, lastMessage, reports, services } = item;
   const client = getProjectGraphQLClient(useApolloClient(), {
     organizationId: agentSession.organizationId,
@@ -396,7 +403,7 @@ export const AgentSessionListItem: React.FC<AgentSessionListItemProps> = ({
           tags={isCoding ? undefined : [...new Set(contextTags)]}
           titleStatusLayout="row"
           onDelete={
-            onDeleteSession
+            onDeleteSession && startAgentSessions
               ? () => {
                   void onDeleteSession();
                 }

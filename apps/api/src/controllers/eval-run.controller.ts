@@ -1,3 +1,4 @@
+import { NotProjectChange, ProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -29,6 +30,7 @@ import type { OrganizationId, ProjectId, UserId } from 'src/types';
 export class EvalRunController {
   constructor(private readonly evalRuns: EvalRunService) {}
 
+  @NotProjectChange('read')
   @Post('eval-session-statuses')
   @HttpCode(HttpStatus.OK)
   statuses(
@@ -39,6 +41,7 @@ export class EvalRunController {
     return this.evalRuns.sessionStatuses(organizationId, projectId, request);
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('evals/:evalId/runs')
   @HttpCode(HttpStatus.CREATED)
   launch(

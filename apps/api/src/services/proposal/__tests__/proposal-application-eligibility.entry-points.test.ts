@@ -47,6 +47,7 @@ describe('application eligibility at every approval and enactment entry point', 
       instance(ProposalApprovalService, {
         logger,
         projectApprovalPolicyService: policy,
+        projectAccess: { assertProjectRole: jest.fn() },
         prisma: {
           db: {
             proposal: { findFirst: jest.fn().mockResolvedValue(proposal) },

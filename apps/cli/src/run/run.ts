@@ -1,9 +1,11 @@
+import { RequirementTests } from '../agents/requirement-tests/requirement-tests';
 import type { AgentProviderId } from '../agents/providers/provider-config';
 import {
   declaresInlineResultAllowance,
   raisesCodexToolOutputLimit,
 } from '../agents/inline-result-allowance';
 import { readChangesCommitRequest } from '../agents/changes-commit/changes-commit-request';
+import { ChangesCommitUnfinishedError } from '../agents/changes-commit/changes-commit-unfinished-error';
 import { ReportProvenance } from './report-provenance';
 import { reportUsageExecutions } from '../provider-usage/report-usage-executions';
 import { readRestrictionFor } from '../shared/api/read-restriction';
@@ -22,6 +24,8 @@ import { resolveHandlerSessionRole } from '../agents/prompt-type-handler';
 import { RunAttachmentNotFoundError } from '../server/run-attachment-store';
 import { RunAttachmentContentReader } from '../agents/providers/run-attachment-content-reader';
 import type { BrowserMcpAccess } from '../agents/browser-tools/browser-mcp-access';
+import type { SectionAssetStore } from '../agents/platform-mcp-proxy/section-asset-store';
+import { RunAttachmentStore } from '../server/run-attachment-store';
 import {
   formatBrowserAnnotations,
   type BrowserAnnotationDelivery,
@@ -128,6 +132,7 @@ import { ActivePlatformToolCatalog } from '../agents/platform-mcp-proxy/catalog'
 import {
   RequirementTestSetup,
   type RequirementTestSetupDependencies,
+  type TestSetupRunReport,
 } from '../agents/test-setup/test-setup';
 import { ToolQuestion } from './tool-question';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
@@ -402,6 +407,8 @@ export interface RunCollaborators {
   /** Reads the Task Monitor's Service scope admission, available once the monitor runtime is up. */
   taskMonitorServiceScopeAdmission?: () => TaskMonitorServiceScopeAdmission | null;
   browserMcpAccess?: BrowserMcpAccess;
+  /** Private files for images the agent opens with `get_section_asset`. */
+  sectionAssetStore?: SectionAssetStore;
   /** Pending page annotations the user made in this Run's shared-browser tabs. */
   browserAnnotations?: BrowserAnnotationDelivery;
   /** The pending notice of a tab the user opened for this Run from the session page. */
@@ -773,7 +780,7 @@ export class Run {
   private readonly _completedProviderTurnIds = new Set<string>();
   private permissionRequestMessages: Map<
     string,
-    { messageId: string; data: SystemMessageData | null }
+    { messageId: string; data: SystemMessageData | null; endsWithProcess?: boolean | undefined }
   > = new Map();
   private readonly settledPermissionRequestIds = new Set<string>();
   // Handlers waiting for a permission card's message to be posted, by the
@@ -946,6 +953,7 @@ export class Run {
 
   // --- collaborators -------------------------------------------------------
   private readonly browserMcpAccess: BrowserMcpAccess | undefined;
+  private readonly sectionAssetStore: SectionAssetStore | undefined;
   private readonly browserAnnotations: BrowserAnnotationDelivery | undefined;
   private readonly browserTabNotices: BrowserTabNoticeDelivery | undefined;
   private readonly runStore: RunStore;
@@ -954,6 +962,8 @@ export class Run {
   private readonly repoStore: RepoMappingStore;
   private readonly poster: MessagePoster;
   readonly requirementTestSetup: RequirementTestSetup | undefined;
+  /** Proposes the Tests for the requirements this session delivers. */
+  readonly requirementTests: RequirementTests;
   readonly toolQuestion: ToolQuestion;
   private readonly submissionActionPoster: SubmissionActionPoster;
   private readonly broadcaster: RunEventPublisher;
@@ -1016,6 +1026,7 @@ export class Run {
     this._startedPromptTypes = new Set(args.startedPromptTypes ?? []);
 
     this.browserMcpAccess = collaborators.browserMcpAccess;
+    this.sectionAssetStore = collaborators.sectionAssetStore;
     this.browserAnnotations = collaborators.browserAnnotations;
     this.browserTabNotices = collaborators.browserTabNotices;
     this.runStore = collaborators.runStore;
@@ -1050,6 +1061,7 @@ export class Run {
           }
         : {}),
     };
+    this.requirementTests = new RequirementTests(this, this.handlerDeps, this.poster);
     this.sessionRoleGuidance = new SessionRoleGuidance(
       { ...this.handlerDeps, logger: collaborators.logger },
       this.runStore,
@@ -1207,6 +1219,7 @@ export class Run {
       this.permissionRequestMessages.set(presentation.requestId, {
         messageId: presentation.messageId,
         data: null,
+        ...(presentation.endsWithProcess ? { endsWithProcess: true } : {}),
       });
     }
     if (persistedPermissionPresentations.length > 0) {
@@ -2771,18 +2784,28 @@ export class Run {
     requestId: string,
     messageId: string,
     data: SystemMessageData,
+    { endsWithProcess }: { endsWithProcess?: boolean | undefined } = {},
   ): void {
     this.settledPermissionRequestIds.delete(requestId);
-    this.permissionRequestMessages.set(requestId, { messageId, data });
+    this.permissionRequestMessages.set(requestId, { messageId, data, endsWithProcess });
     for (const wake of this.permissionCardWaiters.get(requestId) ?? []) {
       wake();
     }
     this.permissionCardWaiters.delete(requestId);
+    this.savePermissionRequestPresentation({ requestId, messageId, endsWithProcess });
+  }
+
+  /** Saves what a restarted CLI needs to settle a request that is still open. */
+  private savePermissionRequestPresentation({
+    requestId,
+    messageId,
+    endsWithProcess,
+  }: PermissionRequestPresentation): void {
     const presentations: PermissionRequestPresentation[] = [
       ...(this.session.permissionRequestPresentations ?? []).filter(
         (presentation) => presentation.requestId !== requestId,
       ),
-      { requestId, messageId },
+      { requestId, messageId, ...(endsWithProcess ? { endsWithProcess } : {}) },
     ];
     this.refreshSessionFields({ permissionRequestPresentations: presentations });
     void this.runStore
@@ -2835,10 +2858,19 @@ export class Run {
   /** Makes a request that joined an open card share that card's message entry. */
   joinPermissionRequestMessage(
     requestId: string,
-    entry: { messageId: string; data: SystemMessageData | null },
+    entry: {
+      messageId: string;
+      data: SystemMessageData | null;
+      endsWithProcess?: boolean | undefined;
+    },
   ): void {
     this.settledPermissionRequestIds.delete(requestId);
     this.permissionRequestMessages.set(requestId, entry);
+    this.savePermissionRequestPresentation({
+      requestId,
+      messageId: entry.messageId,
+      endsWithProcess: entry.endsWithProcess,
+    });
   }
 
   async offerRequirementTestSetup(
@@ -2865,6 +2897,18 @@ export class Run {
     if (this.activeTurn) {
       this.activeTurn.repliesWithCard = true;
     }
+  }
+
+  /**
+   * Shows what blocks a setup run and the person's step on a new copy of its card, as the whole
+   * reply for this turn. Returns false when no card could be shown.
+   */
+  async showBlockedTestSetup(requestId: string, report: TestSetupRunReport): Promise<boolean> {
+    const shown = (await this.requirementTestSetup?.conclude(this, requestId, report)) ?? false;
+    if (shown && this.activeTurn) {
+      this.activeTurn.repliesWithCard = true;
+    }
+    return shown;
   }
 
   /** Accepts a person's answer to a test setup card this Run showed. */
@@ -2921,11 +2965,15 @@ export class Run {
     });
   }
 
-  /** Starts the next turn as the general Test runner, to prove a setup chosen while authoring. */
+  /**
+   * Starts the next turn as the general Test runner, to prove a setup chosen while authoring or to
+   * settle a blocked run the person stopped.
+   */
   async admitTestSetupRun(input: {
     requestId: string;
     userId: string;
     testId: string;
+    /** Empty when the Test is running without guidance. */
     guidance: string;
     /** The card answer being proven. A corrected answer runs the same Test again. */
     round: string;
@@ -2994,7 +3042,9 @@ export class Run {
    */
   claimPermissionRequestMessage(
     requestId: string,
-  ): { messageId: string; data: SystemMessageData | null } | undefined {
+  ):
+    | { messageId: string; data: SystemMessageData | null; endsWithProcess?: boolean | undefined }
+    | undefined {
     if (this.settledPermissionRequestIds.has(requestId)) return undefined;
     const entry = this.permissionRequestMessages.get(requestId);
     if (!entry) return undefined;
@@ -3060,6 +3110,49 @@ export class Run {
     });
   }
 
+  /**
+   * A request this process raised cannot be answered once its Turn is over, so its card is closed.
+   * Requests restored after a restart stay open until the person answers them.
+   */
+  private async expireOpenPermissionRequests(): Promise<void> {
+    const lapsed = [...this.permissionRequestMessages].filter(
+      ([requestId, entry]) =>
+        entry.data !== null && !this.settledPermissionRequestIds.has(requestId),
+    );
+    if (lapsed.length === 0) {
+      return;
+    }
+
+    const requestIds = lapsed.map(([requestId]) => requestId);
+    for (const requestId of requestIds) {
+      this.claimPermissionRequestMessage(requestId);
+    }
+    try {
+      await this.persistPermissionRequestMessages();
+    } catch (error) {
+      this.logger.error('local.run.permission_requests.expiry_persist_failed', {
+        runId: this.runId,
+        requestIds,
+        error,
+      });
+    }
+
+    for (const messageId of new Set(lapsed.map(([, entry]) => entry.messageId))) {
+      await this.completePermissionCard(messageId);
+    }
+    this.logger.info('local.run.permission_requests.expired', { runId: this.runId, requestIds });
+  }
+
+  private async completePermissionCard(messageId: string): Promise<void> {
+    await this.poster.complete(
+      this.organizationId,
+      this.projectId,
+      messageId,
+      { status: MessageStatus.Completed },
+      null,
+    );
+  }
+
   async recoverStalePermissionDecision(
     input: PermissionDecisionRoutingInput,
   ): Promise<{ outcome: 'dropped'; reason: string }> {
@@ -3094,13 +3187,18 @@ export class Run {
       });
     }
 
-    await this.poster.complete(
-      this.organizationId,
-      this.projectId,
-      request.messageId,
-      { status: MessageStatus.Completed },
-      null,
-    );
+    await this.completePermissionCard(request.messageId);
+
+    // Only a restored request has no card data. Any other lapsed while the CLI kept running.
+    const survivedRestart = request.data === null;
+    if (!survivedRestart || request.endsWithProcess) {
+      this.logger.info('local.run.permission_recovery.expired', {
+        runId: this.runId,
+        requestId: input.requestId,
+        survivedRestart,
+      });
+      return { outcome: 'dropped', reason: 'stale_permission_expired' };
+    }
 
     // The old provider waiter is left unresolved: it cannot authorize the action. The retry is
     // admitted on the durable input queue (not posted as a USER message — a CLI-posted message
@@ -3557,10 +3655,7 @@ export class Run {
     const reportChainStartIndex = this._reportChainStartByTurn.get(turn.turnId);
     const reportsSinceTurnStart =
       reportChainStartIndex === undefined ? [] : this._reportChain.slice(reportChainStartIndex);
-    const createReportTool = this.baseSubmissionTools.find(
-      (tool): tool is PassThroughSubmissionToolDeclaration =>
-        tool.name === 'create_report' && isPassThroughTool(tool),
-    );
+    const createReportTool = this.createReportTool();
 
     try {
       await emitTurnImplementReports({
@@ -3570,7 +3665,7 @@ export class Run {
         facts: this._fileChangeFacts,
         capturedVersions: this.runner?.executionRecorder ?? null,
         reportsSinceTurnStart,
-        createReportTool: createReportTool instanceof CreateReportTool ? createReportTool : null,
+        createReportTool,
       });
     } catch (error) {
       this.logger.error('local.run.turn_implement_reports.emit.failed', {
@@ -3580,6 +3675,35 @@ export class Run {
         error,
       });
     }
+  }
+
+  private createReportTool(): CreateReportTool | null {
+    return (
+      this.baseSubmissionTools.find(
+        (tool): tool is CreateReportTool => tool instanceof CreateReportTool,
+      ) ?? null
+    );
+  }
+
+  /**
+   * Saves a report Hey Hey writes itself, on the same path as one the agent submits, and returns
+   * its ID.
+   */
+  async saveReport(args: Record<string, unknown>): Promise<string> {
+    const tool = this.createReportTool();
+    if (!tool) {
+      throw new Error('Reports cannot be saved in this Run.');
+    }
+    const chainLength = this._reportChain.length;
+    await tool.execute({ runId: this.runId, run: this, args });
+    const saved = this._reportChain
+      .slice(chainLength)
+      .filter(({ reportType }) => reportType === args['reportType'])
+      .at(-1);
+    if (!saved) {
+      throw new Error('The saved report was not recorded on this Run.');
+    }
+    return saved.reportId;
   }
 
   /**
@@ -5357,7 +5481,7 @@ export class Run {
   private commitOutcomeFor(
     promptType: LocalPromptType,
     payload: unknown,
-    _error: unknown,
+    error: unknown,
   ): CommitOutcomeMarker | undefined {
     const request =
       promptType === LocalPromptType.ChangesCommit ? readChangesCommitRequest(payload) : undefined;
@@ -5369,6 +5493,9 @@ export class Run {
       status: CommitOutcomeMarkerStatusEnum.Failed,
       requestId: request.requestId,
       serviceId: request.serviceId,
+      ...(error instanceof ChangesCommitUnfinishedError && error.refusedCommands.length > 0
+        ? { refusedCommands: [...error.refusedCommands] }
+        : {}),
     };
   }
 
@@ -5626,6 +5753,11 @@ export class Run {
           failureReason: turn.failureReason ?? failureReason ?? null,
         });
       }
+      // After the turn's own reply, so the card is the last thing the person sees.
+      await this.requirementTests.card.showAfterTurn({
+        promptType: turn.handler.promptType,
+        terminalOutcome: turn.terminalOutcome,
+      });
       if (this.activeTurnInput)
         readUserMessageBoundary(this.activeTurnInput)?.onTurnSettled?.({
           turnId: turn.turnId,
@@ -5661,6 +5793,10 @@ export class Run {
       // one. Reached on normal end, abort, and crash — Turn.run() always funnels
       // through end() → onEnd → here.
       this._narrationByTurn.delete(turn.turnId);
+      // A Turn ended by shutdown keeps its requests, so they can be answered after the restart.
+      if (!this.cleanupStarted && this.taskMonitorId === null) {
+        await this.expireOpenPermissionRequests();
+      }
       if (this.activeTurn === turn) {
         await this.codexShellChangeObserver?.clearTurn(this.runId, turn.turnId);
         this.setActiveTurn(null);
@@ -6475,6 +6611,8 @@ export class Run {
       logger: this.logger,
       inlineResultAllowance,
       ...(graphResultNarrower ? { graphResultNarrower } : {}),
+      ...(this.sectionAssetStore ? { sectionAssets: this.sectionAssetStore } : {}),
+      attachments: new RunAttachmentStore(this.runStore.getDataDirectory()),
     });
     this.logger.debug('local.run.platform_mcp_proxy_registered', {
       turnId,

@@ -34,7 +34,6 @@ import {
   WorkItemTypeMonitorFixedAgentMode,
 } from '@hey-hey/contracts/api/models';
 import { TaskMonitorLaunchProvider } from '@hey-hey/contracts/api/models';
-import { TaskMonitorReasoningEffort } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeGraphAction } from '@hey-hey/contracts/api/models';
 import type { WorkItemTypeGraphCapability } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeGraphEndpointRole } from '@hey-hey/contracts/api/models';
@@ -266,8 +265,8 @@ const monitorKindDisplaySchema: z.ZodType<WorkItemTypeMonitorKindDisplay> = z
   })
   .strict()
   .superRefine(({ verdicts }, context) => {
-    // SETUP_NEEDED is optional: only a kind whose nodes can report it declares it, so kinds
-    // stored before it existed stay valid.
+    // SETUP_NEEDED and NOT_RUN are optional: only a kind whose nodes can report them declares
+    // them, so kinds stored before they existed stay valid.
     const declared = verdicts.map(({ verdict }) => verdict);
     const missing = REQUIRED_MONITOR_VERDICTS.filter(
       (verdict) => !declared.includes(verdict),
@@ -276,7 +275,7 @@ const monitorKindDisplaySchema: z.ZodType<WorkItemTypeMonitorKindDisplay> = z
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['verdicts'],
-        message: `verdicts must declare ${REQUIRED_MONITOR_VERDICTS.join(', ')} exactly once, may declare ${WorkItemTypeMonitorNodeVerdict.SetupNeeded} once, and must not declare any verdict twice`,
+        message: `verdicts must declare ${REQUIRED_MONITOR_VERDICTS.join(', ')} exactly once, may declare ${WorkItemTypeMonitorNodeVerdict.SetupNeeded} and ${WorkItemTypeMonitorNodeVerdict.NotRun} once each, and must not declare any verdict twice`,
       });
     }
 
@@ -308,9 +307,7 @@ const monitorKindShapeSchema = z
     allowedRuntimeProviders: z
       .array(z.nativeEnum(TaskMonitorLaunchProvider))
       .min(1),
-    allowedReasoningEfforts: z
-      .array(z.nativeEnum(TaskMonitorReasoningEffort))
-      .min(1),
+    allowedReasoningEfforts: z.array(z.string().min(1)).min(1),
     start: monitorKindStartPolicySchema.optional(),
     done: monitorKindDonePolicySchema.optional(),
     supervision: monitorKindSupervisionPolicySchema.optional(),
@@ -374,11 +371,11 @@ function parseMonitorSetup(
     Record<WorkItemTypeMonitorSetupSettingKey, readonly string[]>
   > = {
     [Setting.CoordinatorProvider]: Object.values(TaskMonitorLaunchProvider),
-    [Setting.CoordinatorEffort]: Object.values(TaskMonitorReasoningEffort),
+    [Setting.CoordinatorEffort]: kind.allowedReasoningEfforts,
     [Setting.CoordinatorFastMode]: fastModeValues,
     [Setting.Review]: Object.values(TaskMonitorReviewMode),
     [Setting.ReviewerProvider]: Object.values(TaskMonitorLaunchProvider),
-    [Setting.ReviewerEffort]: Object.values(TaskMonitorReasoningEffort),
+    [Setting.ReviewerEffort]: kind.allowedReasoningEfforts,
     [Setting.ReviewerFastMode]: fastModeValues,
     [Setting.NodeMethod]: kind.allowedLaunchMethods,
     [Setting.RunMethod]: kind.allowedLaunchMethods,

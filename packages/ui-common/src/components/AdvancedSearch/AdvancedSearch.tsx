@@ -37,10 +37,7 @@ import {
   type SurfaceSelection,
 } from "../AgentSession/surfaceSelectionMemory";
 import { useSurfaceSelection } from "../AgentSession/useSurfaceSelection";
-import type {
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-  ConversationStartRunRequestDtoProviderEnum,
-} from "../../api";
+import type { ConversationStartRunRequestDtoProviderEnum } from "../../api";
 import { normalizeEntityType } from "../entityTypeUtils";
 import { useUserIdentity } from "../../hooks/useUserIdentity";
 import { usePastSearches } from "./usePastSearches";
@@ -310,9 +307,7 @@ export const AdvancedSearch: React.FC<AdvancedSearchProps> = ({
   );
 
   const handleReasoningEffortChange = useCallback(
-    (
-      reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null,
-    ) => {
+    (reasoningEffort: string | null) => {
       updateAgentSelection((prev) => ({ ...prev, reasoningEffort }));
     },
     [updateAgentSelection],

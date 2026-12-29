@@ -37,6 +37,9 @@ import {
   type SubmitStopRunResult,
 } from "./runtime/hooks/submitStopRunViaPlatform";
 import { useAgentSessionInteractionAccess } from "./operations/useAgentSessionInteractionAccess";
+import { useProjectAccess } from "../ProjectAccess";
+import { toOpenApiProposalId } from "../../clients/contractIdentifierAdapters";
+import { useProposalStartUpdates } from "../../data/hooks/useProposalStart";
 
 /**
  * Result of the centralized {@link UseAgentRunLifecycleResult.sendUserMessage}
@@ -152,6 +155,8 @@ export interface UseAgentRunLifecycleInput {
    * launch time.
    */
   worktree?: StartRunWorktree;
+  /** The approved proposal this session is started from, which then links to it. */
+  sourceProposalId?: string;
 }
 
 /**
@@ -253,8 +258,14 @@ export const useAgentRunLifecycle = ({
   buildHandlerTurn,
   machineId,
   worktree,
+  sourceProposalId,
 }: UseAgentRunLifecycleInput): UseAgentRunLifecycleResult => {
+  const { startAgentSessions } = useProjectAccess();
   const interactionAccess = useAgentSessionInteractionAccess(machineId);
+  const proposalStart = useProposalStartUpdates(
+    organizationId,
+    "PROPOSAL_SESSION",
+  );
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [initialPromptSent, setInitialPromptSent] = useState(false);
@@ -376,7 +387,23 @@ export const useAgentRunLifecycle = ({
         ...(skillSelection ? { skillSelection } : {}),
         ...(machineId ? { machineId } : {}),
         ...(worktree ? { worktree } : {}),
+        ...(sourceProposalId
+          ? {
+              sourceCard: {
+                kind: "PROPOSAL_SESSION" as const,
+                proposalId: toOpenApiProposalId(sourceProposalId),
+              },
+            }
+          : {}),
       });
+
+      if (sourceProposalId) {
+        if (dispatch.ok && dispatch.dispatched) {
+          await proposalStart.markStarted(sourceProposalId, agentSessionId);
+        } else {
+          void proposalStart.refresh(sourceProposalId);
+        }
+      }
 
       if (!dispatch.ok) {
         logError("dispatchStartRun: startRun dispatch FAILED", dispatch.error);
@@ -414,6 +441,8 @@ export const useAgentRunLifecycle = ({
       fastMode,
       machineId,
       worktree,
+      sourceProposalId,
+      proposalStart,
     ],
   );
 
@@ -569,7 +598,7 @@ export const useAgentRunLifecycle = ({
     // the user's kickoff text. Workflow launches are NOT deferred — they
     // mount-fire the materialize-only start-run so the Run binds before the
     // workflow's SYSTEM triggers arrive.
-    if (deferInitialDispatch) {
+    if (deferInitialDispatch || !startAgentSessions) {
       return;
     }
 
@@ -596,6 +625,7 @@ export const useAgentRunLifecycle = ({
     agentSessionConversationId,
     initRetryCount,
     deferInitialDispatch,
+    startAgentSessions,
     buildHandlerTurn,
   ]);
 

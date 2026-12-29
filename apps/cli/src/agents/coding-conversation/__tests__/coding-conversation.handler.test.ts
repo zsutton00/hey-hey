@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../../requirement-tests/coding-session-tools';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgenticSession } from '../../../session/types';
 import type { LocalFreeFormPromptPayload } from '../../../shared/agent-bridge-contract/index';
@@ -185,6 +186,7 @@ describe('coding-conversation adapters', () => {
       'request_agent_session_service_scope',
       'request_agent_session_worktree_attach',
       'submit_implementation_readiness',
+      ...requirementTestTools.map((tool) => tool.name),
     ]);
 
     expect(codingFreeformHandler).toMatchObject({
@@ -200,6 +202,7 @@ describe('coding-conversation adapters', () => {
       'report_changed_files',
       'request_agent_session_service_scope',
       'request_agent_session_worktree_attach',
+      ...requirementTestTools.map((tool) => tool.name),
     ]);
   });
 

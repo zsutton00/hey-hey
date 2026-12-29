@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   BadRequestException,
   Body,
@@ -244,6 +245,7 @@ export class EntitySearchController {
     );
   }
 
+  @NotProjectChange('read')
   @Post('names')
   @ApiOperation({
     summary: 'Get entity names by ID and type pairs',

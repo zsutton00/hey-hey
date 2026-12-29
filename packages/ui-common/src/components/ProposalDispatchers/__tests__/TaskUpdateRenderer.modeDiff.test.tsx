@@ -131,12 +131,18 @@ vi.mock("../../SuggestedContent", () => ({
 vi.mock("../ProposalStateIndicator", () => ({
   ProposalStateIndicator: ({
     disabled,
+    approveDisabled,
     onApply,
   }: {
     disabled?: boolean;
+    approveDisabled?: boolean;
     onApply: () => void;
   }) => (
-    <button data-testid="proposal-state" disabled={disabled} onClick={onApply}>
+    <button
+      data-testid="proposal-state"
+      disabled={disabled || approveDisabled}
+      onClick={onApply}
+    >
       Approve
     </button>
   ),

@@ -1,8 +1,6 @@
 import { matchesAppliedDecisionStatus } from '../task-monitor-coordination';
-import { z } from 'zod';
 import {
   AgentSessionStatus,
-  MachineEffectHttpMethod,
   TaskMonitorReviewMode,
   WorkStatus,
   type UpdateAgentSessionDto,
@@ -31,8 +29,8 @@ import {
   unsavedFollowUpRefusal,
   type TaskMonitorFollowUpCoverage,
 } from '../task-monitor-follow-up';
-import { MachineEffectProofSigner } from '../../../auth/machine-effect-proof';
 import type { RunStore } from '../../../run-store';
+import type { RunRegistry } from '../../../run/run-registry';
 import type { MessagePoster } from '../../../run/message-poster';
 import type { KeyPairStore } from '../../../credentials';
 import type { LocalAgentService } from '../../../server/local-agent-service';
@@ -56,11 +54,8 @@ import type {
 } from './effects';
 import type { TaskMonitorMachineEffectOutcome } from './events';
 import { toExecutionPlan } from './monitor-effect-handlers';
+import { TaskMonitorGuidanceEffect } from './task-monitor-guidance-effect';
 import type { TaskMonitorKind } from '../kinds/task-monitor-kind';
-
-const guidanceEffectResponseSchema = z
-  .object({ data: z.object({ messageId: z.string().uuid() }).passthrough() })
-  .passthrough();
 
 export interface TaskMonitorSettledRunEvaluationEffectHandlerDependencies {
   readonly apiBaseUrl: string;
@@ -75,6 +70,8 @@ export interface TaskMonitorSettledRunEvaluationEffectHandlerDependencies {
   readonly taskMonitorStartRuntime: TaskMonitorStartRuntime;
   readonly logger: ServerLogger;
   readonly coordinatorRunner: TaskMonitorCoordinatorRunner;
+  /** Finds the selected coding session's Run, to show its Tests card once the work is accepted. */
+  readonly runRegistry: RunRegistry;
 }
 
 interface TaskMonitorCoordinationDecisionEffect {
@@ -98,11 +95,17 @@ type TaskMonitorSupervisionEffect =
 /** Owns the canonical provider and platform calls made by settled-Run supervision. */
 class TaskMonitorSupervisionOwners {
   private readonly baseUrl: string;
+  private readonly guidanceEffect: TaskMonitorGuidanceEffect;
 
   public constructor(
     private readonly dependencies: TaskMonitorSettledRunEvaluationEffectHandlerDependencies,
   ) {
     this.baseUrl = dependencies.apiBaseUrl.replace(/\/$/u, '');
+    this.guidanceEffect = new TaskMonitorGuidanceEffect(
+      dependencies.apiBaseUrl,
+      dependencies.fetchImpl,
+      dependencies.keyPairStore,
+    );
   }
 
   /** The kind the monitor recorded, resolved from its project's effective definition. */
@@ -156,7 +159,7 @@ class TaskMonitorSupervisionOwners {
     });
   }
 
-  public async sendGuidance(
+  public sendGuidance(
     auth: PlatformAuth,
     effect: Pick<
       TaskMonitorSupervisionEffect,
@@ -166,45 +169,7 @@ class TaskMonitorSupervisionOwners {
     guidance: string,
     effectId: string,
   ): Promise<string> {
-    const machineId = await this.dependencies.keyPairStore.loadCurrentMachineId();
-    if (!machineId) {
-      throw new Error('Task Monitor guidance requires the current paired machine.');
-    }
-    if (!effect.authorityCommandId) {
-      throw new Error('Task Monitor guidance is missing its admitted START command identity.');
-    }
-    const route =
-      `/organizations/${encodeURIComponent(auth.organizationId)}` +
-      `/projects/${encodeURIComponent(auth.projectId)}` +
-      `/machines/${encodeURIComponent(machineId)}` +
-      `/task-monitors/${encodeURIComponent(effect.taskMonitorId)}` +
-      `/commands/${encodeURIComponent(effect.authorityCommandId)}` +
-      `/agent-sessions/${encodeURIComponent(effect.agentSessionId)}` +
-      `/conversations/${encodeURIComponent(conversationId)}/guidance-effects`;
-    const payload = { guidance } as const;
-    const signed = await new MachineEffectProofSigner(this.dependencies.keyPairStore).sign({
-      operationId: 'submitTaskMonitorGuidanceEffect',
-      method: MachineEffectHttpMethod.Post,
-      path: new URL(`${this.baseUrl}${route}`).pathname,
-      payload,
-      organizationId: auth.organizationId,
-      effectId,
-    });
-    const response = await this.dependencies.fetchImpl(`${this.baseUrl}${route}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${signed.machineCredential}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ ...payload, proof: signed.proof }),
-    });
-    if (!response.ok) {
-      throw new Error(
-        `Task Monitor guidance effect failed with status ${String(response.status)}.`,
-      );
-    }
-    const responseBody: unknown = await response.json();
-    return guidanceEffectResponseSchema.parse(responseBody).data.messageId;
+    return this.guidanceEffect.send(auth, effect, conversationId, guidance, effectId);
   }
 
   public async publishDecision(
@@ -574,7 +539,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
         const recorded = node?.outcome?.status;
         if (
           node?.agentSessionId === effect.agentSessionId &&
-          (recorded === 'FAILED' || recorded === 'SETUP_NEEDED')
+          (recorded === 'FAILED' || recorded === 'SETUP_NEEDED' || recorded === 'NOT_RUN')
         ) {
           return this.continueAfterNodeFailure(effect, monitor);
         }
@@ -1012,7 +977,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
         outcome: verdict.outcome,
         reason: verdict.reason,
       });
-      return this.recordFailedNode(effect, nodeId, verdict.reason, verdict.outcome);
+      return this.recordFailedNode(effect, nodeId, verdict.reason, verdict.outcome, verdict.step);
     }
 
     this.dependencies.logger.info('task_monitor.supervision.direct.accepted', {
@@ -1029,11 +994,12 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     effect: EvaluateTaskMonitorSettledRunEffect,
     taskId: string,
     reason: string,
-    status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
+    status: 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN' = 'FAILED',
+    step?: string,
   ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
     const runtime = this.dependencies.taskMonitorStartRuntime;
     const monitor = await runtime.readMonitor({ ...effect, monitorId: effect.taskMonitorId });
-    const updated = await runtime.persistNodeFailure(monitor, taskId, reason, status);
+    const updated = await runtime.persistNodeFailure(monitor, taskId, reason, status, step);
     this.dependencies.logger.warn('task_monitor.node.failed', {
       monitorId: effect.taskMonitorId,
       taskId,
@@ -1080,6 +1046,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     if (!acceptance.accepted) {
       return this.failed(effect, acceptance.reason);
     }
+    await this.showTestsCard(effect);
     let latestMonitor = await this.dependencies.taskMonitorStartRuntime.readMonitor({
       monitorId: effect.taskMonitorId,
       organizationId: effect.organizationId,
@@ -1127,6 +1094,25 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
             executionPlan: toExecutionPlan(latestMonitor),
           },
     };
+  }
+
+  /**
+   * Accepted work shows the session's Tests card if no completed Review showed it already. A
+   * session whose Run is no longer in this process cannot show it, and that is logged.
+   */
+  private async showTestsCard(effect: TaskMonitorSupervisionEffect): Promise<void> {
+    const run = this.dependencies.runRegistry
+      .list()
+      .find((candidate) => candidate.agentSessionId === effect.agentSessionId);
+    if (!run) {
+      this.dependencies.logger.warn('task_monitor.supervision.tests_card.run_unavailable', {
+        taskMonitorId: effect.taskMonitorId,
+        runId: effect.runId,
+        agentSessionId: effect.agentSessionId,
+      });
+      return;
+    }
+    await run.requirementTests.card.showAtAcceptance();
   }
 
   private continues(

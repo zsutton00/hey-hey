@@ -154,6 +154,8 @@ const Layout = () => {
   const layoutMainScrollOwner = useMemo<LayoutMainScrollOwner>(
     () => ({
       mainContentRef,
+      // The mobile header and the desktop breadcrumbs are the same height.
+      coveredTop: () => LAYOUT_CONSTANTS.MOBILE_HEADER_HEIGHT,
       taskContextStickyTop: {
         xs: `${LAYOUT_CONSTANTS.MOBILE_HEADER_HEIGHT}px`,
         // Desktop breadcrumbs render at 48px; task context starts below that

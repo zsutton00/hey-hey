@@ -1,4 +1,5 @@
 import type { LocalDebugPromptPayload } from '../../shared/agent-bridge-contract/index';
+import { expectedTestsUpFront, requirementTestsResponsibility } from './knowledge-responsibilities';
 import {
   buildServicesContextBlock,
   codingServiceScopeGuidance,
@@ -77,6 +78,7 @@ A fix is not confirmed until you have observed the original symptom stop. Do not
   sections.push(focalContextOrientation);
   sections.push(codingServiceScopeGuidance);
   sections.push(codingWorktreeAttachGuidance);
+  sections.push(`${requirementTestsResponsibility} ${expectedTestsUpFront}`);
 
   return sections.join('\n\n');
 };

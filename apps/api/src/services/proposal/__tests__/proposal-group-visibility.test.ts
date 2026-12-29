@@ -207,6 +207,7 @@ describe('Proposal group BUILDING visibility', () => {
       prisma: { db },
       proposalGroupDecisionService,
       projectApprovalPolicyService: createTestProjectApprovalPolicyService(),
+      projectAccess: { assertProjectRole: jest.fn() },
       toResponseDto: jest.fn().mockResolvedValue(proposal),
     });
 
@@ -262,6 +263,7 @@ describe('Proposal group BUILDING visibility', () => {
         taskProposalChangeSet: jest.fn().mockReturnValue(null),
       },
       projectApprovalPolicyService: createTestProjectApprovalPolicyService(),
+      projectAccess: { assertProjectRole: jest.fn() },
       pendingEdgeService: {
         rollbackMaterializedEdges: jest.fn().mockResolvedValue(undefined),
       },

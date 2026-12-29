@@ -5,7 +5,11 @@ import { useWorkItemExecutionState } from "../../data/hooks/useWorkItemExecution
 import { TrackingProvider, useAuth } from "../../contexts";
 import { DataStateBoundary } from "../shared/DataStateBoundary";
 import { TaskMonitorWorkspace } from "./TaskMonitorWorkspace";
-import type { TaskMonitorLifecycleCommand } from "./taskMonitorWorkspaceState";
+import type {
+  TaskMonitorCommandInFlight,
+  TaskMonitorLifecycleCommand,
+  TaskMonitorUsageLimitCommand,
+} from "./taskMonitorWorkspaceState";
 import { useTaskMonitorProjection } from "./useTaskMonitorProjection";
 import { useSetupVisibleTasks } from "./useSetupVisibleTasks";
 import { useTaskMonitorStart } from "./useTaskMonitorStart";
@@ -160,7 +164,7 @@ export const TaskMonitor = ({
     !organizationId || !projectId || !monitorId
       ? "Organization, project, and Task Monitor route context are required."
       : null;
-  const commandInFlight: TaskMonitorLifecycleCommand | null = start.isSubmitting
+  const commandInFlight: TaskMonitorCommandInFlight | null = start.isSubmitting
     ? "START"
     : pauseResume.pendingAction;
 
@@ -182,6 +186,16 @@ export const TaskMonitor = ({
       return submitted;
     },
     [monitorId, organizationId, pauseResume, projectId, start],
+  );
+  /** Continue now (Resume), Pause and Stop from the usage-limit cards. */
+  const sendUsageLimitCommand = useCallback(
+    (command: TaskMonitorUsageLimitCommand): Promise<boolean> => {
+      if (command === "STOP") {
+        return pauseResume.stop();
+      }
+      return command === "PAUSE" ? pauseResume.pause() : pauseResume.resume();
+    },
+    [pauseResume],
   );
   const loadError =
     contextError ??
@@ -246,6 +260,7 @@ export const TaskMonitor = ({
               selectedMachineId={selectedMachine?.machineId ?? null}
               onSelectMachine={setSelectedMachineId}
               onCommand={sendCommand}
+              onUsageLimitCommand={sendUsageLimitCommand}
               isStartCatalogLoading={start.isCatalogLoading}
               isSavingLaunchConfiguration={
                 projection.isSavingLaunchConfiguration

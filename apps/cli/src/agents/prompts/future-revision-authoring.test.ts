@@ -158,12 +158,21 @@ describe('future-revision defaults by delivering work', () => {
     }),
   ];
 
-  it('defaults Plan-delivered changes to futures and other undelivered work to ordinary edits', () => {
+  it('reserves futures for whole-Plan work and an explicit user choice', () => {
     expect(futureRevisionAuthoring).toContain(
-      'instead of a live edit when a Plan delivers that work or the user asks for a future',
+      'only when you are authoring or syncing a Plan as a whole, the user asks for a future, or the user chooses to have the change go live once the task ships',
     );
     expect(futureRevisionAuthoring).toContain('otherwise propose an ordinary edit');
     for (const prompt of planPrompts) expect(prompt).toContain(futureRevisionAuthoring);
+  });
+
+  it('never makes Plan membership a reason for a single-task session to draft a future', () => {
+    for (const prompt of [entityConversation, featureTreeConversation, ...taskFeatureSync]) {
+      expect(prompt).toContain(
+        'Work on a single task uses ordinary proposals, whether or not the task belongs to a Plan',
+      );
+      expect(prompt).not.toContain('when a Plan delivers that work');
+    }
   });
 
   it('keeps task-level Feature Sync on ordinary edits unless the user asks for a future', () => {

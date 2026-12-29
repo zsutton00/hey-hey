@@ -17,24 +17,6 @@ const severityPresentation = {
   { Icon: typeof Error; color: string; label: string }
 >;
 
-type Disposition = NonNullable<CodingPlanDiscrepancy["disposition"]>;
-
-const dispositionLabels = {
-  open: "Open",
-  accepted: "Accepted",
-  changes_existing_behavior: "Changes existing behavior",
-  withdrawn: "Withdrawn",
-} satisfies Record<Exclude<Disposition, "repair_planned">, string>;
-
-/** Plans saved before the rename carry `repair_planned`; show them under the current name. */
-function currentDisposition(
-  disposition: Disposition,
-): Exclude<Disposition, "repair_planned"> {
-  return disposition === "repair_planned"
-    ? "changes_existing_behavior"
-    : disposition;
-}
-
 export function CodingPlanDiscrepancyField({ config }: FieldComponentProps) {
   const issue = config.payload as CodingPlanDiscrepancy;
   return <CodingPlanDiscrepancyCard issue={issue} />;
@@ -46,12 +28,12 @@ export function CodingPlanDiscrepancyCard({
   issue: CodingPlanDiscrepancy;
 }) {
   const { Icon, color, label } = severityPresentation[issue.severity];
-  const disposition = issue.disposition
-    ? currentDisposition(issue.disposition)
-    : undefined;
-  const dispositionLabel = disposition
-    ? dispositionLabels[disposition]
-    : undefined;
+  // Answered findings are filtered out before this card, so a change to existing
+  // behavior here is one the user has not spoken to. `repair_planned` is its
+  // name in plans saved before the rename.
+  const changesBehavior =
+    issue.disposition === "changes_existing_behavior" ||
+    issue.disposition === "repair_planned";
 
   return (
     <Stack
@@ -60,9 +42,9 @@ export function CodingPlanDiscrepancyCard({
       alignItems="flex-start"
       data-testid="coding-plan-discrepancy"
     >
-      {disposition === "changes_existing_behavior" ? (
+      {changesBehavior ? (
         <Autorenew
-          titleAccess={dispositionLabel}
+          titleAccess="Changes existing behavior"
           sx={{
             color: "text.secondary",
             fontSize: 28,
@@ -97,9 +79,9 @@ export function CodingPlanDiscrepancyCard({
           <Typography variant="caption" fontWeight={600}>
             {label}
           </Typography>
-          {dispositionLabel ? (
+          {changesBehavior ? (
             <Typography variant="caption" color="text.secondary">
-              {dispositionLabel}
+              Changes existing behavior
             </Typography>
           ) : null}
         </Stack>
@@ -114,26 +96,6 @@ export function CodingPlanDiscrepancyCard({
             {renderInlineMentions(issue.reasoning)}
           </Typography>
         </Stack>
-        {issue.userDirection ? (
-          <Stack spacing={0.5}>
-            <Typography variant="body2" fontWeight={600}>
-              Your direction
-            </Typography>
-            <Typography component="div" variant="body2">
-              {renderInlineMentions(issue.userDirection)}
-            </Typography>
-          </Stack>
-        ) : null}
-        {issue.implementationFollowThrough ? (
-          <Stack spacing={0.5}>
-            <Typography variant="body2" fontWeight={600}>
-              Implementation will address
-            </Typography>
-            <Typography component="div" variant="body2">
-              {renderInlineMentions(issue.implementationFollowThrough)}
-            </Typography>
-          </Stack>
-        ) : null}
       </Stack>
     </Stack>
   );

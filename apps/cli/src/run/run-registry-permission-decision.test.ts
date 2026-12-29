@@ -203,6 +203,14 @@ describe('RunRegistry.classifyPermissionDecisionOwner', () => {
 
 describe('RunRegistry.submitPermissionDecision', () => {
   const permissionMessageData = { type: 'QUESTIONS' } as SystemMessageData;
+  /** A request reloaded from disk: the only kind a stale decision retries. */
+  const restoredRunArgs = () =>
+    makeRunArgs({
+      session: {
+        ...makeSession(),
+        permissionRequestPresentations: [{ requestId: 'req-1', messageId: 'permission-msg-1' }],
+      },
+    });
 
   it('routes a signed Review file-scope decision before provider permission dispatch', async () => {
     const collaborators = makeCollaborators();
@@ -250,8 +258,7 @@ describe('RunRegistry.submitPermissionDecision', () => {
       {} as AgenticSession,
     );
     const registry = makeRegistry(collaborators);
-    const run = registry.create(makeRunArgs());
-    run.recordPermissionRequestMessage('req-1', 'permission-msg-1', permissionMessageData);
+    const run = registry.create(restoredRunArgs());
     run.observeProviderPhase('awaiting_approval');
 
     const result = await registry.submitPermissionDecision('run-1', routingInput());
@@ -291,7 +298,7 @@ describe('RunRegistry.submitPermissionDecision', () => {
     });
   });
 
-  it('does not admit a second retry when the same stale decision is delivered twice', async () => {
+  it('lets a request that lapsed while the CLI kept running expire', async () => {
     const collaborators = makeCollaborators();
     const poster = makePoster();
     collaborators.poster = poster;
@@ -301,6 +308,77 @@ describe('RunRegistry.submitPermissionDecision', () => {
     const registry = makeRegistry(collaborators);
     const run = registry.create(makeRunArgs());
     run.recordPermissionRequestMessage('req-1', 'permission-msg-1', permissionMessageData);
+    run.joinPermissionRequestMessage('req-2', run.getPermissionRequestMessage('req-1')!);
+    run.setRunner({
+      run: async () => {},
+      submitPermissionDecision: async () => ({
+        delivered: false,
+        outcome: 'stale',
+        reason: 'request_not_found',
+      }),
+    } as unknown as AgentSessionRunner);
+
+    for (const requestId of ['req-1', 'req-2']) {
+      expect(await registry.submitPermissionDecision('run-1', routingInput({ requestId }))).toEqual(
+        {
+          outcome: 'dropped',
+          reason: 'stale_permission_expired',
+        },
+      );
+    }
+
+    expect(poster.complete).toHaveBeenCalled();
+    expect(collaborators.runFollowUpAdmission.admit).not.toHaveBeenCalled();
+    expect(poster.createOutOfBand).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a joined network request after a restart', async () => {
+    const collaborators = makeCollaborators();
+    const poster = makePoster();
+    collaborators.poster = poster;
+    vi.spyOn(collaborators.runStore, 'updateRunPermissionRequestPresentations').mockResolvedValue(
+      {} as AgenticSession,
+    );
+    const beforeRestart = makeRegistry(collaborators).create(makeRunArgs());
+    beforeRestart.recordPermissionRequestMessage(
+      'req-1',
+      'permission-msg-1',
+      permissionMessageData,
+      { endsWithProcess: true },
+    );
+    beforeRestart.joinPermissionRequestMessage(
+      'req-2',
+      beforeRestart.getPermissionRequestMessage('req-1')!,
+    );
+    beforeRestart.forgetPermissionRequestMessage('req-1');
+
+    const registry = makeRegistry(collaborators);
+    registry.create(makeRunArgs({ session: beforeRestart.session }));
+    const result = await registry.submitPermissionDecision(
+      'run-1',
+      routingInput({ requestId: 'req-2' }),
+    );
+
+    expect(result).toEqual({ outcome: 'dropped', reason: 'stale_permission_expired' });
+    expect(poster.complete).toHaveBeenCalledWith(
+      'org-1',
+      'proj-1',
+      'permission-msg-1',
+      { status: 'completed' },
+      null,
+    );
+    expect(collaborators.runFollowUpAdmission.admit).not.toHaveBeenCalled();
+  });
+
+  it('does not admit a second retry when the same stale decision is delivered twice', async () => {
+    const collaborators = makeCollaborators();
+    const poster = makePoster();
+    collaborators.poster = poster;
+    vi.spyOn(collaborators.runStore, 'updateRunPermissionRequestPresentations').mockResolvedValue(
+      {} as AgenticSession,
+    );
+    const registry = makeRegistry(collaborators);
+    const run = registry.create(restoredRunArgs());
 
     const first = await registry.submitPermissionDecision('run-1', routingInput());
     const second = await registry.submitPermissionDecision('run-1', routingInput());
@@ -364,8 +442,7 @@ describe('RunRegistry.submitPermissionDecision', () => {
       {} as AgenticSession,
     );
     const registry = makeRegistry(collaborators);
-    const run = registry.create(makeRunArgs());
-    run.recordPermissionRequestMessage('req-1', 'permission-msg-1', permissionMessageData);
+    const run = registry.create(restoredRunArgs());
     const submit = vi.fn().mockResolvedValue({
       delivered: false,
       outcome: 'stale',

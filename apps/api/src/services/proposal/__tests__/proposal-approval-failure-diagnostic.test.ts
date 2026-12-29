@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, HttpException } from '@nestjs/common';
 import {
   parseProposalApprovalFailure,
   proposalApprovalFailureMessage,
@@ -108,6 +108,48 @@ describe('proposal approval failure diagnostics', () => {
       },
     });
     expect(persisted).not.toContain('requestBody');
+  });
+
+  it('names the field and reason when a downstream service refuses a value', () => {
+    const refusal = new HttpException(
+      {
+        status: 400,
+        error: 'Bad Request',
+        message:
+          "Validation failed for object='updateAgentEdgeDto'. Error count: 1",
+        errors: [
+          {
+            codes: ['Size.updateAgentEdgeDto.predicate', 'Size'],
+            defaultMessage: 'size must be between 1 and 200',
+            objectName: 'updateAgentEdgeDto',
+            field: 'predicate',
+            rejectedValue: 'private label text',
+            bindingFailure: false,
+            code: 'Size',
+          },
+        ],
+      },
+      400,
+    );
+
+    const diagnostic = toProposalApprovalFailureDiagnostic(refusal, 'corr-3');
+
+    expect(diagnostic).toEqual({
+      issues: [
+        {
+          field: 'predicate',
+          code: 'REQUEST_FIELD_REJECTED',
+          reason: 'predicate size must be between 1 and 200',
+          layer: 'structural',
+        },
+      ],
+      issueCount: 1,
+      truncated: false,
+      correlationId: 'corr-3',
+    });
+    expect(proposalApprovalFailureMessage(refusal)).toContain(
+      'predicate size must be between 1 and 200',
+    );
   });
 
   it('preserves an API-owned message from an HTTP response', () => {

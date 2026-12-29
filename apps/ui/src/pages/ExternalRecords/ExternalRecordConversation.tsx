@@ -18,6 +18,7 @@ import {
 import React, { useMemo } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { formatObservedAt } from "./externalRecordLabels";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface ExternalRecordConversationProps {
   organizationId: string;
@@ -45,6 +46,7 @@ const HISTORY_STATUSES: ConversationStatus[] = [
 export const ExternalRecordConversation: React.FC<
   ExternalRecordConversationProps
 > = ({ organizationId, projectId, externalRecordId }) => {
+  const { startAgentSessions } = useProjectAccess();
   const modal = useModal();
   const { t } = useTranslation();
   const handleDiscuss = () => {
@@ -159,15 +161,17 @@ export const ExternalRecordConversation: React.FC<
         </List>
       ) : null}
 
-      <Button
-        data-testid="external-record-conversation-start"
-        disabled={!modal}
-        fullWidth
-        onClick={handleDiscuss}
-        variant="contained"
-      >
-        {t(KEYS.externalRecords.startDiscussion)}
-      </Button>
+      {startAgentSessions && (
+        <Button
+          data-testid="external-record-conversation-start"
+          disabled={!modal}
+          fullWidth
+          onClick={handleDiscuss}
+          variant="contained"
+        >
+          {t(KEYS.externalRecords.startDiscussion)}
+        </Button>
+      )}
     </Stack>
   );
 };

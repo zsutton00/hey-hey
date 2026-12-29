@@ -3,8 +3,14 @@ import {
   EVAL_CASE_INPUTS_SCHEMA_REF,
 } from "../shared/EvalCaseInputsSection";
 import { Alert, Typography } from "@mui/material";
+import { TEST_REQUIREMENT_CITATIONS_SCHEMA_REF } from "../../utils/testItem";
+import { TestRequirementCitationsBranch } from "../shared/TestRequirementCitationsComparison";
+import { TestRequirementCitationsSection } from "../shared/TestRequirementCitationsSection";
 import type { WorkItemTypeSectionDefinition } from "../../api";
-import { MarkdownRenderer } from "../shared/MarkdownRenderer";
+import {
+  MarkdownRenderer,
+  type MarkdownRendererMentionConfig,
+} from "../shared/MarkdownRenderer";
 import { WordDiffText } from "../SuggestedContent/DiffRenderer";
 import { HtmlCssSectionRenderer } from "../shared/HtmlCssSectionRenderer";
 import { StructuredMockupSectionRenderer } from "../shared/StructuredMockupSectionRenderer";
@@ -24,12 +30,14 @@ export function ReconciliationValue({
   branch,
   section,
   typeKey,
+  mentionConfig,
 }: {
   value: unknown;
   original: unknown;
   branch: boolean;
   section: WorkItemTypeSectionDefinition | undefined;
   typeKey: string | undefined;
+  mentionConfig: MarkdownRendererMentionConfig;
 }) {
   if (value == null)
     return <Typography color="text.secondary">No content here.</Typography>;
@@ -64,6 +72,22 @@ export function ReconciliationValue({
     return <ImageSectionRenderer content={value} label={section.label} />;
   if (section?.schemaRef === EVAL_CASE_INPUTS_SCHEMA_REF) {
     return <EvalCaseInputsSection content={value} />;
+  }
+  if (section?.schemaRef === TEST_REQUIREMENT_CITATIONS_SCHEMA_REF) {
+    return branch ? (
+      <TestRequirementCitationsBranch
+        original={original}
+        content={value}
+        mentionConfig={mentionConfig}
+      />
+    ) : (
+      <TestRequirementCitationsSection
+        content={value}
+        organizationId={mentionConfig.organizationId}
+        projectId={mentionConfig.projectId}
+        mentionConfig={mentionConfig}
+      />
+    );
   }
   if (section?.kind === "json") return <JsonSectionRenderer content={value} />;
   if (Array.isArray(value) && value.every((item) => typeof item === "string"))

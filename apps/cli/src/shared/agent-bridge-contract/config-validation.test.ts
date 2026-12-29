@@ -20,7 +20,7 @@ describe('isAgentSessionConfig', () => {
     { ...validConfig, requestId: 'not-a-uuid' },
     { ...validConfig, attemptId: 'not-a-uuid' },
     { ...validConfig, model: '   ' },
-    { ...validConfig, effort: 'extreme' },
+    { ...validConfig, effort: '' },
     { ...validConfig, fastMode: 'yes' },
     { ...validConfig, version: 'v2' },
   ])('rejects malformed PROJECT_REPORT config %#', (config) => {

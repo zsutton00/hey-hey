@@ -28,43 +28,21 @@ test("release pushes always select the complete CLI image bundle", () => {
   }
 });
 
-test("manual image builds support both architectures", () => {
-  const workflow = fs.readFileSync(
-    new URL("../.github/workflows/publish-images.yml", import.meta.url),
-    "utf8",
+test("Docker candidates build and declare only Linux AMD64", () => {
+  const yaml = createRequire(import.meta.url)(
+    "../openapi/node_modules/js-yaml",
   );
-  assert.match(
-    workflow,
-    /dual_arch:\n[^\n]+\n\s+type: boolean\n\s+default: false/,
+  const { jobs } = yaml.load(
+    fs.readFileSync(
+      new URL("../.github/workflows/publish-images.yml", import.meta.url),
+      "utf8",
+    ),
   );
-  assert.match(
-    workflow,
-    /platform: .*startsWith\(github.ref, 'refs\/heads\/release\/'\).*\["linux\/amd64","linux\/arm64"\]/,
-  );
-  assert.match(workflow, /EXPECTED_PLATFORMS: .*&& '2' \|\| '1'/);
-  assert.match(
-    workflow,
-    /REQUIRED_ARCHITECTURES: .*&& 'amd64 arm64' \|\| 'amd64'/,
-  );
-  assert.match(
-    workflow,
-    /RELEASE_IMAGE_PLATFORMS: .*&& '\["linux\/amd64","linux\/arm64"\]' \|\| '\["linux\/amd64"\]'/,
-  );
-  for (const key of [
-    "platform",
-    "EXPECTED_PLATFORMS",
-    "REQUIRED_ARCHITECTURES",
-    "RELEASE_IMAGE_PLATFORMS",
-  ]) {
-    const line = workflow
-      .split("\n")
-      .find((line) => line.trim().startsWith(`${key}:`));
-    assert.ok(
-      line?.includes(
-        "inputs.dual_arch || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/release-')",
-      ),
-    );
-  }
+  const platforms = jobs.build.strategy.matrix.platform;
+  assert.deepEqual(platforms, ["linux/amd64"]);
+  const env = Object.assign({}, ...jobs.manifest.steps.map((step) => step.env));
+  assert.deepEqual(JSON.parse(env.RELEASE_IMAGE_PLATFORMS), platforms);
+  assert.equal(env.REQUIRED_ARCHITECTURES, "amd64");
 });
 
 test("a release reuses candidate images unless something they are built from changed", () => {
@@ -98,7 +76,7 @@ test("CLI publication uses the selected revision independent of branch naming", 
   );
 });
 
-test("the CLI manifest writer and verifier preserve all image digests and both architectures", () => {
+test("the CLI manifest writer and verifier preserve all image digests for AMD64", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "release-manifest-"));
   const cliRoot = fileURLToPath(new URL("../apps/cli/", import.meta.url));
   const references = Object.fromEntries(
@@ -107,7 +85,7 @@ test("the CLI manifest writer and verifier preserve all image digests and both a
       `example.test/${image.toLowerCase()}@sha256:${String(index + 1).repeat(64)}`,
     ]),
   );
-  const platforms = ["linux/amd64", "linux/arm64"];
+  const platforms = ["linux/amd64"];
   const digestsFile = path.join(directory, "digests.json");
   const manifestFile = path.join(directory, "release-manifest.json");
   fs.writeFileSync(digestsFile, JSON.stringify(references));
@@ -282,7 +260,7 @@ test("CLI staging requires human npm approval before public verification", () =>
     jobs["verify-pull"].strategy.matrix.include
       .map(({ platform }) => platform)
       .sort(),
-    ["linux/amd64", "linux/arm64"],
+    ["linux/amd64"],
   );
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cli-stage-"));

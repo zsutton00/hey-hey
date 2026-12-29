@@ -177,6 +177,41 @@ export class PermissionDecisionControlDispatcher {
     return { kind: 'provider_permission' };
   }
 
+  /**
+   * Always Approve also answers the matching requests already waiting on the person. Each goes
+   * through the monitor on its own, one after another, because it applies one answer at a time.
+   */
+  private async answerMatchingRequests(
+    taskMonitorId: string,
+    runId: string,
+    input: PermissionDecisionControlInput,
+    requests: readonly { providerActionId: string; providerSessionId: string }[],
+  ): Promise<void> {
+    for (const request of requests) {
+      const result = await this.taskMonitorStateMachineInputAdapter.admitPermissionDecision({
+        taskMonitorId,
+        runId,
+        providerActionId: request.providerActionId,
+        providerSessionId: request.providerSessionId,
+        decision: input.decision,
+        decidedAt: input.decidedAt,
+        userId: input.userId,
+        authenticatedAt: input.decidedAt,
+        ingressId: `permission-decision:${input.idempotencyToken}:${request.providerActionId}`,
+      });
+      this.logger.info('trigger-verification.control.permission_decision.matching_answered', {
+        conversationId: input.conversationId,
+        runId,
+        requestId: request.providerActionId,
+        answeredRequestId: input.requestId,
+        taskMonitorId,
+        result: result.disposition.result,
+        ...(result.status === 'rejected' ? { code: result.code, reason: result.reason } : {}),
+        nonce: input.nonce,
+      });
+    }
+  }
+
   private async deliver(runId: string, input: PermissionDecisionControlInput): Promise<void> {
     const activeRun = this.runRegistry.get(runId);
     const ownedRun = activeRun ?? (await this.runReadRestoreCoordinator.restore(runId));
@@ -231,6 +266,14 @@ export class PermissionDecisionControlDispatcher {
         taskMonitorId: owner.taskMonitorId,
         nonce: input.nonce,
       });
+      // Listed before the answer is applied, while the answered request is still on record.
+      const alsoAnswered =
+        input.decision === 'always_approve' && input.agentType === 'claude'
+          ? await this.taskMonitorStateMachineInputAdapter.listMatchingHumanHeldPermissionRequests(
+              owner.taskMonitorId,
+              { runId, providerActionId: input.requestId },
+            )
+          : [];
       const result = await this.taskMonitorStateMachineInputAdapter.admitPermissionDecision({
         taskMonitorId: owner.taskMonitorId,
         runId,
@@ -269,6 +312,9 @@ export class PermissionDecisionControlDispatcher {
           result.interventionId,
           input.conversationId,
         );
+      }
+      if (result.disposition.result === 'APPLIED') {
+        await this.answerMatchingRequests(owner.taskMonitorId, runId, input, alsoAnswered);
       }
       return;
     }

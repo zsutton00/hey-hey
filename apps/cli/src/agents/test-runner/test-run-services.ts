@@ -100,7 +100,7 @@ export interface TestRunServiceScope {
 
 /**
  * Reads which Services a Test checks and what tests them. Returns null when any
- * read fails; a run never stops for that, it only loses the narrower scope.
+ * read fails; a run never stops for that, it keeps only the Services linked to the Test.
  */
 export class TestRunServiceReader {
   public constructor(
@@ -252,35 +252,21 @@ export class TestRunServiceReader {
   }
 }
 
-export interface TestRunServiceSelection {
-  /** Services to admit, the launch Service first. */
-  serviceIds: string[];
-  /** Whether the set was narrowed to what the Test needs. */
-  narrowed: boolean;
-}
-
 /**
- * Admits only what the run needs when that is known: the Services that test the
- * Services under test, where the run writes and executes, then the Services under
- * test, which it reads. Otherwise every bound Service, linked ones first, so the
- * agent can still work out where the tests live. A Service the run guidance names
- * outside this set is requested from inside the run.
+ * Admits only the Services known to be needed: the one that tests the Services
+ * under test, where the run writes and executes, then the Services under test,
+ * which it reads. When several Services test them, the agent picks one from their
+ * descriptions and asks for access, so none is admitted here for testing. When
+ * the needs could not be read, only the Services linked to the Test. Empty when
+ * nothing is known. The launch Service is first.
  */
 export const selectTestRunServices = (
   needs: TestRunServiceNeeds | null,
   boundServiceIds: readonly string[],
   linkedServiceIds: readonly string[],
-): TestRunServiceSelection => {
-  const linked = linkedServiceIds.filter((serviceId) => boundServiceIds.includes(serviceId));
-  const everyBound = [...new Set([...linked, ...boundServiceIds])];
-  if (!needs || needs.underTest.length === 0) {
-    return { serviceIds: everyBound, narrowed: false };
-  }
-
-  const needed = [
-    ...new Set([...needs.testedBy.map(({ testerId }) => testerId), ...needs.underTest]),
-  ].filter((serviceId) => boundServiceIds.includes(serviceId));
-  return needed.length === 0
-    ? { serviceIds: everyBound, narrowed: false }
-    : { serviceIds: needed, narrowed: true };
+): string[] => {
+  const testerIds = new Set(needs?.testedBy.map(({ testerId }) => testerId));
+  const onlyTesterIds = testerIds.size === 1 ? [...testerIds] : [];
+  const needed = needs ? [...onlyTesterIds, ...needs.underTest] : linkedServiceIds;
+  return [...new Set(needed)].filter((serviceId) => boundServiceIds.includes(serviceId));
 };

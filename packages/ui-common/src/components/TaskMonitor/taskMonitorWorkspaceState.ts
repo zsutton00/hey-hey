@@ -1,8 +1,10 @@
+import { isToday } from "date-fns";
 import type {
   TaskMonitorLifecycleAction,
   TaskMonitorStateFailure,
   TaskMonitorStateProjection,
   TaskMonitorStateProjectionPendingJudgment,
+  TaskMonitorUsageLimitWait,
 } from "../../api";
 import { WorkStatus } from "../../api";
 import type { TaskResponseDto } from "../../api/api";
@@ -20,6 +22,12 @@ export const TASK_MONITOR_PANES: readonly TaskMonitorPane[] = [
 ];
 
 export type TaskMonitorLifecycleCommand = "START" | "RESUME" | "PAUSE";
+
+/** Commands the usage-limit cards send; Stop is offered only there. */
+export type TaskMonitorUsageLimitCommand = "RESUME" | "PAUSE" | "STOP";
+
+export type TaskMonitorCommandInFlight =
+  TaskMonitorLifecycleCommand | TaskMonitorUsageLimitCommand;
 
 /**
  * What the user chose in the workspace. Pane choices apply only to the
@@ -50,7 +58,7 @@ export interface TaskMonitorWorkspaceInput {
    */
   savedStatus: TaskResponseDto["status"] | null;
   nodes: readonly TaskMonitorProjectedNode[];
-  commandInFlight: TaskMonitorLifecycleCommand | null;
+  commandInFlight: TaskMonitorCommandInFlight | null;
   /** Start was accepted and the monitor has not reported starting yet. */
   startAccepted: boolean;
   /** Why Start cannot be pressed before the monitor has started, if anything holds it. */
@@ -93,6 +101,8 @@ export type TaskMonitorStatus =
       attention: TaskMonitorAttention | null;
       failure: TaskMonitorStateFailure | null;
       awaitingApproval: boolean;
+      /** A task's session stopped on a provider usage limit, as the monitor published it. */
+      usageLimitWait: TaskMonitorUsageLimitWait | null;
     }
   | { kind: "completed" }
   | {
@@ -118,7 +128,7 @@ export interface TaskMonitorPaneButton {
 }
 
 export interface TaskMonitorCapsuleStatus {
-  state: "running" | "paused" | "needs-you" | "done";
+  state: "running" | "waiting" | "paused" | "needs-you" | "done";
   text: string;
   summary: string;
 }
@@ -299,6 +309,7 @@ const statusOf = (
           (snapshot.outstandingPermissions ?? []).some(
             (permission) => permission.owner === "HUMAN",
           ),
+        usageLimitWait: snapshot.usageLimitWait ?? null,
       };
     }
   }
@@ -489,6 +500,42 @@ const sessionDisabledReason = (
   return null;
 };
 
+const USAGE_LIMIT_PROVIDER_NAMES: Record<
+  TaskMonitorUsageLimitWait["provider"],
+  string
+> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+
+export const usageLimitProviderName = (
+  wait: TaskMonitorUsageLimitWait,
+): string => USAGE_LIMIT_PROVIDER_NAMES[wait.provider];
+
+/**
+ * The continue time in the viewer's local time, such as "15:40". A reset on
+ * another day includes its date, such as "Mon, Dec 28, 15:40".
+ */
+export const usageLimitContinueTime = (continueAt: string): string => {
+  const continueDate = new Date(continueAt);
+  const time = { hour: "2-digit", minute: "2-digit" } as const;
+
+  if (isToday(continueDate)) {
+    return continueDate.toLocaleTimeString([], time);
+  }
+
+  return continueDate.toLocaleString([], {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...time,
+  });
+};
+
+const usageLimitWaitSentence = (wait: TaskMonitorUsageLimitWait): string => {
+  const waiting = `waiting for the ${usageLimitProviderName(wait)} usage limit to reset.`;
+  return wait.continueAt
+    ? `${waiting} Continues at ${usageLimitContinueTime(wait.continueAt)}.`
+    : waiting;
+};
+
 const capsuleOf = (
   status: TaskMonitorStatus,
   current: boolean,
@@ -524,6 +571,21 @@ const capsuleOf = (
   }
   if (!current) {
     return { state: "needs-you", text, summary: `${progress}.${stale}` };
+  }
+  const wait = status.usageLimitWait;
+  if (wait?.status === "WAITING" && !status.paused) {
+    return {
+      state: "waiting",
+      text,
+      summary: `${usageLimitWaitSentence(wait)} ${progress}.`,
+    };
+  }
+  if (wait?.status === "PAUSED_NO_RESET_TIME") {
+    return {
+      state: "paused",
+      text,
+      summary: `paused: ${usageLimitProviderName(wait)} usage limit with no known reset time. ${progress}.`,
+    };
   }
   return status.paused
     ? { state: "paused", text, summary: `paused. ${progress}.` }

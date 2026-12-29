@@ -21,7 +21,7 @@ const persistedDailySessionSettingsSchema = z
     enabled: z.boolean(),
     provider: z.nativeEnum(LocalRunProvider).optional(),
     model: z.string().trim().min(1).optional(),
-    reasoningEffort: z.nativeEnum(LocalReasoningEffort).optional(),
+    reasoningEffort: z.string().min(1).optional(),
     countThreshold: z.number().int().positive(),
     eventTypes: z.array(z.string().trim().min(1)).min(1),
   })

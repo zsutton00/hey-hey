@@ -16,6 +16,9 @@
  *     Publishes the production channel on GitHub: windows-v<version> holds the release, then the
  *     windows-latest release gets the installer and pinned metadata, the fixed-name installer
  *     and, last, the pointer. Never creates a tag of the product or marks any release latest.
+ *
+ *   node windows-channel.mjs check-github VERSION OWNER/REPO
+ *     Refuses a version that a new candidate could not be promoted as. Changes nothing.
  */
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -47,6 +50,7 @@ import {
   CHANNEL_POINTER,
   channelPointerUrl,
   compareReleaseVersions,
+  isReleaseVersion,
   parseReleaseFeed,
   pinnedMetadataName,
   pointerVersion,
@@ -360,18 +364,26 @@ async function versionFloor(gh, repository) {
 }
 
 /**
- * Refuses a version below what the channel has served. The floor is the pointer's version or the
- * newest `windows-v<version>` release, so a lost pointer cannot be mistaken for a first publish.
- * A missing pointer under a higher floor is restored from that release's pinned metadata first.
+ * What the channel has served: the pointer's bytes, the newest `windows-v<version>` release, and
+ * the higher of the two versions, so a lost pointer cannot be mistaken for a first publish.
  */
-async function refuseDowngrade(context, version) {
-  const { fetcher, gh, repository, base, channel, work, latestAssets } = context;
+async function channelHistory({ fetcher, gh, repository, channel, latestAssets }) {
   const bytes = latestAssets?.includes(CHANNEL_POINTER) ? await publicBytes(fetcher, channel) : undefined;
   const floor = await versionFloor(gh, repository);
   const served = bytes ? pointerVersion(JSON.parse(bytes.toString('utf8'))) : undefined;
   const highest = [served, floor].reduce((a, b) =>
     a === undefined || (b !== undefined && compareReleaseVersions(b, a) > 0) ? b : a,
   );
+  return { bytes, floor, highest };
+}
+
+/**
+ * Refuses a version below what the channel has served. A missing pointer under a higher floor is
+ * restored from that release's pinned metadata first.
+ */
+async function refuseDowngrade(context, version) {
+  const { fetcher, gh, repository, base, work } = context;
+  const { bytes, floor, highest } = await channelHistory(context);
   if (highest === undefined || compareReleaseVersions(version, highest) >= 0) {
     return;
   }
@@ -384,6 +396,45 @@ async function refuseDowngrade(context, version) {
     }
   }
   throw refusal('RELEASE_DOWNGRADE', `${LATEST_TAG} has served ${highest}; ${version} is older.`);
+}
+
+/**
+ * Refuses a version that a new candidate could not be promoted as, before anything is built. A
+ * rebuild never has the published bytes, so any published file or release of the version conflicts,
+ * including one whose promotion stopped before the pointer moved. Promotion checks again.
+ */
+export async function requireUnusedGitHubVersion(version, repository, options = {}) {
+  const fetcher = options.fetch ?? fetch;
+  const gh = options.gh ?? runGh;
+  if (!isReleaseVersion(version)) {
+    throw refusal(
+      'RELEASE_VERSION_INVALID',
+      `"${version}" is not a three-part version like 1.8.0.`,
+    );
+  }
+
+  const channel = `https://github.com/${repository}/releases/download/${LATEST_TAG}/${CHANNEL_POINTER}`;
+  const versionTag = `windows-v${version}`;
+  const versionAssets = await releaseAssets(gh, repository, versionTag);
+  const latestAssets = await releaseAssets(gh, repository, LATEST_TAG);
+  const { highest } = await channelHistory({ fetcher, gh, repository, channel, latestAssets });
+
+  const versionedNames = [windowsInstallerName(version), pinnedMetadataName(version)];
+  const inLatest =
+    version === highest || versionedNames.some((name) => latestAssets?.includes(name));
+  if (versionAssets !== null || inLatest) {
+    const release = versionAssets !== null ? versionTag : LATEST_TAG;
+    throw refusal(
+      'RELEASE_CONFLICT',
+      `Windows ${version} is already published in ${release}. Choose an unused version newer than ${highest ?? version}.`,
+    );
+  }
+  if (highest !== undefined && compareReleaseVersions(version, highest) < 0) {
+    throw refusal(
+      'RELEASE_DOWNGRADE',
+      `Windows ${version} is older than ${highest}, the newest published Windows version. Choose an unused version newer than ${highest}.`,
+    );
+  }
 }
 
 /** Replaces a live asset only when its public bytes differ: replacement deletes before it uploads. */
@@ -525,12 +576,18 @@ async function main([command, ...args]) {
     console.log(`${LATEST_TAG} now serves ${version}.`);
     return;
   }
+  if (command === 'check-github' && args.length === 2 && /^[\w.-]+\/[\w.-]+$/.test(args[1])) {
+    await requireUnusedGitHubVersion(args[0], args[1]);
+    console.log(`Windows ${args[0]} is unused and newer than every published Windows release.`);
+    return;
+  }
   throw new Error(
     [
       'Usage:',
       `  node ${basename(import.meta.filename)} metadata CANDIDATE_DIRECTORY CHANNEL_URL NEW_RELEASE_DIRECTORY`,
       `  node ${basename(import.meta.filename)} publish RELEASE_DIRECTORY CHANNEL_DIRECTORY CHANNEL_URL`,
       `  node ${basename(import.meta.filename)} publish-github CANDIDATE_DIRECTORY OWNER/REPO`,
+      `  node ${basename(import.meta.filename)} check-github VERSION OWNER/REPO`,
     ].join('\n'),
   );
 }

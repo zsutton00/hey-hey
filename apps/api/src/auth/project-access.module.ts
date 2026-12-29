@@ -2,6 +2,7 @@ import { ProjectMembershipRevocationService } from '../core/websockets/project-m
 import { RedisModule } from '../core/redis/redis.module';
 import { Global, Module } from '@nestjs/common';
 import { ProjectAccessGuard } from './guards/project-access.guard';
+import { ProjectRoleGuard } from './guards/project-role.guard';
 import { ProjectResourceAccessService } from './services/project-resource-access.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { ProjectAccessService } from './services/project-access.service';
@@ -13,12 +14,14 @@ import { ProjectAccessService } from './services/project-access.service';
     ProjectAccessService,
     ProjectResourceAccessService,
     ProjectAccessGuard,
+    ProjectRoleGuard,
     ProjectMembershipRevocationService,
   ],
   exports: [
     ProjectAccessService,
     ProjectResourceAccessService,
     ProjectAccessGuard,
+    ProjectRoleGuard,
     ProjectMembershipRevocationService,
   ],
 })

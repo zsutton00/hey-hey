@@ -12,6 +12,7 @@ import { useServices } from "../../../data/hooks/useServices";
 import { describeServiceLocation } from "../../AgentSession/describeServiceLocation";
 import type { FieldComponentProps, FieldConfig } from "./types";
 import { useAccessRequestDecision } from "./useAccessRequestDecision";
+import { useProjectAccess } from "../../ProjectAccess";
 
 type WorktreeAttachFieldConfig = Omit<FieldConfig, "payload"> & {
   payload: AgentRequestWorktreeAttachPayload;
@@ -71,6 +72,7 @@ const Fact: React.FC<{
 export const AgentWorktreeAttachRequestField: React.FC<
   AgentWorktreeAttachRequestFieldProps
 > = ({ config, context, disabled = false, isSubmitted = false }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { organizationId, projectId, agentSessionId } = context;
   const {
     worktreeAttachRequest: request,
@@ -259,24 +261,26 @@ export const AgentWorktreeAttachRequestField: React.FC<
               its branch.
             </Alert>
           ) : null}
-          <Stack direction="row" spacing={1}>
-            <Button
-              variant="contained"
-              disabled={disabledButtons || serviceUnavailable}
-              onClick={() => void submit("approve")}
-              data-testid="agent-worktree-attach-approve"
-            >
-              Approve
-            </Button>
-            <Button
-              variant="outlined"
-              disabled={disabledButtons}
-              onClick={() => void submit("deny")}
-              data-testid="agent-worktree-attach-deny"
-            >
-              Deny
-            </Button>
-          </Stack>
+          {startAgentSessions && (
+            <Stack direction="row" spacing={1}>
+              <Button
+                variant="contained"
+                disabled={disabledButtons || serviceUnavailable}
+                onClick={() => void submit("approve")}
+                data-testid="agent-worktree-attach-approve"
+              >
+                Approve
+              </Button>
+              <Button
+                variant="outlined"
+                disabled={disabledButtons}
+                onClick={() => void submit("deny")}
+                data-testid="agent-worktree-attach-deny"
+              >
+                Deny
+              </Button>
+            </Stack>
+          )}
         </>
       )}
     </Stack>

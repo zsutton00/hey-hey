@@ -1,3 +1,9 @@
+import {
+  NotProjectChange,
+  ProjectChange,
+  fromBody,
+  fromParam,
+} from '../auth/project-operation';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
@@ -45,6 +51,7 @@ import {
 @ApiTags('ImplementationHints')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ in: [fromParam('implementationHint', 'hintId')] })
 @Controller('api/v1/organizations/:organizationId/implementation-hints')
 export class ImplementationHintController {
   constructor(
@@ -129,6 +136,7 @@ export class ImplementationHintController {
     });
   }
 
+  @ProjectChange({ in: [fromBody('service', 'serviceId')] })
   @Post()
   @ApiOperation({ summary: 'Create implementation hint' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -241,6 +249,12 @@ export class ImplementationHintController {
     );
   }
 
+  @ProjectChange({
+    in: [
+      fromParam('implementationHint', 'hintId'),
+      fromBody('service', 'serviceId'),
+    ],
+  })
   @Patch(':hintId')
   @ApiOperation({ summary: 'Update implementation hint' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -483,6 +497,7 @@ export class ImplementationHintController {
     );
   }
 
+  @NotProjectChange('read')
   @Post('file-references/query')
   @ApiOperation({ summary: 'Query implementation hint file references' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })

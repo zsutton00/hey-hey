@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   BadRequestException,
   Body,
@@ -46,6 +47,7 @@ import { AttentionSummaryService } from '../services/analytics/attention-summary
 @ApiTags('Analytics')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
+@NotProjectChange('noProjectData')
 @Controller('api/v1/analytics')
 export class AnalyticsController {
   private readonly logger = new Logger(AnalyticsController.name);

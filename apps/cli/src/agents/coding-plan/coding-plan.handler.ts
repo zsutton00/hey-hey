@@ -1,4 +1,5 @@
 import type { AgenticSession } from '../../session/types';
+import { SECTION_ASSET_TOOL } from '../platform-mcp-proxy/section-asset-store';
 import {
   SessionRole,
   LocalPromptType,
@@ -78,9 +79,10 @@ export const codingPlanHandler: CodingPlanHandler = {
   builtinTools: ['Read', 'Glob', 'Grep', 'ToolSearch'],
   // The planning use case strips every proposal, edge and authoring-guidance
   // tool from the coding base and keeps the hint tools. These two read tools
-  // were already part of the planner's surface.
+  // were already part of the planner's surface. Saved images are admitted only
+  // to coding sessions, which can open the local file the tool returns.
   mcpToolUseCase: 'planning',
-  additionalAllowedTools: ['get_agent_sessions', 'list_services'],
+  additionalAllowedTools: ['get_agent_sessions', 'list_services', SECTION_ASSET_TOOL],
   providerSessionCountsForContext: true,
   reports: [],
   excludedBaseSubmissionTools: ['create_report', 'raise_uncertainty'],

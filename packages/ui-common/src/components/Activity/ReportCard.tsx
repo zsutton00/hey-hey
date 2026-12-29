@@ -45,6 +45,7 @@ import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import type { MentionMode } from "../SmarterTextAreaCard/MentionBadge";
 import { InteractionComponent } from "../InteractionComponent/InteractionComponent";
 import { NewGoalModal, type GoalSourceEntityRef } from "../Goals/NewGoalModal";
+import { useProjectAccess } from "../ProjectAccess";
 
 const REPORT_TYPE_CONFIG: Record<
   string,
@@ -305,7 +306,9 @@ export const ReportCard: React.FC<ReportCardProps> = ({
   const payloadTitle = getReportTitle(report);
   const goalAnchorId = getGoalAnchorId(report);
 
+  const { changeContent } = useProjectAccess();
   const canCreateGoalFromReport =
+    changeContent &&
     report.reportType === ReportType.GoalProgress &&
     !goalAnchorId &&
     !embeddedInGoalPage;

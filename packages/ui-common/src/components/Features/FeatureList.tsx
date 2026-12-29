@@ -7,6 +7,7 @@ import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import { EntityListItem, EntityGrid } from "../Entity";
 import { getWorkItemSectionContent } from "../../utils/workItemSections";
 import { getWorkItemCounts } from "../WorkItem/utils";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface FeatureListProps {
   features: WorkItemResponseDto[];
@@ -31,6 +32,7 @@ export const FeatureList: React.FC<FeatureListProps> = ({
   emptyMessage,
   showCreateButton = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const pathService = usePathService();
   const featureType = useWorkItemTypeByKey(
     organizationId,
@@ -63,14 +65,16 @@ export const FeatureList: React.FC<FeatureListProps> = ({
               counts={counts}
               href={pathService.feature({ projectId, featureId: feature.id })}
               onDelete={
-                onDelete && !readOnly ? () => onDelete(feature) : undefined
+                onDelete && !readOnly && changeContent
+                  ? () => onDelete(feature)
+                  : undefined
               }
             />
           );
         }}
         keyExtractor={(feature) => feature.id}
         emptyMessage={emptyMessage || "No features yet"}
-        showCreateButton={showCreateButton}
+        showCreateButton={showCreateButton && changeContent}
         onCreateItem={onCreate}
         createAction={{
           verb: "create",

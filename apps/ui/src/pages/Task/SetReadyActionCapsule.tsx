@@ -30,6 +30,7 @@ import {
   useState,
 } from "react";
 import React from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const statusActionPulse = keyframes`
   0% {
@@ -69,6 +70,7 @@ export const SetReadyActionCapsule = ({
   task: TaskResponseDto;
   pulse?: boolean;
 }) => {
+  const { changeContent } = useProjectAccess();
   const initialServiceIds = useMemo(
     () => task.serviceRelations?.map((relation) => relation.serviceId) ?? [],
     [task.serviceRelations],
@@ -233,7 +235,7 @@ export const SetReadyActionCapsule = ({
     setUnsavedDialogOpen(true);
   }, []);
 
-  if (setReadyAction.disabled) {
+  if (setReadyAction.disabled || !changeContent) {
     return null;
   }
 

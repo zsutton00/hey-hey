@@ -5,6 +5,11 @@ import { useWorkItem } from "../../data/hooks/useWorkItem";
 import { useFetchGoalTrackedEntities } from "../../data/hooks/useFetchGoalTrackedEntities";
 import { useAgentSession } from "../../data/hooks/useAgentSession";
 import { EntityType } from "../../api";
+import {
+  toOpenApiConversationId,
+  toOpenApiMessageId,
+  toOpenApiProposalId,
+} from "../../clients/contractIdentifierAdapters";
 import type { DiscussOpeningRequest } from "../../contexts/types/persistentModalRequest";
 import { resolveDiscussSubjectType } from "./entityTypeRegistry";
 import { resolveFileReferenceScope } from "../SmarterTextAreaCard/fileReferences/types";
@@ -26,6 +31,8 @@ export function HostedDiscussOwner({
     entityTitle: requestedEntityTitle,
     initialValue,
     contextPreview,
+    uncertaintyCard,
+    sourceProposalId,
   } = request;
   const [goalContextError, setGoalContextError] = useState<{
     code: null;
@@ -136,6 +143,32 @@ export function HostedDiscussOwner({
       const ok = await launcher.launch({
         ...submission,
         context,
+        ...(uncertaintyCard
+          ? {
+              sourceCard: {
+                kind: "UNCERTAINTY_SESSION" as const,
+                conversationId: toOpenApiConversationId(
+                  uncertaintyCard.conversationId,
+                ),
+                suggestionId: uncertaintyCard.suggestionId,
+                ...(uncertaintyCard.sourceMessageId
+                  ? {
+                      sourceMessageId: toOpenApiMessageId(
+                        uncertaintyCard.sourceMessageId,
+                      ),
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(sourceProposalId
+          ? {
+              sourceCard: {
+                kind: "PROPOSAL_SESSION" as const,
+                proposalId: toOpenApiProposalId(sourceProposalId),
+              },
+            }
+          : {}),
       });
       if (ok) {
         onClose();
@@ -152,6 +185,8 @@ export function HostedDiscussOwner({
       refetch,
       workItem,
       onClose,
+      uncertaintyCard,
+      sourceProposalId,
     ],
   );
 

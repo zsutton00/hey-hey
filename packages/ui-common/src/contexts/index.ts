@@ -4,6 +4,7 @@ export * from "./CanonicalPageContext";
 export * from "./DebugContext";
 export * from "./DndContext";
 export * from "./EntityActivationContext";
+export * from "./ImageUploadPolicyContext";
 export * from "./PreviewHostContext";
 export * from "./OpenItemLocatorContext";
 export * from "./ModalContext";

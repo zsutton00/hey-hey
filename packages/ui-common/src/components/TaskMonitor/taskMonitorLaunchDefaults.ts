@@ -1,9 +1,26 @@
-import type {
-  TaskMonitorExecutionNodeLaunchConfiguration,
-  WorkItemTypeMonitorKind,
+import {
+  TaskMonitorLaunchMethod,
+  type TaskMonitorExecutionNodeLaunchConfiguration,
+  type WorkItemTypeMonitorKind,
 } from "../../api";
 import { supportsFastMode } from "../AgentSession/capabilityCatalog";
 import { buildDefaultSurfaceSelection } from "../AgentSession/surfaceSelectionMemory";
+
+/**
+ * The method a new node starts with: Quick when the kind allows it. None when
+ * the kind fixes its agent mode.
+ */
+export const defaultLaunchMethod = (
+  kind: WorkItemTypeMonitorKind,
+): TaskMonitorLaunchMethod | undefined => {
+  if (kind.fixedAgentMode !== undefined) {
+    return undefined;
+  }
+
+  return kind.allowedLaunchMethods.includes(TaskMonitorLaunchMethod.Quick)
+    ? TaskMonitorLaunchMethod.Quick
+    : kind.allowedLaunchMethods[0];
+};
 
 /**
  * The runtime every new node starts with, limited to what the kind allows.
@@ -17,9 +34,9 @@ export const defaultLaunchConfiguration = (
     return null;
   }
 
-  const [method] = kind.allowedLaunchMethods;
+  const method = defaultLaunchMethod(kind);
   return {
-    ...(kind.fixedAgentMode === undefined && method ? { method } : {}),
+    ...(method ? { method } : {}),
     provider: selection.provider,
     model: selection.model,
     reasoningEffort: selection.reasoningEffort,

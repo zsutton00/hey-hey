@@ -1254,6 +1254,7 @@ model Task {
   reasoning              String?
   generationMetadata     Json?                   @map("generation_metadata")
   config                 Json?
+  testsNotWanted         Json?                   @map("tests_not_wanted")
   source                 TaskSource              @default(system)
   sourceConversationId   String?                 @map("source_conversation_id")
   artifactRelations      ArtifactTask[]
@@ -2529,6 +2530,8 @@ enum ReportType {
   EVAL_ATTEMPT
   EVAL_HUMAN_REVIEW
   INLINE_VISUAL
+  REQUIREMENT_TESTS
+  VALIDATION_PROGRESS
 }
 
 enum ReportAudience {
@@ -4816,6 +4819,8 @@ model WorkItemTypeTemplate {
   acceptedConfigKinds   Json     @map("accepted_config_kinds")
   capabilities          Json     @map("capabilities")
   graphConfiguration    Json?    @map("graph_configuration")
+  /// 'archived' retires the built-in type for every project (reads still resolve).
+  lifecycleStatus       String   @default("active") @map("lifecycle_status")
   createdAt             DateTime @default(now()) @map("created_at")
   updatedAt             DateTime @updatedAt @map("updated_at")
 

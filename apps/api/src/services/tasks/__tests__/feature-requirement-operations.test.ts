@@ -52,6 +52,36 @@ describe('feature requirement operations', () => {
     expect(base[0]).toMatchObject({ statement: 'A', group: 'Old' });
   });
 
+  it("sets, keeps and removes one requirement's Tests-not-wanted choice", () => {
+    const recorded = {
+      reason: 'Checked by hand each release',
+      recordedAt: '2026-12-01T09:00:00.000Z',
+      recordedBy: 'Dana',
+    };
+    const marked = [{ ...base[0]!, testsNotWanted: recorded }, base[1]!];
+
+    const kept = applyFeatureRequirementOperations(marked, [
+      { op: 'update', targetId: A, statement: 'A revised', group: 'New' },
+    ]);
+    expect(kept.records[0]).toMatchObject({
+      statement: 'A revised',
+      testsNotWanted: recorded,
+    });
+
+    const removed = applyFeatureRequirementOperations(marked, [
+      { op: 'update', targetId: A, testsNotWanted: null },
+    ]);
+    expect(removed.records).toEqual(base);
+
+    const set = applyFeatureRequirementOperations(marked, [
+      { op: 'update', targetId: B, testsNotWanted: {} },
+    ]);
+    expect(set.records).toEqual([
+      marked[0],
+      { ...base[1], testsNotWanted: {} },
+    ]);
+  });
+
   it('rejects the complete batch when its final collection is invalid', () => {
     const result = applyFeatureRequirementOperations(base, [
       { op: 'add', id: A, value: { statement: 'Different' } },

@@ -7,6 +7,7 @@ import { useWorkItemTypeByKey } from "../../data/hooks/useWorkItemTypes";
 import type { PlanWorkItem } from "../../data/plans/canonicalPlan";
 import { EntityGrid, EntityListItem, planAdapter } from "../Entity";
 import { InteractionComponent } from "../InteractionComponent";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface PlanListProps {
   plans: PlanWorkItem[];
@@ -31,11 +32,14 @@ export const PlanList: React.FC<PlanListProps> = ({
   onCreatePlan,
   onDelete,
 }) => {
+  const { changeContent } = useProjectAccess();
   const pathService = usePathService();
   const planType = useWorkItemTypeByKey(organizationId, projectId, "PLAN");
   const fallbackEmptyMessage = searchTerm
     ? "No plans match your search"
-    : "Create your first plan to get started";
+    : changeContent
+      ? "Create your first plan to get started"
+      : "No plans yet";
   const resolvedEmptyMessage = emptyMessage ?? fallbackEmptyMessage;
 
   // Helper to check if a plan can be deleted from the list
@@ -67,7 +71,7 @@ export const PlanList: React.FC<PlanListProps> = ({
             projectId,
             pathService,
             onDelete:
-              onDelete && canDeletePlan(plan)
+              onDelete && changeContent && canDeletePlan(plan)
                 ? () => onDelete(plan)
                 : undefined,
           });
@@ -88,7 +92,7 @@ export const PlanList: React.FC<PlanListProps> = ({
         }}
         keyExtractor={(plan) => plan.id}
         emptyMessage={resolvedEmptyMessage}
-        showCreateButton={showCreateButton}
+        showCreateButton={showCreateButton && changeContent}
         onCreateItem={onCreatePlan}
         createAction={{
           verb: "create",

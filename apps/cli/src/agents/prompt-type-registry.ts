@@ -1,3 +1,4 @@
+import { requirementTestDrafterHandler } from './requirement-tests/requirement-test-drafter.handler';
 import { repositoryOutlineRefinementHandler } from './repository-outline-refinement.handler';
 import type { ExternalRecordAgentHandler } from './external-record-agent/external-record-agent.handler';
 import { LocalPromptType } from '@hey-hey/contracts/agent-bridge';
@@ -241,6 +242,7 @@ const CHILD_ONLY_HANDLERS: readonly PromptTypeHandler<unknown>[] = [
   projectReportSectionHandler,
   runnerSetupHandler,
   evalJudgeHandler,
+  requirementTestDrafterHandler,
 ];
 
 /** Every handler states its session role; none inherits one. */

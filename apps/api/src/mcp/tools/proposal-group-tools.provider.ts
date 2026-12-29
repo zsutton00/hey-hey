@@ -1,4 +1,5 @@
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { withoutImageData } from '../../services/tasks/agent-section-text';
 import { Injectable, Logger } from '@nestjs/common';
 import { Context, Tool } from '@rekog/mcp-nest';
 import type { Request } from 'express';
@@ -150,6 +151,7 @@ export class ProposalGroupToolsProvider {
       const snapshot = await this.authoringService.start(
         scope.auth.organizationId,
         scope.projectId,
+        scope.auth.user.userId,
         {
           originatingConversationId: params.originatingConversationId as
             | ConversationId
@@ -162,7 +164,7 @@ export class ProposalGroupToolsProvider {
         groupId: snapshot.groupId,
         revision: snapshot.currentRevision,
       });
-      return snapshot as ProposalGroupAuthoringSnapshot;
+      return withoutImageData(snapshot as ProposalGroupAuthoringSnapshot);
     } catch (error) {
       return this.toError(PROPOSAL_GROUP_TOOL_NAMES.START, error);
     }
@@ -201,7 +203,7 @@ export class ProposalGroupToolsProvider {
         revision: snapshot.currentRevision,
         memberCount: snapshot.members.length,
       });
-      return snapshot as ProposalGroupAuthoringSnapshot;
+      return withoutImageData(snapshot as ProposalGroupAuthoringSnapshot);
     } catch (error) {
       return this.toError(
         PROPOSAL_GROUP_TOOL_NAMES.GET_AUTHORING_SNAPSHOT,
@@ -238,6 +240,7 @@ export class ProposalGroupToolsProvider {
         scope.projectId,
         params.groupContext.groupId,
         params.memberId,
+        scope.auth.user.userId,
         {
           expectedRevision: params.groupContext.expectedRevision,
           prerequisiteMemberIds: params.prerequisiteMemberIds,
@@ -250,7 +253,7 @@ export class ProposalGroupToolsProvider {
         snapshot,
         params.memberId,
       );
-      return snapshot;
+      return withoutImageData(snapshot);
     } catch (error) {
       return this.toError(
         PROPOSAL_GROUP_TOOL_NAMES.REPLACE_PREREQUISITES,
@@ -287,6 +290,7 @@ export class ProposalGroupToolsProvider {
         scope.projectId,
         params.groupContext.groupId,
         params.memberId,
+        scope.auth.user.userId,
         { expectedRevision: params.groupContext.expectedRevision },
       );
       this.logMutation(
@@ -296,7 +300,7 @@ export class ProposalGroupToolsProvider {
         snapshot,
         params.memberId,
       );
-      return snapshot;
+      return withoutImageData(snapshot);
     } catch (error) {
       return this.toError(PROPOSAL_GROUP_TOOL_NAMES.REMOVE_MEMBER, error);
     }
@@ -352,7 +356,7 @@ export class ProposalGroupToolsProvider {
           ],
         };
       }
-      return result;
+      return withoutImageData(result);
     } catch (error) {
       return this.toError(PROPOSAL_GROUP_TOOL_NAMES.FINALIZE, error);
     }

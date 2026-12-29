@@ -1,3 +1,4 @@
+import { NotProjectChange, ProjectChange } from '../auth/project-operation';
 import { parseProposalReviewNote } from '../services/proposal/proposal-review-note';
 import type { ProposalReviewNoteResult } from '@hey-hey/contracts/api/models';
 import {
@@ -81,6 +82,7 @@ import { ProposalAgentFixService } from '../services/proposal/proposal-agent-fix
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @ProjectResourceId('proposal')
+@ProjectChange({ capability: 'proposeChanges' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/proposals',
 )
@@ -321,6 +323,7 @@ export class ProposalController {
     );
   }
 
+  @NotProjectChange('read')
   @Post(':id/validate')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -418,6 +421,7 @@ export class ProposalController {
     );
   }
 
+  @ProjectChange({ capability: 'approveProposals' })
   @Post(':id/reject')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -461,7 +465,8 @@ export class ProposalController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentOrganization() organizationId: OrganizationId,
     @Param('projectId') projectId: ProjectId,
+    @CurrentUser('userId') userId: UserId,
   ): Promise<void> {
-    return this.proposalService.delete(id, organizationId, projectId);
+    return this.proposalService.delete(id, organizationId, projectId, userId);
   }
 }

@@ -130,7 +130,7 @@ describe("TaskMonitorInspectorView", () => {
             {
               key: "task",
               allowedNodeTypes: ["STANDARD"],
-              allowedLaunchMethods: ["plan", "open", "quick"],
+              allowedLaunchMethods: ["open", "quick"],
               allowedRuntimeProviders: ["claude", "codex", "opencode"],
               allowedReasoningEfforts: ["medium", "high"],
               start: { type: "STATUS_TRANSITION", status: "ACTIVE" },
@@ -341,11 +341,11 @@ describe("TaskMonitorInspectorView", () => {
     );
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Method" }));
-    fireEvent.click(screen.getByRole("option", { name: "Plan" }));
+    fireEvent.click(screen.getByRole("option", { name: "Open" }));
 
     await waitFor(() =>
       expect(saveLaunchConfiguration).toHaveBeenCalledWith(firstTaskId, {
-        method: "plan",
+        method: "open",
         provider: "codex",
         model: "gpt-5.6-sol",
         reasoningEffort: "high",
@@ -417,7 +417,7 @@ describe("TaskMonitorInspectorView", () => {
 
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Plan", "Open", "Quick"]);
+    ).toEqual(["Open", "Quick"]);
   });
 
   it("offers only the launch methods the monitor's own kind allows when the type declares two", () => {

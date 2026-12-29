@@ -74,6 +74,7 @@ function setup(state = stale, overrides = {}) {
   jest.spyOn(owner, 'appendRevision').mockResolvedValue('merged');
   const service = Object.create(ProposalService.prototype) as ProposalService;
   Object.assign(service, {
+    projectAccess: { assertProjectRole: jest.fn() },
     prisma: {
       db: {
         proposal: tx.proposal,

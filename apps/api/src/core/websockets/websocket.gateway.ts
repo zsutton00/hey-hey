@@ -195,6 +195,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { DemoSandboxActivityService } from '../../services/demo-sandbox/demo-sandbox-activity.service';
 import { MachinePresenceService } from './machine-presence.service';
 import {
+  SUPPORTED_EXECUTION_STATE_DETAILS,
   WorkItemExecutionStateChange,
   WorkItemExecutionStateService,
 } from '../../services/work-item-execution-state/work-item-execution-state.service';
@@ -1207,7 +1208,10 @@ export class WebsocketGateway
       conversationIds: roomDecision.conversationIds,
       initiativeIds: roomDecision.initiativeIds,
       designDocIds: roomDecision.designDocIds,
+      supportedExecutionStateDetails: [...SUPPORTED_EXECUTION_STATE_DETAILS],
     };
+    // Recorded before the reply: the CLI replays its state as soon as it arrives.
+    await this.recordCurrentConnection(machineId, client.id);
     client.emit('authenticated', authResponse);
 
     this.logger.log('[machine-challenge] connection authenticated', {
@@ -1859,7 +1863,11 @@ export class WebsocketGateway
 
     try {
       return await service.observe(
-        { userId: connection.userId, machineId: connection.machineId },
+        {
+          userId: connection.userId,
+          machineId: connection.machineId,
+          connectionId: client.id,
+        },
         payload,
       );
     } catch (error) {
@@ -1870,6 +1878,26 @@ export class WebsocketGateway
         error: error instanceof Error ? error.message : String(error),
       });
       return { outcome: 'RECEIVE_FAILED' };
+    }
+  }
+
+  /** A failure never blocks sign-in; it only delays details newly supported by an upgrade. */
+  private async recordCurrentConnection(
+    machineId: MachineId,
+    socketId: string,
+  ): Promise<void> {
+    try {
+      await this.machinePresenceService.setCurrentConnection(
+        machineId,
+        socketId,
+      );
+    } catch (error) {
+      this.logger.error('[execution-state] current connection not recorded', {
+        code: 'CURRENT_CONNECTION_WRITE_FAILED',
+        socketId,
+        machineId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 

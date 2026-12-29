@@ -1,6 +1,7 @@
 import { GetToolGuidanceToolsProvider } from './get-tool-guidance-tools.provider';
 import {
   FEATURE_REQUIREMENT_CONCISION_GUIDANCE,
+  FEATURE_REQUIREMENT_VISUALS_GUIDANCE,
   FEATURE_SPLIT_CUE_GUIDANCE,
   TOOL_GUIDANCE,
   type ToolGuidanceBody,
@@ -168,13 +169,24 @@ describe('GetToolGuidanceToolsProvider', () => {
         expect(feature).toContain(phrase);
       }
 
-      expect(await read('STANDARD')).not.toContain('Concise requirements');
+      expect(feature.split(FEATURE_REQUIREMENT_VISUALS_GUIDANCE)).toHaveLength(
+        2,
+      );
+
+      const standard = await read('STANDARD');
+      expect(standard).not.toContain('Concise requirements');
+      expect(standard).not.toContain('Visuals in requirements');
     },
   );
 
-  it.each(['create_work_item', 'edit_work_item'] as const)(
-    'does not repeat the concise-requirement block in %s guidance when the FEATURE standards already carry it',
-    async (toolName) => {
+  it.each([
+    ['create_work_item', [FEATURE_REQUIREMENT_CONCISION_GUIDANCE]],
+    ['edit_work_item', [FEATURE_REQUIREMENT_CONCISION_GUIDANCE]],
+    ['create_work_item', [FEATURE_REQUIREMENT_VISUALS_GUIDANCE]],
+    ['edit_work_item', [FEATURE_REQUIREMENT_VISUALS_GUIDANCE]],
+  ] as const)(
+    'shows each advice block once in %s guidance when the FEATURE standards already carry one',
+    async (toolName, stored) => {
       const mode = toolName === 'create_work_item' ? 'create' : 'edit';
       const original = registry.getRulesForProject.bind(registry);
       const spy = jest
@@ -186,7 +198,7 @@ describe('GetToolGuidanceToolsProvider', () => {
                 ...rules,
                 writingStandards: {
                   ...rules.writingStandards,
-                  [mode]: `${rules.writingStandards[mode]}\n\n${FEATURE_REQUIREMENT_CONCISION_GUIDANCE}`,
+                  [mode]: `${rules.writingStandards[mode]}\n\n${stored.join('\n\n')}`,
                 },
               }
             : rules;
@@ -205,9 +217,12 @@ describe('GetToolGuidanceToolsProvider', () => {
           ),
         );
 
-        expect(text.split(FEATURE_REQUIREMENT_CONCISION_GUIDANCE)).toHaveLength(
-          2,
-        );
+        for (const guidance of [
+          FEATURE_REQUIREMENT_CONCISION_GUIDANCE,
+          FEATURE_REQUIREMENT_VISUALS_GUIDANCE,
+        ]) {
+          expect(text.split(guidance)).toHaveLength(2);
+        }
       } finally {
         spy.mockRestore();
       }

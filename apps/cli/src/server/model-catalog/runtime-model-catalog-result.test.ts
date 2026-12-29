@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   installCapabilityCatalog,
   resetCapabilityCatalogForTests,
@@ -65,5 +65,18 @@ describe('readRuntimeModelCatalogResult', () => {
         { provider: 'claude', models: [], notice: 'Claude Code reported zero models.' },
       ],
     });
+  });
+
+  it('carries every effort a model reports, including ones the CLI has never listed', () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'zzz-new'];
+    installCapabilityCatalog([
+      { provider: 'codex', models: [{ id: 'gpt-6-astra', label: 'GPT 6 Astra', efforts }] },
+    ]);
+
+    const result = readRuntimeModelCatalogResult(logger);
+
+    expect(result.providers[0]?.models[0]?.efforts).toEqual(efforts);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

@@ -4,6 +4,7 @@ import {
   getReportConfig,
   getReportPresentation,
   resolveInteractiveReportResponseUiElement,
+  visibleReportAttachments,
 } from "../reportConfig";
 
 describe("reportConfig", () => {
@@ -40,7 +41,7 @@ describe("reportConfig", () => {
       },
     });
     expect(getReportPresentation(ReportType.FeatureSyncDecision)).toBe(
-      "interactive"
+      "interactive",
     );
   });
 
@@ -48,6 +49,19 @@ describe("reportConfig", () => {
     expect(getReportConfig(ReportType.Snapshot)).toEqual({
       presentation: "inline",
     });
+  });
+
+  it("leaves only the drafting record out of the reports a message draws", () => {
+    const reports = Object.values(ReportType).map((reportType) => ({
+      reportType,
+    }));
+
+    expect(visibleReportAttachments(reports)).toEqual(
+      reports.filter(
+        ({ reportType }) => reportType !== ReportType.RequirementTests,
+      ),
+    );
+    expect(visibleReportAttachments(undefined)).toEqual([]);
   });
 
   it("retains an authored startup-plan response identity when available", () => {
@@ -62,7 +76,7 @@ describe("reportConfig", () => {
     };
 
     expect(
-      resolveInteractiveReportResponseUiElement(config, [sourceUiElement])
+      resolveInteractiveReportResponseUiElement(config, [sourceUiElement]),
     ).toBe(sourceUiElement);
   });
 
@@ -78,7 +92,7 @@ describe("reportConfig", () => {
     };
 
     expect(
-      resolveInteractiveReportResponseUiElement(config, [interstitial])
+      resolveInteractiveReportResponseUiElement(config, [interstitial]),
     ).toEqual(config.responseUiElement);
   });
 });

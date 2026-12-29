@@ -30,6 +30,7 @@ import {
   parseReportPath,
   type EntityPromptTemplateReports,
 } from './entity-prompt-template-reports';
+import { withoutImageData } from '../agents/entity-context/agent-section-text';
 
 /** Values which the entity prompt-template validator permits in a substitution. */
 export type EntityPromptTemplateValue = string | number | boolean;
@@ -405,7 +406,7 @@ const projectProposal = (proposal: NonNullable<FullEntityContextDto['proposals']
   ...(proposal.title === undefined ? {} : { title: proposal.title }),
   ...(proposal.eli5 !== undefined ? { eli5: proposal.eli5 } : {}),
   ...('updates' in proposal
-    ? { updates: canonicalizeProposalUpdates(proposal.updates) }
+    ? { updates: canonicalizeProposalUpdates(withoutImageData(proposal.updates)) }
     : {
         changes: proposal.changes
           .map((change) => ({

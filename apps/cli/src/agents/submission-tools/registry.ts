@@ -70,6 +70,12 @@ export interface SubmissionToolRegistration {
    * for the current handler plus base tools.
    */
   activeToolNames?: readonly string[];
+  /**
+   * Set on a child agent's registration. A child shares its parent's runId but
+   * runs its own session, so its `activeToolNames` (fixed at launch) gate its
+   * calls, not the parent Turn's handler.
+   */
+  child?: true;
   /** Declare Claude's inline result allowance on every listed tool for this turn. */
   inlineResultAllowance?: boolean;
 }
@@ -100,6 +106,7 @@ export class SubmissionToolRegistry {
       ...parent,
       // Child agents are separate sessions; the parent's allowance stays with the parent.
       inlineResultAllowance: false,
+      child: true as const,
       token: generateToken(),
       ...(executionId ? { usageExecutionId: executionId } : {}),
     };

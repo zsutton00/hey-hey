@@ -1,3 +1,9 @@
+import {
+  ProjectChange,
+  type ProjectRef,
+  toRef,
+} from '../auth/project-operation';
+import type { Request } from 'express';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -66,6 +72,7 @@ import {
   getTaskRefinementProgressPercentage,
   isTaskSectionAllowedForType,
   TaskRefinementLevel,
+  tracksRefinementInStatus,
 } from '../utils/task-refinement-profile.util';
 import { WorkItemTypeRegistryService } from '../services/tasks/work-item-type-registry.service';
 
@@ -83,6 +90,17 @@ const INITIATIVE_SECTION_KEYS = [
 
 type WorkItemSectionKey = (typeof INITIATIVE_SECTION_KEYS)[number];
 
+/** The handlers refuse any other entity type. */
+function refinedItem({ params }: Request): ProjectRef[] {
+  switch (params.entityType) {
+    case 'task':
+    case 'initiative':
+      return toRef(params.entityType, 'entityId', params.entityId);
+    default:
+      return [];
+  }
+}
+
 /**
  * Unified Work Item Refinement Controller
  *
@@ -91,6 +109,7 @@ type WorkItemSectionKey = (typeof INITIATIVE_SECTION_KEYS)[number];
  *
  * URL Pattern: /api/v1/organizations/:organizationId/projects/:projectId/work-items/:entityType/:entityId/refinement
  */
+@ProjectChange({ in: [refinedItem] })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/work-items/:entityType/:entityId/refinement',
 )
@@ -122,6 +141,19 @@ export class WorkItemRefinementController {
     return this.workItemTypeRegistry.getTaskRefinementLevels(
       (workItem as TaskRefinableEntity).type,
       projectId,
+    );
+  }
+
+  /** Tasks and Bugs have no refinement statuses to read progress from. */
+  private taskTracksRefinement(
+    workItem: WorkItemEntity,
+    projectId: ProjectId,
+  ): boolean {
+    return tracksRefinementInStatus(
+      this.workItemTypeRegistry.getAllowedStatuses(
+        (workItem as TaskRefinableEntity).type,
+        projectId,
+      ),
     );
   }
 
@@ -653,12 +685,21 @@ export class WorkItemRefinementController {
       targetLevel,
       taskLevels,
     );
-    const updatedWorkItem = await this.updateWorkItem(
-      entityType,
-      entityId,
-      statusUpdate,
-      organizationId,
-    );
+    const definesStatus =
+      entityType !== 'task' ||
+      this.workItemTypeRegistry.isStatusAllowed(
+        (workItem as TaskRefinableEntity).type,
+        statusUpdate.status,
+        projectId,
+      );
+    if (definesStatus) {
+      await this.updateWorkItem(
+        entityType,
+        entityId,
+        statusUpdate,
+        organizationId,
+      );
+    }
 
     this.logger.log(
       `Advanced ${entityType} from ${currentLevel} to ${targetLevel}`,
@@ -714,7 +755,8 @@ export class WorkItemRefinementController {
         : getCurrentSectionFromStatus(workItem.status);
     const canFinalize =
       entityType === 'task'
-        ? canTaskFinalizeAtLevel(
+        ? !this.taskTracksRefinement(workItem, projectId) ||
+          canTaskFinalizeAtLevel(
             currentLevel as 'description' | 'acceptanceCriteria',
             taskLevels!,
           )
@@ -806,7 +848,8 @@ export class WorkItemRefinementController {
         : getNextRefinementLevel(currentLevel);
     const canFinalize =
       entityType === 'task'
-        ? canTaskFinalizeAtLevel(
+        ? !this.taskTracksRefinement(workItem, projectId) ||
+          canTaskFinalizeAtLevel(
             currentLevel as 'description' | 'acceptanceCriteria',
             taskLevels!,
           )

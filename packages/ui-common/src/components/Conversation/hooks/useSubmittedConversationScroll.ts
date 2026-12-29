@@ -9,20 +9,20 @@ import { navigateToConversationTarget } from "./conversationScrollController";
 function findSubmittedMessage(
   owner: HTMLElement,
   operationId: string,
-  messageId: string | undefined
+  messageId: string | undefined,
 ): HTMLElement | null {
   return (
     Array.from(
       owner.querySelectorAll<HTMLElement>(
-        "[data-operation-id], [data-preview-key], [data-message-id]"
-      )
+        "[data-operation-id], [data-preview-key], [data-message-id]",
+      ),
     ).find(
       (element) =>
         element.dataset.operationId === operationId ||
         (element.dataset.previewKey === operationId &&
           element.dataset.deliveryState !== "queued" &&
           element.dataset.deliveryState !== "failed") ||
-        (!!messageId && element.dataset.messageId === messageId)
+        (!!messageId && element.dataset.messageId === messageId),
     ) ?? null
   );
 }
@@ -30,7 +30,7 @@ function findSubmittedMessage(
 function trackSubmissions(
   conversationId: string,
   known: Set<string>,
-  pending: Map<string, string | undefined>
+  pending: Map<string, string | undefined>,
 ): void {
   for (const row of getOptimisticInputs()) {
     if (row.input.conversationId !== conversationId) continue;
@@ -50,15 +50,22 @@ function trackSubmissions(
   }
 }
 
+interface SubmittedConversationScrollOptions {
+  readCoveredTop: () => number;
+  /** The reader sent something, which ends any opening move still in progress. */
+  onSubmitted: () => void;
+}
+
 /** Local submission evidence authorizes one move, never a realtime arrival. */
 export function useSubmittedConversationScroll(
   ownerRef: RefObject<HTMLElement | null> | null,
-  conversationId: string | null
+  conversationId: string | null,
+  { readCoveredTop, onSubmitted }: SubmittedConversationScrollOptions,
 ): void {
   useLayoutEffect(() => {
     if (!ownerRef || !conversationId) return;
     const known = new Set(
-      getOptimisticInputs().map((input) => input.operationId)
+      getOptimisticInputs().map((input) => input.operationId),
     );
     const pending = new Map<string, string | undefined>();
     let observer: MutationObserver | undefined;
@@ -76,7 +83,10 @@ export function useSubmittedConversationScroll(
         const target = findSubmittedMessage(owner, operationId, messageId);
         if (!target) continue;
         pending.delete(operationId);
-        navigateToConversationTarget(owner, target, "instant");
+        navigateToConversationTarget(owner, target, {
+          coveredTop: readCoveredTop(),
+          behavior: "instant",
+        });
       }
       if (!pending.size) stopWaiting();
     };
@@ -95,6 +105,9 @@ export function useSubmittedConversationScroll(
     };
     const onSubmissionChange = () => {
       trackSubmissions(conversationId, known, pending);
+      if (pending.size) {
+        onSubmitted();
+      }
       cancelAnimationFrame(ownerFrame);
       waitForMount();
     };
@@ -103,5 +116,5 @@ export function useSubmittedConversationScroll(
       unsubscribe();
       stopWaiting();
     };
-  }, [ownerRef, conversationId]);
+  }, [ownerRef, conversationId, readCoveredTop, onSubmitted]);
 }

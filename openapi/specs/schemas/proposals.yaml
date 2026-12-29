@@ -1571,6 +1571,13 @@ WorkItemUpdateOperation:
       nullable: true
     tag:
       $ref: "./tasks.yaml#/FeatureTag"
+    testsNotWanted:
+      allOf:
+        - $ref: "./tasks.yaml#/FeatureRequirementTestsNotWantedInput"
+      nullable: true
+      description: >-
+        Mockups only. An object marks the Mockup as not wanting Tests, null
+        removes the choice, and omission keeps it.
     serviceIds:
       type: array
       description: >-
@@ -1886,7 +1893,8 @@ WorkItemRelationshipUpdateOperation:
       nullable: true
       $ref: "./agent-edges.yaml#/AgentEdgeDirection"
     predicate:
-      type: string
+      allOf:
+        - $ref: "./agent-edges.yaml#/WorkflowEdgePredicate"
       nullable: true
     actionLabel:
       allOf:
@@ -2154,7 +2162,8 @@ RelationshipReplacement:
       nullable: true
       $ref: "./agent-edges.yaml#/AgentEdgeDirection"
     predicate:
-      type: string
+      allOf:
+        - $ref: "./agent-edges.yaml#/WorkflowEdgePredicate"
       nullable: true
     actionLabel:
       allOf:

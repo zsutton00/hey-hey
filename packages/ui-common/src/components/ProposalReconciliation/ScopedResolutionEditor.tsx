@@ -260,6 +260,7 @@ export function ScopedResolutionEditor({
           (section) => item.path === `sections.${section.key}`,
         )}
         typeKey={definition?.key}
+        mentionConfig={editorContext}
       />
     );
   };

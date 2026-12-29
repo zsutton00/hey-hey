@@ -1,14 +1,28 @@
+import type { Request } from 'express';
+import {
+  ProjectChange,
+  type ProjectRef,
+  bodyOf,
+  firstNamed,
+  fromBody,
+  fromHeader,
+  fromParam,
+  isRecord,
+} from '../auth/project-operation';
+import { entityRef } from '../auth/services/project-resource-access.service';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
   Body,
+  ForbiddenException,
   Controller,
   Delete,
   Get,
   Headers,
   HttpCode,
+  Logger,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -72,8 +86,52 @@ function parseNonNegativeInteger(value: string, fieldName: string): number {
   return parsed;
 }
 
+const personVerdictLogger = new Logger('ReportController');
+
+/**
+ * Only a person signed in through the browser can give a verdict or record
+ * walkthrough progress. Agents use the CLI's credential, so they can never
+ * record a result as a person's. The service credits the verdict to the
+ * signed-in caller after validating the payload.
+ */
+function requirePersonCaller(
+  browserSessionId: string | undefined,
+  reportType: ReportType,
+): void {
+  if (!browserSessionId) {
+    personVerdictLogger.warn(
+      'Rejected person verdict from a non-browser credential',
+      {
+        errorCode: 'PERSON_VERDICT_REQUIRES_BROWSER_SESSION',
+        reportType,
+      },
+    );
+    throw new ForbiddenException(
+      `${reportType} verdicts can only be given by a signed-in person (PERSON_VERDICT_REQUIRES_BROWSER_SESSION)`,
+    );
+  }
+}
+
+function isPersonVerdict(payload: CreateReportDto['payload']): boolean {
+  return (
+    payload.reportType === ReportType.ValidationProgress ||
+    (payload.reportType === ReportType.TestReport && !!payload.checkedBy)
+  );
+}
+
+/** The items a report is about, when neither it nor its run names a project. */
+function reportedItems(request: Request): ProjectRef[] {
+  const { entities } = bodyOf(request);
+  return Array.isArray(entities)
+    ? entities
+        .filter(isRecord)
+        .flatMap((entity) => entityRef(entity.entityType, entity.entityId))
+    : [];
+}
+
 @ApiTags('Reports')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ in: [fromParam('report', 'reportId')] })
 @Controller('api/v1/organizations/:organizationId/reports')
 export class ReportController {
   constructor(
@@ -81,6 +139,15 @@ export class ReportController {
     private readonly reportService: ReportService,
   ) {}
 
+  @ProjectChange({
+    in: [
+      firstNamed(
+        fromBody('project', 'projectId'),
+        fromHeader('project', 'x-project-id'),
+        reportedItems,
+      ),
+    ],
+  })
   @Post()
   @ApiOperation({ summary: 'Create a report' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -93,7 +160,11 @@ export class ReportController {
     @Headers('x-agent-session-id') agentSessionIdHeader?: string,
     @Headers('x-conversation-id') conversationIdHeader?: string,
     @Headers('x-message-id') messageIdHeader?: string,
+    @CurrentUser('browserSessionId') callerBrowserSessionId?: string,
   ): Promise<CreateReportResponseDto> {
+    if (isPersonVerdict(dto.payload)) {
+      requirePersonCaller(callerBrowserSessionId, dto.reportType);
+    }
     const runContext = this.parseRunContextHeaders({
       projectId: projectIdHeader,
       agentSessionId: agentSessionIdHeader,
@@ -256,7 +327,14 @@ export class ReportController {
     @Param('reportId') reportId: string,
     @Body() dto: UpdateReportDto,
     @CurrentOrganization() organizationId: OrganizationId,
+    @CurrentUser('browserSessionId') callerBrowserSessionId?: string,
   ): Promise<ReportDto> {
+    if (dto.payload?.reportType === ReportType.ValidationProgress) {
+      requirePersonCaller(
+        callerBrowserSessionId,
+        ReportType.ValidationProgress,
+      );
+    }
     return this.reportService.update(organizationId, reportId, dto);
   }
 

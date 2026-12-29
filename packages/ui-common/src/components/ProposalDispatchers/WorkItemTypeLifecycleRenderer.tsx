@@ -461,7 +461,8 @@ export const WorkItemTypeLifecycleRenderer: React.FC<
             action={action}
             onApply={onApply}
             onReject={onReject}
-            disabled={disabled || isImpactLoading || Boolean(impactError)}
+            disabled={disabled}
+            approveDisabled={isImpactLoading || Boolean(impactError)}
             approvalProgress={approvalProgress}
             applyLabel={overrides?.applyLabel}
             canApprove={manageWorkItemTypes}

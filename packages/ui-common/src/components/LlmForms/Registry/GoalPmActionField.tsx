@@ -12,6 +12,7 @@ import type {
   GoalPmRoutingOption,
   GoalPmRoutingPayload,
 } from "../../../api";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export interface GoalPmActionFieldProps {
   organizationId: string;
@@ -64,6 +65,7 @@ export function GoalPmActionField({
   conversationHref,
   onOpenConversation,
 }: GoalPmActionFieldProps) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const createdConversation: GoalPmCreatedConversation | undefined =
     answer?.state === "COMPLETED" &&
@@ -115,15 +117,17 @@ export function GoalPmActionField({
           onSelect={onSelect}
         />
       ))}
-      {answer?.state === "PENDING" ? (
-        <Button
-          data-testid="goal-pm-retry-handoff"
-          disabled={pending || !canRetry}
-          onClick={() => onSelect(answer.selectedOption)}
-        >
-          {t(KEYS.goalPmAction.retry)}
-        </Button>
-      ) : null}
+      {answer?.state === "PENDING"
+        ? startAgentSessions && (
+            <Button
+              data-testid="goal-pm-retry-handoff"
+              disabled={pending || !canRetry}
+              onClick={() => onSelect(answer.selectedOption)}
+            >
+              {t(KEYS.goalPmAction.retry)}
+            </Button>
+          )
+        : null}
       {pending ? (
         <Typography role="status">{t(KEYS.goalPmAction.applying)}</Typography>
       ) : null}

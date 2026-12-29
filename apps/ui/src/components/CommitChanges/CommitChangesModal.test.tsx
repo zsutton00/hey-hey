@@ -253,6 +253,7 @@ const commitRequest = (
   createdAt: "2026-12-15T10:00:00.000Z",
   status: "done",
   commits: [],
+  unlinkedRecords: [],
   leftUncommitted: [],
   ...overrides,
 });
@@ -586,6 +587,23 @@ describe("Commit changes modal", () => {
         ],
         leftUncommitted: [
           { kind: "file", path: "apps/cli/.env.local", reason: "Credentials." },
+          {
+            kind: "record",
+            implementReportId: "11111111-1111-4111-8111-111111111111",
+            title: "Record session places at launch",
+            reason: "The hook rejected it.",
+          },
+          {
+            kind: "record",
+            implementReportId: "22222222-2222-4222-8222-222222222222",
+            reason: "No commit contains its edits.",
+          },
+        ],
+        refusedCommands: [
+          {
+            command: 'git commit --no-verify -m "x"',
+            reason: "git commit --no-verify is not allowed.",
+          },
         ],
       }),
     ];
@@ -606,12 +624,47 @@ describe("Commit changes modal", () => {
     expect(getComputedStyle(scroller).maxHeight).toBe("280px");
     const left = screen.getByTestId("commit-left-uncommitted");
     expect(within(left).getByText("apps/cli/.env.local")).toBeInTheDocument();
+    expect(
+      within(left).getByText("Record session places at launch"),
+    ).toBeInTheDocument();
+    // A record whose title is unreadable is still listed, and told apart by its id.
+    expect(within(left).getByText(/22222222/u)).toBeInTheDocument();
+    const refused = screen.getByTestId("commit-refused-commands");
+    expect(refused).toHaveTextContent("--no-verify");
+    expect(refused).toHaveTextContent("is not allowed");
     expect(scroller).not.toContainElement(left);
     expect(scroller).not.toContainElement(
       screen.getByTestId("commit-results-close"),
     );
     // A finished request shows its result, not the working indicator.
     expect(screen.queryByTestId("agent-thinking")).not.toBeInTheDocument();
+  });
+
+  it("lists records committed without a commit link, even when no commit was made", async () => {
+    requests = [
+      commitRequest({
+        status: "done",
+        unlinkedRecords: [
+          {
+            implementReportId: "11111111-1111-4111-8111-111111111111",
+            title: "Tidy up session list empty state",
+          },
+          { implementReportId: "22222222-2222-4222-8222-222222222222" },
+        ],
+      }),
+    ];
+    renderHost();
+    await openCommit({ requestId: requests[0]!.requestId });
+
+    const rows = await screen.findAllByTestId("commit-unlinked-record");
+    expect(rows[0]).toHaveTextContent("Tidy up session list empty state");
+    expect(rows[1]).toHaveTextContent("22222222");
+    const list = screen.getByTestId("commit-unlinked");
+    expect(getComputedStyle(list).overflowY).toBe("auto");
+    expect(screen.queryByTestId("commit-result-table")).not.toBeInTheDocument();
+    expect(screen.getByTestId("commit-request-results")).not.toHaveTextContent(
+      "No commits yet",
+    );
   });
 
   it("keeps typed instructions through minimize and restore without starting a commit", async () => {

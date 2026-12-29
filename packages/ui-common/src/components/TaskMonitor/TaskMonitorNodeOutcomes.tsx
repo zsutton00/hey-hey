@@ -74,6 +74,9 @@ export function TaskMonitorNodeOutcomes({
     if (monitorShowsVerdicts(display)) {
       return `${monitorVerdictLabel(display, outcome.status)}.`;
     }
+    if (outcome.status === "NOT_RUN" && outcome.step) {
+      return `${monitorVerdictLabel(display, outcome.status)}. ${outcome.reason} Your step: ${outcome.step}`;
+    }
     return outcome.status === "BLOCKED"
       ? `was ${monitorVerdictLabel(display, outcome.status)} by ${describeNode(outcome.failedTaskId)}. ${outcome.reason}`
       : `${monitorVerdictLabel(display, outcome.status)}. ${outcome.reason}`;

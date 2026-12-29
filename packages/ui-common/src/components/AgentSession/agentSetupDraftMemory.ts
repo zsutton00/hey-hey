@@ -1,10 +1,10 @@
 import {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   ProjectModeSelectionSchemaVersionEnum,
   type ProjectModeSelection,
   type ServicePlaceChoice,
 } from "../../api";
+import { isReasoningEffortId } from "./reasoningEffort";
 import { SESSION_METHOD_REGISTRY } from "../../agents/coordination/sessionMethodRegistry";
 import type { AgentSessionMethod } from "../../agents/prompts.js";
 import type { AgentProvider, ReasoningEffort } from "./runtime/types";
@@ -68,11 +68,7 @@ const isAgentProvider = (value: unknown): value is AgentProvider =>
     (provider) => provider === value,
   );
 
-const isReasoningEffort = (value: unknown): value is ReasoningEffort =>
-  typeof value === "string" &&
-  Object.values(ConversationStartRunRequestDtoReasoningEffortEnum).some(
-    (effort) => effort === value,
-  );
+const isReasoningEffort = isReasoningEffortId;
 
 const isAgentSessionMethod = (value: unknown): value is AgentSessionMethod =>
   value === "validation" ||

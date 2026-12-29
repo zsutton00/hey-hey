@@ -148,13 +148,13 @@ export class WorkTrackerImportConfigurationNode extends QuestionsNodeBase<WorkTr
       },
       {
         id: WORK_TRACKER_FIELDS.reasoningEffort,
-        type: 'select',
+        type: 'text',
         label: 'Reasoning effort',
         required: true,
         influences: [],
-        options: Object.values(
-          WorkTrackerImportConfiguration.ReasoningEffortEnum,
-        ).map((value) => ({ value, label: value })),
+        placeholder:
+          saved?.reasoningEffort ??
+          'Effort id, e.g. the one you use in your CLI',
       },
     ];
 

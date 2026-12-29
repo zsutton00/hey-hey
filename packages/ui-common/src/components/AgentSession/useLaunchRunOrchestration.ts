@@ -9,13 +9,13 @@ import {
 } from "../../api";
 import {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   type ConversationStartRunRequestDtoAllOfInitialMessage,
   type AgentSkillSelection,
   type AgentSessionConfig,
   type RunContextMetadata,
   type RunCreatePayload,
   type RunAttachmentReference,
+  type StartRunSourceCard,
   type WorkflowName,
 } from "../../api/index";
 import type { BoundStartSessionInput } from "./operations/AgentOperationCoordinator";
@@ -145,6 +145,8 @@ interface StartRunInputCommon {
   servicePlaceChoices?: ServicePlaceChoice[];
   /** Pathless provider-owned Skill identity for the opening user message. */
   skillSelection?: AgentSkillSelection;
+  /** The card this session is started from; the platform records it there. */
+  sourceCard?: StartRunSourceCard;
 }
 
 /**
@@ -306,9 +308,7 @@ export const useLaunchRunOrchestration = ({
         ...(input.reasoningEffort === null
           ? {}
           : {
-              reasoningEffort:
-                input.reasoningEffort ??
-                ConversationStartRunRequestDtoReasoningEffortEnum.Medium,
+              reasoningEffort: input.reasoningEffort ?? "medium",
             }),
         provider: input.provider as ConversationStartRunRequestDtoProviderEnum,
         ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),
@@ -332,6 +332,7 @@ export const useLaunchRunOrchestration = ({
         ...(input.servicePlaceChoices?.length
           ? { servicePlaceChoices: input.servicePlaceChoices }
           : {}),
+        ...(input.sourceCard ? { sourceCard: input.sourceCard } : {}),
       };
 
       const result = await interactionAccess.interactions.startSession({

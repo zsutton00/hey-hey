@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -22,6 +23,7 @@ import { CliReadRuntimeModelCatalogGetRequest } from '@hey-hey/contracts/api/mod
 import { MachineId, OrganizationId, ProjectId, UserId } from '../types';
 import { RuntimeModelCatalogReadService } from '../services/runtime-model-catalog-read.service';
 
+@NotProjectChange('read')
 @Controller('api/v1/organizations/:organizationId/projects/:projectId/machines')
 @UseGuards(
   JwtAuthGuard,

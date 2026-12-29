@@ -702,6 +702,7 @@ const startPublication = async (
     platform.socket as unknown as PlatformWebSocketManager,
     { loadCurrentMachineId: vi.fn(async () => MACHINE_ID) } as unknown as KeyPairStore,
     logger,
+    null,
   );
 
   return { store, runtime, publication };

@@ -419,10 +419,11 @@ export class JobEnqueueingService implements IJobEnqueuer {
   ): Promise<void> {
     const job = await this.queueService.getJob(queueName, jobId);
     if (job.organizationId !== organizationId) throw new ForbiddenException();
-    await this.projectAccess.assertProject(
-      userId,
-      organizationId,
+    await this.projectAccess.assertProjectRole(
       job.projectId,
+      userId,
+      'changeProjectContent',
+      'JobEnqueuingService.retryJob',
     );
     await this.queueService.retryJob(queueName, jobId);
     this.logger.log(`Retried job ${jobId} in queue ${queueName}`);

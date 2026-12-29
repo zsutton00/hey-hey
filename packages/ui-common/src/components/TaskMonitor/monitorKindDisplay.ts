@@ -1,3 +1,4 @@
+import partition from "lodash/partition.js";
 import upperFirst from "lodash/upperFirst.js";
 import {
   WorkItemTypeMonitorKindDisplayNodeContentEnum,
@@ -141,13 +142,69 @@ const MEANING_ORDER: readonly WorkItemTypeMonitorVerdictMeaning[] = [
   WorkItemTypeMonitorVerdictMeaning.Blocked,
 ];
 
+/** The platform's own words, for a verdict the kind doesn't declare. */
+const PLATFORM_VERDICTS: Record<
+  WorkItemTypeMonitorNodeVerdict,
+  Pick<WorkItemTypeMonitorVerdict, "label" | "meaning">
+> = {
+  ACCEPTED: {
+    label: "accepted",
+    meaning: WorkItemTypeMonitorVerdictMeaning.Success,
+  },
+  FAILED: {
+    label: "failed",
+    meaning: WorkItemTypeMonitorVerdictMeaning.Failure,
+  },
+  SETUP_NEEDED: {
+    label: "setup needed",
+    meaning: WorkItemTypeMonitorVerdictMeaning.NeedsAttention,
+  },
+  NOT_RUN: {
+    label: "not run",
+    meaning: WorkItemTypeMonitorVerdictMeaning.Blocked,
+  },
+  BLOCKED: {
+    label: "blocked",
+    meaning: WorkItemTypeMonitorVerdictMeaning.Blocked,
+  },
+};
+
+/** How a recorded verdict reads: the kind's declaration, or the platform's own words. */
+export const monitorVerdictDisplay = (
+  display: WorkItemTypeMonitorKindDisplay | undefined,
+  verdict: WorkItemTypeMonitorNodeVerdict,
+): WorkItemTypeMonitorVerdict =>
+  display?.verdicts.find((declared) => declared.verdict === verdict) ?? {
+    verdict,
+    ...PLATFORM_VERDICTS[verdict],
+  };
+
+/**
+ * The declared verdicts in meaning order, with any the run recorded but the
+ * kind doesn't declare, such as in a project whose own monitor definition
+ * predates the verdict.
+ */
+const shownVerdicts = (
+  declared: readonly WorkItemTypeMonitorVerdict[],
+  recorded: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
+): WorkItemTypeMonitorVerdict[] => {
+  const known = new Set(declared.map(({ verdict }) => verdict));
+  const undeclared = [...new Set(recorded)].flatMap((verdict) =>
+    verdict && !known.has(verdict)
+      ? [monitorVerdictDisplay(undefined, verdict)]
+      : [],
+  );
+
+  return MEANING_ORDER.flatMap((meaning) =>
+    [...undeclared, ...declared].filter((entry) => entry.meaning === meaning),
+  );
+};
+
 const countedVerdicts = (
   display: WorkItemTypeMonitorKindDisplay,
   verdicts: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
 ): Array<WorkItemTypeMonitorVerdict & { count: number }> =>
-  MEANING_ORDER.flatMap((meaning) =>
-    display.verdicts.filter((declared) => declared.meaning === meaning),
-  ).map((declared) => ({
+  shownVerdicts(display.verdicts, verdicts).map((declared) => ({
     ...declared,
     count: verdicts.filter((verdict) => verdict === declared.verdict).length,
   }));
@@ -179,23 +236,27 @@ export const monitorRunSummary = (
 };
 
 /**
- * "1 of 2 passed", counting the verdicts the kind declares as success. A kind
- * that declares none gets the same counts as the whole run.
+ * "5 of 6 passed · 1 not run", counting the verdicts the kind declares as
+ * success and naming what fell short. A kind that declares no success gets the
+ * same counts as the whole run.
  */
 export const monitorSuiteSummary = (
   display: WorkItemTypeMonitorKindDisplay,
   verdicts: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
 ): string => {
-  const successes = countedVerdicts(display, verdicts).filter(
+  const [successes, shortfalls] = partition(
+    countedVerdicts(display, verdicts),
     ({ meaning }) => meaning === WorkItemTypeMonitorVerdictMeaning.Success,
   );
   if (successes.length === 0) {
     return monitorRunSummary(display, verdicts);
   }
 
-  return successes
+  const succeeded = successes
     .map(({ count, label }) => `${count} of ${verdicts.length} ${label}`)
     .join(", ");
+
+  return [succeeded, ...namedCounts(shortfalls)].join(" · ");
 };
 
 /** "3 passed · 1 running · 3 waiting", for a run still under way. */
@@ -219,63 +280,55 @@ export const monitorProgressSummary = (
 export const monitorVerdictLabel = (
   display: WorkItemTypeMonitorKindDisplay | undefined,
   verdict: WorkItemTypeMonitorNodeVerdict,
-): string =>
-  display?.verdicts.find((declared) => declared.verdict === verdict)?.label ??
-  verdict.toLowerCase();
+): string => monitorVerdictDisplay(display, verdict).label;
+
+/** Verdicts the work-item layout always counts, even at zero. */
+const ALWAYS_COUNTED: readonly WorkItemTypeMonitorNodeVerdict[] = [
+  WorkItemTypeMonitorNodeVerdict.Failed,
+  WorkItemTypeMonitorNodeVerdict.Blocked,
+];
 
 /**
  * The verdicts a finished run names when it fell short, in meaning order
  * (failure, needs attention, blocked). Before the kind has loaded, the
- * platform's own failed and blocked words stand in.
+ * platform's own words stand in.
  */
 const shortfallVerdicts = (
   display: WorkItemTypeMonitorKindDisplay | undefined,
-): Array<Pick<WorkItemTypeMonitorVerdict, "verdict" | "meaning">> =>
-  display
-    ? MEANING_ORDER.flatMap((meaning) =>
-        display.verdicts.filter(
-          (declared) =>
-            declared.meaning === meaning &&
-            meaning !== WorkItemTypeMonitorVerdictMeaning.Success,
-        ),
-      )
-    : [
-        {
-          verdict: WorkItemTypeMonitorNodeVerdict.Failed,
-          meaning: WorkItemTypeMonitorVerdictMeaning.Failure,
-        },
-        {
-          verdict: WorkItemTypeMonitorNodeVerdict.Blocked,
-          meaning: WorkItemTypeMonitorVerdictMeaning.Blocked,
-        },
-      ];
+  outcomes: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
+): WorkItemTypeMonitorVerdict[] =>
+  shownVerdicts(
+    display?.verdicts ??
+      ALWAYS_COUNTED.map((verdict) =>
+        monitorVerdictDisplay(undefined, verdict),
+      ),
+    outcomes,
+  ).filter(
+    ({ meaning }) => meaning !== WorkItemTypeMonitorVerdictMeaning.Success,
+  );
 
 /**
  * How a run that did not fully succeed is described when it finishes:
- * "Done with 1 setup needed and 1 blocked".
+ * "Done with 1 setup needed and 1 not run and 1 blocked".
  */
 export const monitorShortfallSummary = (
   display: WorkItemTypeMonitorKindDisplay | undefined,
   outcomes: readonly (WorkItemTypeMonitorNodeVerdict | null)[],
 ): string => {
-  const parts = shortfallVerdicts(display)
-    .map(({ verdict, meaning }) => ({
+  const parts = shortfallVerdicts(display, outcomes)
+    .map(({ verdict, label }) => ({
       verdict,
-      meaning,
+      label,
       count: outcomes.filter((outcome) => outcome === verdict).length,
     }))
     // A verdict list names only what happened; the work-item layout always
     // keeps failed and blocked.
     .filter(
-      ({ count, meaning }) =>
+      ({ count, verdict }) =>
         count > 0 ||
-        (!monitorShowsVerdicts(display) &&
-          meaning !== WorkItemTypeMonitorVerdictMeaning.NeedsAttention),
+        (!monitorShowsVerdicts(display) && ALWAYS_COUNTED.includes(verdict)),
     )
-    .map(
-      ({ verdict, count }) =>
-        `${count} ${monitorVerdictLabel(display, verdict)}`,
-    );
+    .map(({ label, count }) => `${count} ${label}`);
 
   return `Done with ${parts.join(" and ")}`;
 };
@@ -292,7 +345,7 @@ export const monitorFellShort = (
 
 /**
  * Every declared verdict with its count, for a finished run:
- * "7 Tests: 5 passed, 0 failed, 1 setup needed, 1 blocked".
+ * "8 Tests: 5 passed, 0 failed, 1 setup needed, 1 not run, 1 blocked".
  */
 export const monitorRunCounts = (
   display: WorkItemTypeMonitorKindDisplay,

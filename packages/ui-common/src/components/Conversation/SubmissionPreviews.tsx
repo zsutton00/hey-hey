@@ -22,6 +22,7 @@ import {
   UserMessageBubble,
   type UserMessageDelivery,
 } from "./Components/UserMessageBubble";
+import { useProjectAccess } from "../ProjectAccess";
 
 const CANCELLED_NOTICE = "Message cancelled";
 const NOTICE_DURATION_MS = 6000;
@@ -43,6 +44,7 @@ export interface SubmissionPreviewsProps {
  * admission disposition.
  */
 export function SubmissionPreviews(props: SubmissionPreviewsProps) {
+  const { startAgentSessions } = useProjectAccess();
   const { organizationId, projectId, conversationId, children } = props;
   const messages = useConversationMessages(
     organizationId,
@@ -263,7 +265,7 @@ export function SubmissionPreviews(props: SubmissionPreviewsProps) {
                   >
                     {preview.text ?? "Submitted input"}
                   </Typography>
-                  {delivery.canCancel && (
+                  {startAgentSessions && delivery.canCancel && (
                     <Button
                       size="small"
                       onClick={delivery.onCancel}

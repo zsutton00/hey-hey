@@ -30,6 +30,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../i18n/keys";
 import type { FieldComponentProps } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 interface SuggestedUser {
   id: string;
@@ -85,6 +86,7 @@ export const TeamMembersField: React.FC<TeamMembersFieldProps> = ({
   isSubmitted,
   suggestedUsers: propSuggestedUsers = [],
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
 
   const [selectedMembers, setSelectedMembers] = useState<TeamMember[]>([]);
@@ -473,25 +475,29 @@ export const TeamMembersField: React.FC<TeamMembersFieldProps> = ({
                   {availableSuggestedUsers.length})
                 </Typography>
                 <Box sx={{ display: "flex", gap: 1 }}>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={handleAcceptAll}
-                    disabled={disabled}
-                    startIcon={<CheckIcon />}
-                  >
-                    {t(KEYS.teamMembers.acceptAll)}
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="error"
-                    onClick={handleRejectAll}
-                    disabled={disabled}
-                    startIcon={<CloseIcon />}
-                  >
-                    {t(KEYS.teamMembers.rejectAll)}
-                  </Button>
+                  {startAgentSessions && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={handleAcceptAll}
+                      disabled={disabled}
+                      startIcon={<CheckIcon />}
+                    >
+                      {t(KEYS.teamMembers.acceptAll)}
+                    </Button>
+                  )}
+                  {startAgentSessions && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="error"
+                      onClick={handleRejectAll}
+                      disabled={disabled}
+                      startIcon={<CloseIcon />}
+                    >
+                      {t(KEYS.teamMembers.rejectAll)}
+                    </Button>
+                  )}
                 </Box>
               </Box>
 
@@ -550,18 +556,20 @@ export const TeamMembersField: React.FC<TeamMembersFieldProps> = ({
                           }
                         />
                         <ListItemSecondaryAction>
-                          <IconButton
-                            edge="end"
-                            size="small"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRejectUser(user);
-                            }}
-                            disabled={disabled}
-                            color="error"
-                          >
-                            <CloseIcon fontSize="small" />
-                          </IconButton>
+                          {startAgentSessions && (
+                            <IconButton
+                              edge="end"
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRejectUser(user);
+                              }}
+                              disabled={disabled}
+                              color="error"
+                            >
+                              <CloseIcon fontSize="small" />
+                            </IconButton>
+                          )}
                         </ListItemSecondaryAction>
                       </ListItem>
                       {index < availableSuggestedUsers.length - 1 && (
@@ -653,17 +661,21 @@ export const TeamMembersField: React.FC<TeamMembersFieldProps> = ({
               </Paper>
             )}
           </Box>
-          <Button
-            variant="contained"
-            onClick={handleAddManualEmail}
-            disabled={
-              disabled || !inputValue.trim() || !isValidEmail(inputValue.trim())
-            }
-            startIcon={<AddIcon />}
-            sx={{ mt: 1, minWidth: 100 }}
-          >
-            {t(KEYS.teamMembers.addButton)}
-          </Button>
+          {startAgentSessions && (
+            <Button
+              variant="contained"
+              onClick={handleAddManualEmail}
+              disabled={
+                disabled ||
+                !inputValue.trim() ||
+                !isValidEmail(inputValue.trim())
+              }
+              startIcon={<AddIcon />}
+              sx={{ mt: 1, minWidth: 100 }}
+            >
+              {t(KEYS.teamMembers.addButton)}
+            </Button>
+          )}
         </Box>
       </Box>
 

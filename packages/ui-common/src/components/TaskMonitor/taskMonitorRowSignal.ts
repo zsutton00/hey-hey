@@ -9,6 +9,7 @@ import {
 
 export type TaskMonitorRowStatus =
   | "running"
+  | "waiting_usage_limit"
   | "paused"
   | "needs_feedback"
   | "awaiting_approval"
@@ -32,6 +33,7 @@ export type TaskMonitorRowSignal =
 
 export const TASK_MONITOR_ROW_LABELS: Record<TaskMonitorRowStatus, string> = {
   running: "Running",
+  waiting_usage_limit: "Waiting for usage limit",
   paused: "Paused",
   needs_feedback: "Needs feedback",
   awaiting_approval: "Awaiting approval",
@@ -81,7 +83,12 @@ const rowStatusOf = (
       if (status.awaitingApproval) {
         return "awaiting_approval";
       }
-      return status.paused ? "paused" : "running";
+      if (status.paused) {
+        return "paused";
+      }
+      return status.usageLimitWait?.status === "WAITING"
+        ? "waiting_usage_limit"
+        : "running";
   }
 };
 

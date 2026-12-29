@@ -24,6 +24,7 @@ import {
 } from "@hey-hey/ui-common/data";
 import { EntityActionButton } from "@hey-hey/ui-common/components";
 import { TERMS } from "@hey-hey/ui-common/i18n";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface CreateFeaturePlanButtonProps {
   organizationId: string;
@@ -36,6 +37,7 @@ export const CreateFeaturePlanButton = ({
   projectId,
   featureId,
 }: CreateFeaturePlanButtonProps) => {
+  const { changeContent } = useProjectAccess();
   const navigate = useNavigate();
   const { createTask } = useWorkItemUpdateMethods(
     organizationId,
@@ -89,6 +91,11 @@ export const CreateFeaturePlanButton = ({
       setSaving(false);
     }
   };
+
+  if (!changeContent) {
+    return null;
+  }
+
   return (
     <>
       <EntityActionButton

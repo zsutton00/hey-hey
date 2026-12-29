@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -35,6 +36,7 @@ import { OrganizationId, UserId } from '../types';
 @ApiTags('Stars')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@NotProjectChange('personalState')
 @Controller('api/v1/organizations/:organizationId/stars')
 export class EntityStarController {
   constructor(private readonly entityStarService: EntityStarService) {}

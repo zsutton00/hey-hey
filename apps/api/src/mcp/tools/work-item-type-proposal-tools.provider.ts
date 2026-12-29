@@ -12,7 +12,6 @@ import { z } from 'zod';
 import type { WorkItemTypeDefinitionDto } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeEffectiveSource } from '@hey-hey/contracts/api/models';
 import { ProposalService } from '../../services/proposal/proposal.service';
-import { AdminGuard } from '../../auth/guards/admin.guard';
 import {
   buildWorkItemTypeCreateProposal,
   buildWorkItemTypeEditProposal,
@@ -21,7 +20,6 @@ import {
 import { assertWorkItemTypeEditSupported } from '../../services/proposal/work-item-type-edit-classifier';
 import { WorkItemTypeLifecycleStatus } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeRegistryService } from '../../services/tasks/work-item-type-registry.service';
-import { IMAGE_SECTION_CONTENT_SCHEMA_REF } from '../../services/tasks/image-section-content.validator';
 import { WORK_ITEM_TYPE_CAPABILITY_AXES } from '../../services/tasks/work-item-type-capabilities.schema';
 import {
   WORK_ITEM_TYPE_PARENTAGE_GUIDANCE,
@@ -137,7 +135,6 @@ export class WorkItemTypeProposalToolsProvider {
 
   constructor(
     private readonly proposalService: ProposalService,
-    private readonly adminGuard: AdminGuard,
     @Optional()
     private readonly workItemTypeRegistry?: WorkItemTypeRegistryService,
   ) {}
@@ -171,19 +168,6 @@ export class WorkItemTypeProposalToolsProvider {
     // definition that serializes into the proposal's `updates`.
     const { ragEnabled, applicationEligible, ...submitted } = params;
     const definition: WorkItemTypeDefinitionDto = submitted;
-
-    if (
-      !this.adminGuard.isPlatformAdmin({
-        user: auth.user,
-        socket: request.socket,
-        headers: request.headers,
-      }) &&
-      definition.sections.some(
-        (section) => section.schemaRef === IMAGE_SECTION_CONTENT_SCHEMA_REF,
-      )
-    ) {
-      return mcpError('Image sections are restricted to platform admins.');
-    }
 
     const requestorContext = extractRequestorContext(
       auth,
@@ -256,19 +240,6 @@ export class WorkItemTypeProposalToolsProvider {
   ): Promise<EditWorkItemTypeOutput | CallToolResult> {
     const auth = extractAuthContext({}, request);
     if (!isAuthContext(auth)) return auth;
-
-    if (
-      !this.adminGuard.isPlatformAdmin({
-        user: auth.user,
-        socket: request.socket,
-        headers: request.headers,
-      }) &&
-      params.definition.sections.some(
-        (section) => section.schemaRef === IMAGE_SECTION_CONTENT_SCHEMA_REF,
-      )
-    ) {
-      return mcpError('Image sections are restricted to platform admins.');
-    }
 
     const conversationId = request.headers['x-conversation-id'] as
       | string

@@ -2,7 +2,7 @@ name: Build and publish candidate images
 run-name: Staging candidates — ${{ github.ref_name }}
 
 # Runs only when started by hand, from any branch.
-# Release branches build both architectures by default. Manual runs can opt in on any branch.
+# Docker candidates target Linux AMD64. Desktop builds run separately.
 # When api, ui and graph-search are all built in one run, a candidate
 # release-manifest.json is uploaded for testing
 # `heyhey local`; the Release CLI workflow publishes that same manifest.
@@ -20,10 +20,6 @@ on:
           - Both
           - Graph Search
           - All
-      dual_arch:
-        description: Build both amd64 and arm64 for a CLI release
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -64,7 +60,7 @@ jobs:
   build:
     needs: [select, contracts]
     if: ${{ !cancelled() && needs.contracts.result == 'success' }}
-    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -72,7 +68,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.select.outputs.images) }}
-        platform: ${{ fromJSON((inputs.dual_arch || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/release-')) && '["linux/amd64","linux/arm64"]' || '["linux/amd64"]') }}
+        platform: [linux/amd64]
     name: Build ${{ matrix.image }} ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -230,7 +226,7 @@ jobs:
       - name: Publish verified image variants and record the digest
         env:
           IMAGE: ${{ matrix.image }}
-          EXPECTED_PLATFORMS: ${{ (inputs.dual_arch || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/release-')) && '2' || '1' }}
+          EXPECTED_PLATFORMS: "1"
         run: |
           set -euo pipefail
           SAFE_REF="${GITHUB_REF_NAME//\//-}"
@@ -284,7 +280,7 @@ jobs:
       - name: Pin PostgreSQL and Redis by digest
         if: steps.complete.outputs.complete == 'true'
         env:
-          REQUIRED_ARCHITECTURES: ${{ (inputs.dual_arch || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/release-')) && 'amd64 arm64' || 'amd64' }}
+          REQUIRED_ARCHITECTURES: amd64
         run: |
           set -euo pipefail
           pin() {
@@ -315,7 +311,7 @@ jobs:
         if: steps.complete.outputs.complete == 'true'
         working-directory: apps/cli
         env:
-          RELEASE_IMAGE_PLATFORMS: ${{ (inputs.dual_arch || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/release-')) && '["linux/amd64","linux/arm64"]' || '["linux/amd64"]' }}
+          RELEASE_IMAGE_PLATFORMS: '["linux/amd64"]'
         run: |
           set -euo pipefail
           refs="$RUNNER_TEMP/references"

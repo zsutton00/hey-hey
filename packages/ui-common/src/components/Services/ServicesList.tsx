@@ -2,6 +2,7 @@ import React from "react";
 import type { ServiceDto } from "../../api";
 import { usePathService } from "../../contexts";
 import { EntityGrid, EntityListItem, serviceAdapter } from "../Entity";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ServicesListProps {
   /**
@@ -71,6 +72,7 @@ export const ServicesList: React.FC<ServicesListProps> = ({
   renderActions,
 }) => {
   const pathService = usePathService();
+  const { changeContent } = useProjectAccess();
 
   return (
     <EntityGrid
@@ -94,11 +96,12 @@ export const ServicesList: React.FC<ServicesListProps> = ({
           : undefined;
 
         // Delete handler if provided
-        const handleDelete = onServiceDeleted
-          ? () => {
-              onServiceDeleted(service.id);
-            }
-          : undefined;
+        const handleDelete =
+          onServiceDeleted && changeContent
+            ? () => {
+                onServiceDeleted(service.id);
+              }
+            : undefined;
 
         return (
           <EntityListItem

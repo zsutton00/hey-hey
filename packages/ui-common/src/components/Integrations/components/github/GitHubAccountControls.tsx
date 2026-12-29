@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../../i18n/keys";
 import { useIntegrationService } from "../../../../hooks/useIntegrationService";
 import { useStartGitHubAppSetup } from "./useStartGitHubAppSetup";
+import { useProjectAccess } from "../../../ProjectAccess";
 
 interface GitHubAccountControlsProps {
   organizationId: string;
@@ -39,6 +40,7 @@ export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
   onDisconnectSuccess,
   onError,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const { deleteIntegration } = useIntegrationService();
   const reconnect = useStartGitHubAppSetup(
@@ -73,6 +75,10 @@ export const GitHubAccountControls: React.FC<GitHubAccountControlsProps> = ({
       setIsDisconnecting(false);
     }
   };
+
+  if (!changeContent) {
+    return null;
+  }
 
   return (
     <Box>

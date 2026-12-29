@@ -1,46 +1,29 @@
 ---
-import Default from "@astrojs/starlight/components/SiteTitle.astro";
 import { HEY_HEY_APP_PATH } from "../helpCorpus";
 ---
 
-<div class="hh-site-title">
-  <Default />
-  <a class="hh-back-link" href={HEY_HEY_APP_PATH}>Back to Hey Hey</a>
-</div>
+<a class="hh-wordmark" href={HEY_HEY_APP_PATH} aria-label="Hey Hey">
+  <span aria-hidden="true"><span class="hh-accent">H</span>ey <span class="hh-accent">H</span>ey</span>
+</a>
 
 <style>
-  .hh-site-title {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    min-width: 0;
-  }
-
-  .hh-back-link {
-    flex-shrink: 0;
-    padding: 0.25rem 0.75rem;
-    border: 1px solid var(--sl-color-accent);
-    border-radius: 999px;
-    color: var(--sl-color-text-accent);
-    font-size: var(--sl-text-sm);
-    font-weight: 600;
+  .hh-wordmark {
+    font-family: "Monoton", sans-serif;
+    font-size: 1.75rem;
+    font-weight: 400;
+    letter-spacing: 0.1em;
+    line-height: 1;
+    color: #fff;
     text-decoration: none;
     white-space: nowrap;
   }
 
-  .hh-back-link:hover {
-    background: var(--sl-color-accent-low);
+  .hh-accent {
+    color: rgb(8, 126, 139);
   }
 
-  .hh-back-link:focus-visible {
+  .hh-wordmark:focus-visible {
     outline: 2px solid var(--sl-color-accent);
-    outline-offset: 2px;
-  }
-
-  /* On narrow screens the logo stands in for the title so the link stays. */
-  @media (max-width: 30rem) {
-    .hh-site-title :global(.site-title span) {
-      display: none;
-    }
+    outline-offset: 4px;
   }
 </style>

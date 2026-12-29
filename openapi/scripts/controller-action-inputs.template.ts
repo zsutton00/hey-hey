@@ -27,6 +27,8 @@ export function startControllerInputs(
     stagedBrowserTab,
     runId: _legacyRunId,
     skillSelection: _unusedStartSkill,
+    // Recorded by the platform; the machine never receives it.
+    sourceCard: _sourceCard,
     ...common
   } = payload;
   const services =

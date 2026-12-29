@@ -15,7 +15,7 @@ import {
 } from "../../data/hooks/useServices";
 import { PROVIDER_LABELS } from "../../utils/providerLabels";
 import { listModels } from "../AgentSession/capabilityCatalog";
-import { EFFORT_LABELS } from "../AgentSession/ModelSelector";
+import { reasoningEffortLabel } from "../AgentSession/reasoningEffort";
 import { ServiceSelector } from "../Selectors/ServiceSelector";
 import { TaskMonitorLaunchConfigurationEditor } from "./TaskMonitorLaunchConfigurationEditor";
 import { LAUNCH_METHOD_LABELS } from "./TaskMonitorLaunchMethodOptions";
@@ -76,7 +76,7 @@ const launchSummary = (
   return [
     PROVIDER_LABELS[configuration.provider],
     modelLabel,
-    EFFORT_LABELS[configuration.reasoningEffort],
+    reasoningEffortLabel(configuration.reasoningEffort),
     ...(configuration.method === undefined
       ? []
       : [LAUNCH_METHOD_LABELS[configuration.method]]),

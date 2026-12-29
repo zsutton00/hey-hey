@@ -20,6 +20,7 @@ import BlurOnIcon from "@mui/icons-material/BlurOn";
 import PsychologyIcon from "@mui/icons-material/Psychology";
 import type { AdvancedSearchEntityScope } from "./types";
 import type { PastSearch } from "./pastSearches";
+import { useProjectAccess } from "../ProjectAccess";
 
 export type SearchMode = "title" | "content" | "agent";
 
@@ -95,6 +96,7 @@ export const SearchInputs: React.FC<SearchInputsProps> = ({
   pastSearchOptions,
   onPastSearchSelect,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const theme = useTheme();
   const isCompact = useMediaQuery(theme.breakpoints.down("md"));
   const textColor = theme.palette.mode === "dark" ? "#fff" : "#333";
@@ -117,10 +119,14 @@ export const SearchInputs: React.FC<SearchInputsProps> = ({
   };
 
   const modeConfig = SEARCH_MODE_CONFIG[searchMode];
+  // Agent search starts an agent session.
+  const modeButtons = MODE_BUTTONS.filter(
+    ({ mode }) => mode !== "agent" || startAgentSessions,
+  );
 
   const renderModeSelector = (): React.ReactElement => {
     if (isCompact) {
-      const selectedMode = MODE_BUTTONS.find(({ mode }) => mode === searchMode);
+      const selectedMode = modeButtons.find(({ mode }) => mode === searchMode);
       const SelectedModeIcon = selectedMode?.icon ?? TitleIcon;
 
       return (
@@ -164,7 +170,7 @@ export const SearchInputs: React.FC<SearchInputsProps> = ({
               },
             }}
           >
-            {MODE_BUTTONS.map(({ mode, label, icon: Icon }) => (
+            {modeButtons.map(({ mode, label, icon: Icon }) => (
               <MenuItem key={mode} value={mode}>
                 <Icon sx={{ mr: 1 }} />
                 {label}
@@ -177,7 +183,7 @@ export const SearchInputs: React.FC<SearchInputsProps> = ({
 
     return (
       <Box sx={{ display: "flex", gap: 0.5 }}>
-        {MODE_BUTTONS.map(({ mode, label, icon: Icon }) => {
+        {modeButtons.map(({ mode, label, icon: Icon }) => {
           const isActive = searchMode === mode;
           return (
             <Button

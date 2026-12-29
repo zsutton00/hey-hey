@@ -11,6 +11,7 @@ import { WorkItemParentageValidator } from '../../tasks/work-item-parentage-vali
 import { createWarmWorkItemTypeRegistry } from '../../../../test/setup/work-item-type-registry.fixture';
 import {
   ConflictException,
+  HttpException,
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
@@ -1305,6 +1306,34 @@ describe('WorkItemChangeSetMaterializerService', () => {
       ],
     });
 
+    // Removing an image (or other schema-backed content) sends `content: null`,
+    // which must clear that section only rather than replace it with null.
+    const removal = service.taskProposalChangeSet({
+      id: '123e4567-e89b-42d3-a456-426614174205',
+      action: 'UPDATE',
+      targetEntityType: 'TASK',
+      targetEntityId: targetId,
+      updates: {
+        sections: [
+          { key: 'screenshot', content: null, order: 1 },
+          { key: 'description', content: 'Kept', order: 0 },
+        ],
+      },
+    } as any);
+    expect(removal!.operations).toEqual([
+      {
+        op: 'section.clear',
+        ref: { refType: 'existing', id: targetId },
+        key: 'screenshot',
+      },
+      {
+        op: 'section.replace',
+        ref: { refType: 'existing', id: targetId },
+        key: 'description',
+        content: 'Kept',
+      },
+    ]);
+
     const deletion = service.taskProposalChangeSet({
       id: '123e4567-e89b-42d3-a456-426614174205',
       action: 'DELETE',
@@ -1894,6 +1923,37 @@ describe('WorkItemChangeSetMaterializerService', () => {
       null,
     );
     expect(toUpdate({ reasoning: 'Reworded' }).transitionRole).toBeUndefined();
+  });
+
+  it('locates a value Graph refuses at its field within the operation', () => {
+    const { service } = createService();
+    const refusal = new HttpException(
+      {
+        message:
+          "Validation failed for object='updateAgentEdgeDto'. Error count: 1",
+        errors: [
+          {
+            objectName: 'updateAgentEdgeDto',
+            field: 'predicate',
+            defaultMessage: 'size must be between 1 and 200',
+          },
+        ],
+      },
+      400,
+    );
+
+    const failure = (service as any).checkpointFailure(refusal, 12, {
+      op: 'relationship.update',
+      ref: { refType: 'existing', id: 'edge-1' },
+      predicate: 'x',
+    });
+
+    expect(failure.diagnostic.issues).toEqual([
+      expect.objectContaining({
+        field: 'operations[12].predicate',
+        reason: 'predicate size must be between 1 and 200',
+      }),
+    ]);
   });
 
   it('carries a Sequence message order into Graph and matches it on retry', async () => {

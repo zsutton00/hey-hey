@@ -48,7 +48,8 @@ interface AgenticSetupSectionProps {
     promptDraft: string,
     attachments: RunAttachmentReference[],
   ) => void;
-  onLaunchValidation?: () => Promise<void> | void;
+  /** Receives the computer already chosen in this setup, if any. */
+  onLaunchValidation?: (machineId: string | null) => Promise<void> | void;
   /**
    * Task the session was launched against. Surfaced in the unified setup so
    * the user has task context visible while configuring the kickoff prompt.

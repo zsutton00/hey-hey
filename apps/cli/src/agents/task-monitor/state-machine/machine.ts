@@ -5,7 +5,6 @@ import { currentJudgmentRequest } from './current-judgment-request';
 import {
   ReportType,
   TaskMonitorLaunchMethod,
-  TaskMonitorReasoningEffort,
   WorkItemTypeMonitorFixedAgentMode,
   WorkStatus,
 } from '@hey-hey/contracts/api/models';
@@ -169,7 +168,7 @@ type ExpandTypeUnion<Shape> = Shape extends { type: infer Type }
 type Expect<Value extends true> = Value;
 
 const providerSchema = z.enum(['claude', 'codex', 'opencode', 'antigravity']);
-const effortSchema = z.enum(TaskMonitorReasoningEffort);
+const effortSchema = z.string().min(1);
 const methodSchema = z.enum(TaskMonitorLaunchMethod);
 const worktreeSchema = z
   .object({ enabled: z.boolean(), branch: z.string().optional() })
@@ -206,6 +205,13 @@ const launchConfigSchema = z
 const nodeFailureOutcomeSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('FAILED'), reason: z.string().min(1) }).strict(),
   z.object({ status: z.literal('SETUP_NEEDED'), reason: z.string().min(1) }).strict(),
+  z
+    .object({
+      status: z.literal('NOT_RUN'),
+      reason: z.string().min(1),
+      step: z.string().min(1).optional(),
+    })
+    .strict(),
   z
     .object({ status: z.literal('BLOCKED'), reason: z.string().min(1), failedTaskId: z.string() })
     .strict(),
@@ -2620,6 +2626,10 @@ const taskMonitorMachine = setup({
           guard: 'matchesTaskMonitor',
           actions: 'storeGuidance',
         },
+        // The usage-limit wait lives beside the machine; accepting its change republishes the state.
+        USAGE_LIMIT_WAIT_CHANGED: { guard: 'matchesTaskMonitor' },
+        // Outside ACTIVE control the monitor is already paused or resuming by the user's choice.
+        USAGE_LIMIT_PAUSE: { guard: 'matchesTaskMonitor' },
         STOP: [
           {
             guard: and(['matchesTaskMonitor', 'hasMonitorHeldProviderRequest']),
@@ -2665,6 +2675,15 @@ const taskMonitorMachine = setup({
                     params: pausedStatusProjectionParameters,
                   },
                 },
+                // A usage limit with no known reset time pauses the monitor as a user's Pause would.
+                USAGE_LIMIT_PAUSE: {
+                  guard: 'matchesTaskMonitor',
+                  target: 'PAUSING',
+                  actions: {
+                    type: 'projectTaskMonitorControlStatus',
+                    params: pausedStatusProjectionParameters,
+                  },
+                },
               },
             },
             PAUSING: {
@@ -2687,6 +2706,18 @@ const taskMonitorMachine = setup({
                   target: 'RESUMING',
                   actions: [
                     'admitResumeCoordination',
+                    {
+                      type: 'projectTaskMonitorControlStatus',
+                      params: activeStatusProjectionParameters,
+                    },
+                  ],
+                },
+                // Continues without asking the coordinator to re-assess, as from PAUSED.
+                CONTINUE: {
+                  guard: 'matchesTaskMonitor',
+                  target: 'RESUMING',
+                  actions: [
+                    'clearCoordinationAdmission',
                     {
                       type: 'projectTaskMonitorControlStatus',
                       params: activeStatusProjectionParameters,

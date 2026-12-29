@@ -4,6 +4,8 @@ import {
   runAttachmentFormat,
   RUN_ATTACHMENT_FORMAT_HELP,
   type RunAttachmentContent,
+  type RunAttachmentImageFileContent,
+  type RunAttachmentTextContent,
 } from '../../agent-runtime/index';
 import type { RunAttachmentReference } from '@hey-hey/contracts/agent-bridge';
 import { LocalAgentApiError } from '../../shared/agent-bridge-contract/errors';
@@ -30,7 +32,10 @@ export class RunAttachmentContentReader {
         const bytes = await fs.readFile(paths[index]!).catch(() => {
           throw new RunAttachmentNotFoundError(runId, reference);
         });
-        return readRunAttachmentContent(reference.fileName, bytes);
+        const content = readRunAttachmentContent(reference.fileName, bytes);
+        return content.kind === 'image'
+          ? { ...content, attachmentId: reference.attachmentId }
+          : content;
       }),
     );
     logger.debug('run.attachments.ready', {
@@ -52,7 +57,7 @@ export class RunAttachmentContentReader {
 export function readRunAttachmentContent(
   fileName: string,
   bytes: Uint8Array,
-): RunAttachmentContent {
+): RunAttachmentTextContent | RunAttachmentImageFileContent {
   const format = runAttachmentFormat(fileName);
   const reject = (): never => {
     throw new LocalAgentApiError('INVALID_REQUEST', RUN_ATTACHMENT_FORMAT_HELP, 400);

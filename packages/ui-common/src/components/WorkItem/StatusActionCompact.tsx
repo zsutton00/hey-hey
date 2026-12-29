@@ -39,6 +39,7 @@ import {
 } from "../../utils/workItemStatusVocabulary";
 import { SupersedeTaskDialog } from "./SupersedeTaskDialog";
 import type { WorkItemMetadataFields } from "./WorkItemMetadata";
+import { useProjectAccess } from "../ProjectAccess";
 
 const SELECTABLE_PRIORITIES: Priority[] = ["LOW", "MEDIUM", "HIGH"];
 
@@ -113,6 +114,7 @@ export const StatusActionCompact: React.FC<StatusActionCompactProps> = ({
   taskServices,
   disabled = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const status = fields.status?.value;
   const priority = fields.priority?.value;
   const dueDate = fields.dueDate?.value;
@@ -358,16 +360,18 @@ export const StatusActionCompact: React.FC<StatusActionCompactProps> = ({
             </Typography>
           )}
           {fields.dueDate.actionLabels ? (
-            <Button
-              ref={dueDateButtonRef}
-              onClick={() => setOpenMenu("dueDate")}
-              disabled={disabled || fields.dueDate.mode === "readOnly"}
-              data-testid="status-action-compact-due-date"
-            >
-              {dueDate
-                ? fields.dueDate.actionLabels.change
-                : fields.dueDate.actionLabels.set}
-            </Button>
+            changeContent && (
+              <Button
+                ref={dueDateButtonRef}
+                onClick={() => setOpenMenu("dueDate")}
+                disabled={disabled || fields.dueDate.mode === "readOnly"}
+                data-testid="status-action-compact-due-date"
+              >
+                {dueDate
+                  ? fields.dueDate.actionLabels.change
+                  : fields.dueDate.actionLabels.set}
+              </Button>
+            )
           ) : (
             <IconButton
               ref={dueDateButtonRef}

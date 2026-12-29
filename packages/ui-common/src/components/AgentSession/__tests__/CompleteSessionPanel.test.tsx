@@ -1,32 +1,29 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkStatus } from "../../../api";
 import { ActionsCapsuleProvider } from "../../ActionsCapsule/ActionsCapsuleProvider";
 import { CompleteSessionPanel } from "../CompleteSessionPanel";
 
-vi.mock("../useValidationLauncher", () => ({
-  useValidationLauncher: vi.fn(),
+// Starting is covered by validationStart.integration.test.tsx.
+vi.mock("../StartValidationDialog", () => ({
+  StartValidationDialog: ({
+    onStarted,
+  }: {
+    onStarted: (session: { id: string }) => void;
+  }) => (
+    <button
+      data-testid="start-window"
+      onClick={() => onStarted({ id: "session-1" })}
+    />
+  ),
 }));
-
-import { useValidationLauncher } from "../useValidationLauncher";
-
-const mockedUseValidationLauncher = useValidationLauncher as unknown as Mock;
-
-const launchMock = vi.fn();
 
 const renderWithProvider = (ui: React.ReactNode) =>
   render(<ActionsCapsuleProvider>{ui}</ActionsCapsuleProvider>);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  launchMock.mockReset();
-  launchMock.mockResolvedValue({ id: "session-1" });
-  mockedUseValidationLauncher.mockReturnValue({
-    launch: launchMock,
-    isPending: false,
-    error: null,
-  });
 });
 
 describe("CompleteSessionPanel", () => {
@@ -40,7 +37,7 @@ describe("CompleteSessionPanel", () => {
         onUpdateStatus={onUpdateStatus}
         organizationId="org-1"
         projectId="proj-1"
-      />
+      />,
     );
 
     await act(async () => {
@@ -51,14 +48,14 @@ describe("CompleteSessionPanel", () => {
       status: WorkStatus.Verifying,
     });
     expect(
-      screen.getByTestId("complete-session-start-validation")
+      screen.getByTestId("complete-session-start-validation"),
     ).toBeInTheDocument();
     expect(
-      screen.getByTestId("complete-session-validation-done")
+      screen.getByTestId("complete-session-validation-done"),
     ).toBeInTheDocument();
   });
 
-  it("launches validation when Start validation is clicked", async () => {
+  it("opens the start window when Start validation is clicked", async () => {
     const onUpdateStatus = vi.fn().mockResolvedValue(undefined);
 
     renderWithProvider(
@@ -68,7 +65,7 @@ describe("CompleteSessionPanel", () => {
         onUpdateStatus={onUpdateStatus}
         organizationId="org-1"
         projectId="proj-1"
-      />
+      />,
     );
 
     await act(async () => {
@@ -79,7 +76,7 @@ describe("CompleteSessionPanel", () => {
       fireEvent.click(screen.getByTestId("complete-session-start-validation"));
     });
 
-    expect(launchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("start-window")).toBeInTheDocument();
   });
 
   it("dismisses the panel on Done without launching validation", async () => {
@@ -92,7 +89,7 @@ describe("CompleteSessionPanel", () => {
         onUpdateStatus={onUpdateStatus}
         organizationId="org-1"
         projectId="proj-1"
-      />
+      />,
     );
 
     await act(async () => {
@@ -103,7 +100,7 @@ describe("CompleteSessionPanel", () => {
       fireEvent.click(screen.getByTestId("complete-session-validation-done"));
     });
 
-    expect(launchMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("start-window")).toBeNull();
   });
 
   it("skips the chained offer when organizationId or projectId is missing", async () => {
@@ -114,7 +111,7 @@ describe("CompleteSessionPanel", () => {
         taskId="task-1"
         currentStatus={WorkStatus.Active}
         onUpdateStatus={onUpdateStatus}
-      />
+      />,
     );
 
     await act(async () => {
@@ -122,7 +119,7 @@ describe("CompleteSessionPanel", () => {
     });
 
     expect(
-      screen.queryByTestId("complete-session-start-validation")
+      screen.queryByTestId("complete-session-start-validation"),
     ).not.toBeInTheDocument();
   });
 
@@ -136,7 +133,7 @@ describe("CompleteSessionPanel", () => {
         currentStatus={WorkStatus.Active}
         onUpdateStatus={onUpdateStatus}
         onPanelComplete={onPanelComplete}
-      />
+      />,
     );
 
     await act(async () => {
@@ -158,7 +155,7 @@ describe("CompleteSessionPanel", () => {
         onPanelComplete={onPanelComplete}
         organizationId="org-1"
         projectId="proj-1"
-      />
+      />,
     );
 
     await act(async () => {
@@ -169,6 +166,10 @@ describe("CompleteSessionPanel", () => {
 
     await act(async () => {
       fireEvent.click(screen.getByTestId("complete-session-start-validation"));
+    });
+    expect(onPanelComplete).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("start-window"));
     });
 
     expect(onPanelComplete).toHaveBeenCalledTimes(1);
@@ -186,7 +187,7 @@ describe("CompleteSessionPanel", () => {
         onPanelComplete={onPanelComplete}
         organizationId="org-1"
         projectId="proj-1"
-      />
+      />,
     );
 
     await act(async () => {
@@ -212,7 +213,7 @@ describe("CompleteSessionPanel", () => {
         onUpdateStatus={onUpdateStatus}
         onCompleteSessionOnly={onCompleteSessionOnly}
         onPanelComplete={onPanelComplete}
-      />
+      />,
     );
 
     await act(async () => {

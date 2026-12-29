@@ -750,6 +750,14 @@ export async function readFutureCompletionEligibility(
   );
 }
 
+/**
+ * Plans keep explicit final acceptance; implementation work is ready once it
+ * reaches verification so reviewed knowledge can land alongside it.
+ */
+export function isFutureDependencyReady(type: string, status: string): boolean {
+  return status === 'COMPLETED' || (type !== 'PLAN' && status === 'VERIFYING');
+}
+
 /** Shared lifecycle rules for single-future and batched collection reads. */
 export function futureCompletionEligibility(
   registry: WorkItemTypeRegistryService,
@@ -782,12 +790,7 @@ export function futureCompletionEligibility(
       definition?.definition.role !== 'work-item'
     )
       reason = 'UNRESOLVABLE';
-    // Plans keep explicit final acceptance; implementation work is ready once
-    // it reaches verification so reviewed knowledge can land alongside it.
-    else if (
-      task.status !== 'COMPLETED' &&
-      (task.type === 'PLAN' || task.status !== 'VERIFYING')
-    )
+    else if (!isFutureDependencyReady(task.type, task.status))
       reason = 'INCOMPLETE';
     if (reason) blockers.push({ dependency, reason, status: task.status });
   }

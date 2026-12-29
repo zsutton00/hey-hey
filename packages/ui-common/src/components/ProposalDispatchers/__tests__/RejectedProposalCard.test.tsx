@@ -73,17 +73,18 @@ vi.mock("../../../data/hooks/useWorkItemTypeLifecycle", () => ({
   useMarkWorkItemTypeDataStale: () => markWorkItemTypeDataStaleMock,
 }));
 
-vi.mock("../../InteractionComponent", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../InteractionComponent")>();
+vi.mock("../../InteractionComponent", async () => ({
+  ...(await vi.importActual<
+    typeof import("../../InteractionComponent/entityTypeRegistry")
+  >("../../InteractionComponent/entityTypeRegistry")),
+  InteractionComponent: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
 
-  return {
-    ...actual,
-    InteractionComponent: ({ children }: { children: React.ReactNode }) => (
-      <div>{children}</div>
-    ),
-  };
-});
+vi.mock("../ApprovedItemNextStep", () => ({
+  ApprovedItemNextStep: () => null,
+}));
 
 vi.mock("../ProposalEdges", () => ({
   ProposalEdges: () => null,

@@ -14,6 +14,7 @@ import type {
 import { MessageStatus } from "../../../api";
 import type { ProposedUpdateCardContext } from "./ReportProposedUpdates";
 import type { ConversationMessage } from "../../../types/conversation";
+import { useProjectAccess } from "../../ProjectAccess";
 
 interface SystemMessageWithRetryProps {
   animationType: "fun" | "minimal";
@@ -54,6 +55,7 @@ export const SystemMessageWithRetry: React.FC<SystemMessageWithRetryProps> = ({
   inlineReports,
   proposedUpdateCards,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const isFailed = state === "error";
   const showStreamingSkeleton = message.status === MessageStatus.StreamingReady;
@@ -79,7 +81,7 @@ export const SystemMessageWithRetry: React.FC<SystemMessageWithRetryProps> = ({
       awaitingResponse={state === "awaiting_response"}
       isFailed={isFailed}
       thinkingMessage={t(KEYS.common.processing)}
-      retryState={isFailed ? retryState : undefined}
+      retryState={isFailed && startAgentSessions ? retryState : undefined}
       showLoadingGames={(uiHints?.estimatedDelayMs ?? 0) > 15000}
       type={message.data.type ?? "N/A"}
       errorMessage={

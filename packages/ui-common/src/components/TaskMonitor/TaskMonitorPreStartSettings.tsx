@@ -55,11 +55,14 @@ export function TaskMonitorSettingsSection({
 export function TaskMonitorWorktreeBranchSetting({
   words,
   worktreeBranch,
+  locked,
   onChangeWorktreeBranch,
   onWorktreeBranchPendingChange,
 }: {
   words: MonitorWords;
   worktreeBranch: string | null;
+  /** Shows the branch without letting it change. */
+  locked: boolean;
   onChangeWorktreeBranch: (branch: string | null) => void;
   /**
    * True while the branch shown differs from the saved one (waiting to save,
@@ -101,7 +104,7 @@ export function TaskMonitorWorktreeBranchSetting({
       </Typography>
       <WorktreeSetupControls
         branch={branchDraft}
-        locked={false}
+        locked={locked}
         onChangeBranch={setBranchDraft}
         toggleTestId="task-monitor-worktree-toggle"
         controlsTestId="task-monitor-worktree-controls"

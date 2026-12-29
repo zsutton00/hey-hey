@@ -16,6 +16,9 @@ import {
 } from "./types";
 import { useProposalState } from "./useProposalState";
 import { useMarkWorkItemTypeDataStale } from "../../data/hooks/useWorkItemTypeLifecycle";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
+import { getCreatedItem } from "./createdItem";
+import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { TaskCreateRenderer } from "./TaskCreateRenderer";
 import { DesignDocCreateRenderer } from "./DesignDocCreateRenderer";
 import { WorkItemTypeCreateRenderer } from "./WorkItemTypeCreateRenderer";
@@ -78,6 +81,10 @@ const GenericCreateProposalFallback: React.FC<{
   approvalProgress,
   overrides,
 }) => {
+  const { createdEntityId } = useAppliedProposalTarget(
+    proposal,
+    status.state === "applied",
+  );
   const summary = readSummary(proposal);
   const name = getProposalDisplayTitle(proposal);
   const { presentation: typePresentation } = useProposalHeaderTypeResolution(
@@ -142,6 +149,17 @@ const GenericCreateProposalFallback: React.FC<{
             disabled={disabled}
             approvalProgress={approvalProgress}
             applyLabel={overrides?.applyLabel}
+            renderApplied={(completed) => (
+              <ApprovedItemNextStep
+                proposal={proposal}
+                created={
+                  createdEntityId
+                    ? getCreatedItem(proposal, createdEntityId)
+                    : null
+                }
+                fallback={completed}
+              />
+            )}
           />
         </Box>
       )}

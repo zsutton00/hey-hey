@@ -935,8 +935,13 @@ export class TaskMonitorStartRuntime {
     monitor: TaskMonitorStartMonitor,
     taskId: string,
     reason: string,
-    /** SETUP_NEEDED records that the node could not run because what it needs isn't set up. */
-    status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
+    /**
+     * SETUP_NEEDED records that the Service the node checks has no working setup, NOT_RUN that
+     * something else stopped it before it ran.
+     */
+    status: 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN' = 'FAILED',
+    /** For NOT_RUN, what the person can do so the node can run. */
+    step?: string,
   ): Promise<TaskMonitorStartMonitor> {
     return this.persistDefinition(
       monitor,
@@ -945,17 +950,21 @@ export class TaskMonitorStartRuntime {
         if (cursor < current.cursor) {
           throw new Error('The node failure no longer matches the selected monitor node.');
         }
+        const outcome: TaskMonitorNodeFailureOutcome =
+          status === 'NOT_RUN' && step ? { status, reason, step } : { status, reason };
         return {
           ...current,
           cursor,
           executionPlan: current.executionPlan.map((entry) =>
-            entry.taskId === taskId ? { ...entry, outcome: { status, reason } } : entry,
+            entry.taskId === taskId ? { ...entry, outcome } : entry,
           ),
         };
       },
-      status === 'SETUP_NEEDED'
-        ? 'Record that the selected monitor node needs setup.'
-        : 'Record the selected monitor node failure.',
+      {
+        FAILED: 'Record the selected monitor node failure.',
+        SETUP_NEEDED: 'Record that the selected monitor node needs setup.',
+        NOT_RUN: 'Record that the selected monitor node did not run.',
+      }[status],
     );
   }
 

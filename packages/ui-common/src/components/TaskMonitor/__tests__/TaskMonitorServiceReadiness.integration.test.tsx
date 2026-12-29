@@ -22,6 +22,10 @@ import type { FakeWorkItem } from "../../../test/workItemGraphQLAnswers";
 import { CapsuleScreenButtonControl } from "../../ActionsCapsule/CapsuleScreenButtonControl";
 import { useActionsCapsule } from "../../ActionsCapsule/ActionsCapsuleContext";
 import { ActionsCapsuleProvider } from "../../ActionsCapsule/ActionsCapsuleProvider";
+import {
+  TASK_MONITOR_REVIEW_SURFACE_ID,
+  writeSurfaceSelection,
+} from "../../AgentSession/surfaceSelectionMemory";
 import { TaskMonitor } from "../TaskMonitor";
 import { createSession } from "./taskMonitorTestFixtures";
 
@@ -54,6 +58,9 @@ vi.mock("../../../data/hooks/useWorkItemTypes", async (importOriginal) => ({
             setupSettings: [
               { setting: "machine", required: true },
               { setting: "review", required: false },
+              { setting: "reviewerProvider", required: false },
+              { setting: "reviewerModel", required: false },
+              { setting: "reviewerEffort", required: false },
               { setting: "runMethod", required: false },
               { setting: "runProvider", required: false },
               { setting: "runModel", required: false },
@@ -202,6 +209,7 @@ describe("Task Monitor Service readiness", () => {
     );
     items = initialItems();
     linkRequests.length = 0;
+    localStorage.clear();
     globalThis.mswServer.use(
       ...workItemHandlers(() => items),
       http.get("*/api/v1/machines", () => ok({ machines: [machine] })),
@@ -636,5 +644,77 @@ describe("Task Monitor Service readiness", () => {
         "REQUIRE_REVIEW",
       ),
     );
+  });
+
+  it("starts required Review on the reviewer the user last chose, and keeps it on reopening", async () => {
+    writeSurfaceSelection(TASK_MONITOR_REVIEW_SURFACE_ID, {
+      provider: "claude",
+      model: "claude-opus-5-5",
+      reasoningEffort: "high",
+    });
+    const saved: TaskMonitorExecutionDefinition[] = [];
+    globalThis.mswServer.use(
+      http.patch(
+        "*/organizations/:organizationId/projects/:projectId/work-items/:taskId",
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            sections: { content: TaskMonitorExecutionDefinition }[];
+          };
+          const { content } = body.sections[0];
+          saved.push(content);
+          items = items.map((item) =>
+            item.id === MONITOR_ID
+              ? {
+                  ...item,
+                  sections: [
+                    {
+                      id: "section-1",
+                      key: "executionDefinition",
+                      order: 0,
+                      materializedMarkdown: JSON.stringify(content),
+                    },
+                  ],
+                }
+              : item,
+          );
+          return ok({});
+        },
+      ),
+    );
+    const first = renderMonitor();
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("radio", { name: /Require review/ }),
+    );
+
+    await waitFor(() =>
+      expect(saved.at(-1)?.launchPolicy.terminalSupervision).toMatchObject({
+        mode: "REQUIRE_REVIEW",
+        reviewRuntime: {
+          provider: "claude",
+          model: "claude-opus-5-5",
+          reasoningEffort: "high",
+        },
+      }),
+    );
+
+    // Reopened, the monitor shows its own saved reviewer, not later memory.
+    writeSurfaceSelection(TASK_MONITOR_REVIEW_SURFACE_ID, {
+      provider: "codex",
+      model: "gpt-5.6-sol",
+      reasoningEffort: "medium",
+    });
+    first.unmount();
+    renderMonitor();
+    expect(
+      await screen.findByTestId("task-monitor-review-runtime"),
+    ).toBeInTheDocument();
+    expect(
+      saved.at(-1)?.launchPolicy.terminalSupervision.reviewRuntime?.model,
+    ).toBe("claude-opus-5-5");
+    expect(
+      screen.getByTestId("task-monitor-review-runtime"),
+    ).not.toHaveTextContent(/gpt-5\.6-sol|GPT/);
   });
 });

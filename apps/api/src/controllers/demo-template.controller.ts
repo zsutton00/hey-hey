@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { Body, Controller, Get, Put, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -14,6 +15,7 @@ import { DemoSandboxProgramPipe } from './demo-sandbox.validation';
 import { SetDemoTemplatePipe } from './demo-template.validation';
 
 @ApiTags('DebugAdmin')
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/admin/demo-sandboxes')
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class DemoTemplateController {

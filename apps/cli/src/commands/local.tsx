@@ -18,6 +18,7 @@ import { loadInk } from '../tui/ink';
 import { LocalScreen } from '../local-app/LocalScreen';
 import { startPlainProgress } from '../local-app/plain-progress';
 import { LocalApplication, type LocalApplicationNavigation } from '../local-app/local-application';
+import { LOCAL_APPLICATION_VARIABLE } from '../local-app/local-install';
 import { ReleaseSource } from '../local-app/release-source';
 import { InstallationStore } from '../local-app/installation-store';
 import { ModelDownloader } from '../local-app/model-downloader';
@@ -175,6 +176,8 @@ export async function continueLocalApplication(
   const originalWebOrigin = process.env['HEYHEY_WEB_ORIGIN'];
   const originalControllerOrigin = process.env['HEYHEY_CONTROLLER_ORIGIN'];
   const originalControllerRpId = process.env['HEYHEY_CONTROLLER_RP_ID'];
+  const originalLocalApplication = process.env[LOCAL_APPLICATION_VARIABLE];
+  process.env[LOCAL_APPLICATION_VARIABLE] = 'true';
   process.env['HEYHEY_API_URL'] = 'http://localhost:3000';
   const webOrigin = localWebOrigin(webPort);
   process.env['HEYHEY_WEB_ORIGIN'] = webOrigin;
@@ -346,6 +349,7 @@ export async function continueLocalApplication(
     } else {
       process.env['HEYHEY_WEB_ORIGIN'] = originalWebOrigin;
     }
+    restoreEnvironment(LOCAL_APPLICATION_VARIABLE, originalLocalApplication);
     restoreEnvironment('HEYHEY_CONTROLLER_ORIGIN', originalControllerOrigin);
     restoreEnvironment('HEYHEY_CONTROLLER_RP_ID', originalControllerRpId);
   }

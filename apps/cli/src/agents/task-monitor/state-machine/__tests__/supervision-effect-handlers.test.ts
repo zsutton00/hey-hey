@@ -28,6 +28,7 @@ import { PlatformAuthContext } from '../../../../server/platform-auth-context';
 import { MonitorProjectContext } from '../../../../server/monitors/project-context';
 import { AgentSessionReader } from '../../../../server/monitors/agent-session-reader';
 import { RunStore } from '../../../../run-store/run-store';
+import { createTestRun } from '../../../../run/run.test-support';
 import { TaskMonitorManagedTurnRuntime } from '../../../../server/task-monitor-managed-turn-runtime';
 import {
   TaskMonitorStartRuntime,
@@ -100,6 +101,7 @@ const dependencies = (
   coordinatorRunner: Object.create(
     TaskMonitorCoordinatorRunner.prototype,
   ) as TaskMonitorCoordinatorRunner,
+  runRegistry: { list: () => [] } as never,
   logger: NOOP_LOGGER,
 });
 
@@ -164,7 +166,7 @@ describe('Task Monitor settled-Run evaluation', () => {
     overrides: Partial<
       Pick<
         TaskMonitorSettledRunEvaluationEffectHandlerDependencies,
-        'authContext' | 'agentSessionReader' | 'agentService'
+        'authContext' | 'agentSessionReader' | 'agentService' | 'runRegistry'
       >
     > & {
       kind?: WorkItemTypeMonitorKind;
@@ -254,13 +256,20 @@ describe('Task Monitor settled-Run evaluation', () => {
         source: TaskMonitorStartMonitor,
         taskId: string,
         reason: string,
-        status: 'FAILED' | 'SETUP_NEEDED' = 'FAILED',
+        status: 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN' = 'FAILED',
+        step?: string,
       ): Promise<TaskMonitorStartMonitor> => ({
         ...source,
         definition: {
           ...source.definition,
           executionPlan: source.definition.executionPlan.map((node) =>
-            node.taskId === taskId ? { ...node, outcome: { status, reason } } : node,
+            node.taskId === taskId
+              ? {
+                  ...node,
+                  outcome:
+                    status === 'NOT_RUN' && step ? { status, reason, step } : { status, reason },
+                }
+              : node,
           ),
         },
       }),
@@ -490,6 +499,25 @@ describe('Task Monitor settled-Run evaluation', () => {
     });
   });
 
+  it("shows the selected session's Tests card when it accepts the work", async () => {
+    const codingRun = createTestRun();
+    codingRun.session.contextMetadata = {
+      ...codingRun.session.contextMetadata,
+      agentSessionId: effect.agentSessionId,
+    };
+    const showAtAcceptance = vi
+      .spyOn(codingRun.requirementTests.card, 'showAtAcceptance')
+      .mockResolvedValue(undefined);
+    const { apply } = await decisionHarness(
+      TaskMonitorReviewMode.AgentDecides,
+      { action: 'ACCEPT_TASK', rationale: 'The current Task is complete.' },
+      { runRegistry: { list: () => [createTestRun(), codingRun] } as never },
+    );
+
+    await expect(apply(effect, execution)).resolves.toMatchObject({ status: 'succeeded' });
+    expect(showAtAcceptance).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects required-Review acceptance before canonical owner mutations', async () => {
     const { apply, fetchImpl, completeMonitor, createOutOfBand } = await decisionHarness(
       TaskMonitorReviewMode.RequireReview,
@@ -682,6 +710,18 @@ describe('Task Monitor settled-Run evaluation', () => {
         status: 'SETUP_NEEDED',
       },
       {
+        case: 'a not-run result',
+        nodeResults: [
+          turnResult({
+            ...nodeResultPayload(settledNode, 'NOT_RUN', "The payments app isn't running."),
+            step: 'Run `pnpm dev:payments`.',
+          }),
+        ],
+        reason: "The payments app isn't running.",
+        status: 'NOT_RUN',
+        step: 'Run `pnpm dev:payments`.',
+      },
+      {
         case: 'a result for another node',
         nodeResults: [turnResult(nodeResultPayload(nextNode, 'ACCEPTED'))],
         reason: `No valid MONITOR_NODE_RESULT report for node ${settledNode}`,
@@ -707,7 +747,7 @@ describe('Task Monitor settled-Run evaluation', () => {
       { case: 'no result', nodeResults: [], reason: 'No valid MONITOR_NODE_RESULT report' },
     ])(
       'records the reason and continues without a coordinator run on $case',
-      async ({ nodeResults, reason, status = 'FAILED' }) => {
+      async ({ nodeResults, reason, status = 'FAILED', step }) => {
         const { handler, runTaskMonitor, completeMonitor, haltMonitor } = await decisionHarness(
           TaskMonitorReviewMode.AgentDecides,
           { action: 'WAIT', rationale: 'unused' },
@@ -721,7 +761,11 @@ describe('Task Monitor settled-Run evaluation', () => {
             executionPlan: [
               expect.objectContaining({
                 taskId: settledNode,
-                outcome: { status, reason: expect.stringContaining(reason) },
+                outcome: {
+                  status,
+                  reason: expect.stringContaining(reason),
+                  ...(step ? { step } : {}),
+                },
               }),
             ],
           },

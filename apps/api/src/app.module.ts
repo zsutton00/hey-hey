@@ -27,6 +27,7 @@ import {
 } from './auth/guards/api-key-throttler.guard';
 import { FlexibleAuthGuard } from './auth/guards/flexible-auth.guard';
 import { ScopePathParamsGuard } from './auth/guards/scope-path-params.guard';
+import { ProjectRoleGuard } from './auth/guards/project-role.guard';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { CustomLoggerService } from './common/logger/logger.service';
 import { ContextModule } from './context/context.module';
@@ -402,6 +403,11 @@ import { isLocalApplication } from './deployment-environment';
     {
       provide: APP_GUARD,
       useClass: ScopePathParamsGuard,
+    },
+    // Must follow ScopePathParamsGuard: it looks the project in the address up.
+    {
+      provide: APP_GUARD,
+      useExisting: ProjectRoleGuard,
     },
     ...(isGlobalRateLimitingEnabled()
       ? [

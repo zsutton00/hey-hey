@@ -14,6 +14,7 @@ import { useRetryProjectReportRequest } from "../../data/hooks/useCreateProjectR
 import { useReport } from "../../data/hooks/useReport";
 import { WebPathService } from "../../services/webPathService";
 import { Link as RouterLink } from "react-router-dom";
+import { useProjectAccess } from "../ProjectAccess";
 
 const PAGE_SIZE = 20;
 
@@ -56,6 +57,7 @@ export function ProjectReportHistory({
   onOffsetChange,
   onCreate,
 }: ProjectReportHistoryProps) {
+  const { startAgentSessions } = useProjectAccess();
   const history = useProjectReportHistory(
     organizationId,
     projectId,
@@ -82,13 +84,15 @@ export function ProjectReportHistory({
     <Stack spacing={2} data-testid="project-report-history-page">
       <Stack direction="row" justifyContent="space-between" alignItems="center">
         <Typography variant="h4">Reports</Typography>
-        <Button
-          variant="contained"
-          data-testid="project-report-history-create"
-          onClick={onCreate}
-        >
-          Create report
-        </Button>
+        {startAgentSessions && (
+          <Button
+            variant="contained"
+            data-testid="project-report-history-create"
+            onClick={onCreate}
+          >
+            Create report
+          </Button>
+        )}
       </Stack>
       {history.error ? (
         <Alert
@@ -102,7 +106,9 @@ export function ProjectReportHistory({
       ) : entries.length === 0 ? (
         <Stack spacing={1}>
           <Typography>No reports yet.</Typography>
-          <Button onClick={onCreate}>Create report</Button>
+          {startAgentSessions && (
+            <Button onClick={onCreate}>Create report</Button>
+          )}
         </Stack>
       ) : (
         <List>
@@ -146,19 +152,20 @@ export function ProjectReportHistory({
                         {entry.latestAttempt.failure?.message ??
                           "Report generation failed."}
                       </Alert>
-                      {entry.latestAttempt.failure?.retryable && (
-                        <Button
-                          disabled={retryMutation.isPending}
-                          onClick={() =>
-                            void handleRetry(
-                              entry.requestId,
-                              entry.latestAttempt.id,
-                            )
-                          }
-                        >
-                          Retry report
-                        </Button>
-                      )}
+                      {startAgentSessions &&
+                        entry.latestAttempt.failure?.retryable && (
+                          <Button
+                            disabled={retryMutation.isPending}
+                            onClick={() =>
+                              void handleRetry(
+                                entry.requestId,
+                                entry.latestAttempt.id,
+                              )
+                            }
+                          >
+                            Retry report
+                          </Button>
+                        )}
                       {retryMutation.isError && (
                         <Alert severity="error">
                           Could not retry report. Try again.

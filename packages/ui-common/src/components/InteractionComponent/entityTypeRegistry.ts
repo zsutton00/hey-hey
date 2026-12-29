@@ -382,6 +382,7 @@ export function buildDefaultMenuContributions(
   entityType: string,
   context: MenuContributionContext,
   override?: EntityTypeConfig,
+  { offerDiscuss = true }: { offerDiscuss?: boolean } = {},
 ): MenuContribution[] {
   const config = resolveEntityTypeConfig(entityType, override);
   if (!config) return [];
@@ -394,9 +395,9 @@ export function buildDefaultMenuContributions(
         : normalizedSubtype.toLowerCase().replace(/_/g, " ")
       : config.displayLabel;
   const label = displayLabel.replace(/\b\w/g, (value) => value.toUpperCase());
-  const discussItem = config.menuItems.find(
-    (item) => item.action === "discuss",
-  );
+  const discussItem = offerDiscuss
+    ? config.menuItems.find((item) => item.action === "discuss")
+    : undefined;
   const contributions: MenuContribution[] = discussItem
     ? [
         {

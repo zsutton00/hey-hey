@@ -34,6 +34,7 @@ import { TaskList } from "@hey-hey/ui-common/components";
 import { useWorkItems, useTasksPageItems } from "@hey-hey/ui-common/data";
 import { useUserIdentity } from "@hey-hey/ui-common/hooks";
 import { contentToSectionInputs } from "@hey-hey/ui-common/utils";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 interface TaskFormData {
   title: string;
   description: string;
@@ -46,6 +47,7 @@ interface TaskFormData {
 }
 
 export const TasksPage: React.FC = () => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { projectId, initiativeId } = useParams<{
@@ -297,14 +299,16 @@ export const TasksPage: React.FC = () => {
                   : "Loading initiative..."}
               </Typography>
             </div>
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => setCreateDialogOpen(true)}
-              size="large"
-            >
-              New {TERMS.Task}
-            </Button>
+            {changeContent && (
+              <Button
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={() => setCreateDialogOpen(true)}
+                size="large"
+              >
+                New {TERMS.Task}
+              </Button>
+            )}
           </Box>
         </Paper>
 
@@ -322,7 +326,11 @@ export const TasksPage: React.FC = () => {
           organizationId={currentOrgId}
           onCreateTask={() => setCreateDialogOpen(true)}
           showCreateButton={true}
-          emptyMessage={`Create your first ${TERMS.task} to get started`}
+          emptyMessage={
+            changeContent
+              ? `Create your first ${TERMS.task} to get started`
+              : undefined
+          }
         />
 
         {/* Create Task Dialog */}

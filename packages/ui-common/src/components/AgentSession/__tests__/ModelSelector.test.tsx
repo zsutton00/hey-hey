@@ -565,6 +565,100 @@ describe("ModelSelector", () => {
     expect(onReasoningEffortChange).toHaveBeenCalledWith("max");
   });
 
+  it.each(["persistent", "zzz-new"])(
+    "offers %s beside the efforts the provider already reported and selects it",
+    async (unseen) => {
+      setCapabilityCatalogForTests([
+        {
+          provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+          models: [
+            {
+              id: "gpt-6-astra",
+              label: "GPT 6 Astra",
+              efforts: ["max", "ultra", unseen],
+            },
+            { id: "gpt-6-luna", label: "GPT 6 Luna", efforts: ["low", "high"] },
+          ],
+        },
+      ]);
+      const onReasoningEffortChange = vi.fn();
+
+      render(
+        <ModelSelector
+          {...buildProps({
+            provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+            model: "gpt-6-astra",
+            reasoningEffort: "max",
+            onReasoningEffortChange,
+          })}
+        />,
+      );
+
+      const user = await openSelect("model-selector-effort-select");
+      for (const effort of ["max", "ultra", unseen]) {
+        expect(
+          screen.getByTestId(`model-selector-effort-option-${effort}`),
+        ).toBeInTheDocument();
+      }
+      await user.click(
+        screen.getByTestId(`model-selector-effort-option-${unseen}`),
+      );
+
+      expect(onReasoningEffortChange).toHaveBeenCalledTimes(1);
+      expect(onReasoningEffortChange.mock.calls[0]?.[0].target.value).toBe(
+        unseen,
+      );
+    },
+  );
+
+  it("shows a readable label for an effort it has no name for", () => {
+    render(
+      <ModelSelector
+        {...buildProps({
+          provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+          model: "gpt-6-astra",
+          reasoningEffort: "persistent",
+        })}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("model-selector-effort-select"),
+    ).toHaveTextContent("Persistent");
+  });
+
+  it("offers only the new model's efforts after switching away from one that had an unseen effort", async () => {
+    const onReasoningEffortChange = vi.fn();
+    const { rerender } = render(
+      <ModelSelector
+        {...buildProps({
+          provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+          model: "gpt-6-astra",
+          reasoningEffort: "persistent",
+          onReasoningEffortChange,
+        })}
+      />,
+    );
+    rerender(
+      <ModelSelector
+        {...buildProps({
+          provider: ConversationStartRunRequestDtoProviderEnum.Codex,
+          model: "gpt-5.6-terra",
+          reasoningEffort: "high",
+          onReasoningEffortChange,
+        })}
+      />,
+    );
+
+    await openSelect("model-selector-effort-select");
+    expect(
+      screen.queryByTestId("model-selector-effort-option-persistent"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("model-selector-effort-option-max"),
+    ).toBeInTheDocument();
+  });
+
   it("preserves max effort when switching from Sonnet to Haiku 5.5", async () => {
     const onReasoningEffortChange = vi.fn();
     const onModelChange = vi.fn();

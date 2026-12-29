@@ -119,6 +119,7 @@ describe('permission end-to-end', () => {
       'perm-1',
       'oob-msg-1',
       expect.objectContaining({ type: 'QUESTIONS' }),
+      { endsWithProcess: false },
     );
     expect(poster.createOutOfBand).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -162,6 +163,7 @@ describe('permission end-to-end', () => {
       'perm-1',
       'oob-msg-1',
       expect.objectContaining({ type: 'QUESTIONS' }),
+      { endsWithProcess: false },
     );
     expect(deps.logger.warn).toHaveBeenCalledWith(
       'local.handler.permission.task_monitor_not_admissible',
@@ -265,6 +267,7 @@ describe('permission end-to-end', () => {
       'perm-1',
       'oob-msg-1',
       expect.objectContaining({ type: 'QUESTIONS' }),
+      { endsWithProcess: false },
     );
   });
 

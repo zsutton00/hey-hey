@@ -30,10 +30,15 @@ const taskProposal = {
   targetEntityId: '30000000-0000-4000-8000-000000000006',
 } as unknown as StampedCreateProposalDto;
 
+/** A project MEMBER: may propose, may not manage work-item types. */
 const denied = () =>
-  jest
-    .fn()
-    .mockRejectedValue(new ForbiddenException('Insufficient permissions'));
+  jest.fn(async (_projectId: string, _userId: string, capability: string) => {
+    if (capability === 'manageWorkItemTypes') {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+  });
+
+const TYPE_GATE = [PROJECT_ID, USER_ID, 'manageWorkItemTypes'] as const;
 
 describe('work-item type proposal authoring role gate', () => {
   describe('ProposalService', () => {
@@ -85,7 +90,7 @@ describe('work-item type proposal authoring role gate', () => {
         service.create(ORGANIZATION_ID, PROJECT_ID, USER_ID, taskProposal),
       ).rejects.toBeInstanceOf(NotFoundException);
 
-      expect(assertProjectRole).not.toHaveBeenCalled();
+      expect(assertProjectRole).not.toHaveBeenCalledWith(...TYPE_GATE);
     });
 
     describe('update', () => {
@@ -188,7 +193,7 @@ describe('work-item type proposal authoring role gate', () => {
           edit(service, { updates: { key: 'MARKETING' } }),
         ).rejects.toBeInstanceOf(BadRequestException);
 
-        expect(assertProjectRole).toHaveBeenCalledTimes(1);
+        expect(assertProjectRole).toHaveBeenCalledWith(...TYPE_GATE);
       });
 
       it('does not apply the role gate to edits of non-type drafts', async () => {
@@ -199,7 +204,7 @@ describe('work-item type proposal authoring role gate', () => {
           edit(service, { updates: { name: 'Renamed' } }),
         ).rejects.toBeInstanceOf(BadRequestException);
 
-        expect(assertProjectRole).not.toHaveBeenCalled();
+        expect(assertProjectRole).not.toHaveBeenCalledWith(...TYPE_GATE);
       });
     });
   });
@@ -278,7 +283,7 @@ describe('work-item type proposal authoring role gate', () => {
         } as never),
       ).rejects.toBeInstanceOf(NotFoundException);
 
-      expect(assertProjectRole).not.toHaveBeenCalled();
+      expect(assertProjectRole).not.toHaveBeenCalledWith(...TYPE_GATE);
     });
   });
 });

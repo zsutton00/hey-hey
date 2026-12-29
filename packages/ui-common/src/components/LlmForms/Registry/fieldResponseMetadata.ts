@@ -17,6 +17,7 @@ const DISPLAY_ONLY_TYPES = new Set([
   "coding_plan_context",
   "coding_plan_version",
   "coding_plan_discrepancy",
+  "tests_card",
 ]);
 
 const CONTRIBUTION_FIELD_TYPES = new Set(["implementation_readiness"]);
@@ -157,6 +158,7 @@ const ALWAYS_VISIBLE_TYPES = new Set([
   "session_monitor",
   "agent_request_permission",
   "requirement_test_setup",
+  "tests_card",
   "agent_request_service_scope",
   "agent_request_worktree_attach",
   "agent_request_review_file_scope",

@@ -24,6 +24,7 @@ import {
 } from "../SuggestedContent/DiffRenderer";
 import { MentionBadgeInner } from "../SmarterTextAreaCard/MentionBadge";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { RequirementTestsNotWanted } from "./RequirementTestsNotWanted";
 
 export interface StructuredRequirementsViewProps {
   requirements: readonly FeatureRequirementRecord[];
@@ -269,6 +270,9 @@ const renderRequirement = (
       onShowAllFulfilledBy={onShowAllFulfilledBy}
       citationDiffTones={itemCitationDiffTones?.get(item.id)}
     />
+    {item.requirement.testsNotWanted ? (
+      <RequirementTestsNotWanted choice={item.requirement.testsNotWanted} />
+    ) : null}
   </Box>
 );
 

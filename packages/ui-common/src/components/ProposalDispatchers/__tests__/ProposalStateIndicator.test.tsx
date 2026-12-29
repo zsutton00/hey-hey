@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ProjectRole,
   ProposalAction,
   ProposalOutOfDateStatus,
   ProposalStatus,
@@ -19,6 +20,8 @@ import {
 } from "../ProposalStateIndicator";
 import { ProposalPresentationContext } from "../ProposalPresentationContext";
 import type { ApprovalProgress } from "../../../permissions";
+import { projectCapabilitiesForRole } from "../../../hooks/auth/useProjectCapabilities";
+import { ProjectAccessContext } from "../../ProjectAccess/ProjectAccessContext";
 
 const renderIndicator = (
   action: ProposalAction,
@@ -71,6 +74,18 @@ describe("read-only proposal presentations", () => {
     expect(onApply).not.toHaveBeenCalled();
   });
 
+  it("keeps Reject available after an approval that failed", () => {
+    render(
+      <ProposalStateIndicator
+        status={{ state: "failed", undecided: true, error: "Unavailable" }}
+        action={ProposalAction.Update}
+        onApply={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
   it("retains approval failure evidence without a retry decision", () => {
     render(
       <ProposalPresentationContext.Provider value="read-only">
@@ -105,6 +120,38 @@ describe("read-only proposal presentations", () => {
     expect(screen.getByText("Rejection failed")).toBeVisible();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(onReject).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("approval by project role", () => {
+  it.each([
+    [ProjectRole.Viewer, 0],
+    [ProjectRole.Member, 1],
+  ])("shows a %s the progress and %i decision of each kind", (role, count) => {
+    render(
+      <ProjectAccessContext.Provider value={projectCapabilitiesForRole(role)}>
+        <ProposalStateIndicator
+          status={{ state: "pending" }}
+          action={ProposalAction.Create}
+          onApply={vi.fn()}
+          onReject={vi.fn()}
+          approvalProgress={{
+            requiredApprovals: 2,
+            approvalCount: 1,
+            isMultiApproval: true,
+            isMet: false,
+          }}
+        />
+      </ProjectAccessContext.Provider>,
+    );
+
+    expect(screen.getByTestId("proposal-approval-progress")).toBeVisible();
+    expect(
+      screen.queryAllByRole("button", { name: "Add approval" }),
+    ).toHaveLength(count);
+    expect(screen.queryAllByRole("button", { name: "Reject" })).toHaveLength(
+      count,
+    );
   });
 });
 

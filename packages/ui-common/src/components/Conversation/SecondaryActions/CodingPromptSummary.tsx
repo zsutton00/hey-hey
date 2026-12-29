@@ -1,6 +1,7 @@
 import { Alert, Box, Button, Typography } from "@mui/material";
 import React from "react";
 import type { SecondaryActionConfigWithHandler } from "../../LlmForms/Registry/types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 interface CodingPromptSummaryProps {
   action: SecondaryActionConfigWithHandler & {
@@ -19,6 +20,7 @@ export const CodingPromptSummary: React.FC<CodingPromptSummaryProps> = ({
   action,
   onAccept,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { label, payload } = action;
 
   const finalInstruction =
@@ -61,16 +63,18 @@ export const CodingPromptSummary: React.FC<CodingPromptSummaryProps> = ({
       <Typography variant="body2" sx={{ mt: 1 }}>
         {finalInstruction}
       </Typography>
-      <Box sx={{ display: "flex", gap: 1, mt: 1, flexWrap: "wrap" }}>
-        <Button
-          variant="contained"
-          size="small"
-          onClick={onAccept}
-          data-testid="coding-prompt-accept-button"
-        >
-          Accept Prompt
-        </Button>
-      </Box>
+      {startAgentSessions && (
+        <Box sx={{ display: "flex", gap: 1, mt: 1, flexWrap: "wrap" }}>
+          <Button
+            variant="contained"
+            size="small"
+            onClick={onAccept}
+            data-testid="coding-prompt-accept-button"
+          >
+            Accept Prompt
+          </Button>
+        </Box>
+      )}
     </Alert>
   );
 };

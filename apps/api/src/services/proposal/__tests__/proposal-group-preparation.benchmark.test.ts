@@ -243,7 +243,12 @@ run('proposal group preparation PostgreSQL benchmark', () => {
             });
           }
           // Real admission/persistence regression checks, outside measurement.
-          const group = await service.start(organizationId, projectId, {});
+          const group = await service.start(
+            organizationId,
+            projectId,
+            userId,
+            {},
+          );
           const beforeCount = await tx.proposal.count({ where: { projectId } });
           await expect(
             service.addMembers(

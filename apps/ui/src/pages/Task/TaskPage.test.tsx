@@ -3,12 +3,14 @@ import { legacyStatuses } from "../../../../../packages/ui-common/src/test/fixtu
 import { HostedModalFixture } from "../../test/HostedModalFixture";
 import { ModalRestoreControls } from "@hey-hey/ui-common/components/Modals";
 import { PreviewModal } from "../../components/PreviewModal";
+import { ProjectAccessProvider } from "@hey-hey/ui-common/components/ProjectAccess";
 import type {
   TaskResponseDto,
   WorkItemTypeDefinitionDto,
   WorkItemTypeSummaryDto,
 } from "@hey-hey/contracts/api";
 import {
+  ProjectRole,
   TaskPriority,
   TargetEntityType,
   WorkItemTypeRole,
@@ -91,6 +93,18 @@ const { mockCreateCanonicalPageDescriptor } = vi.hoisted(() => ({
     }),
   ),
 }));
+
+// The project read the role comes from; only the role tests mount its provider.
+let mockProjectRole: ProjectRole | null = null;
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useProject",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useProject: () => ({
+      data: mockProjectRole && { currentUserRole: mockProjectRole },
+    }),
+  }),
+);
 
 vi.mock("@hey-hey/ui-common", () => ({
   createNavigationLineageEntry: (entityType: string, entityId: string) => ({
@@ -191,6 +205,7 @@ vi.mock("@hey-hey/ui-common/components", () => ({
     mockWorkItemMetadata(props);
     return <div data-testid="work-item-metadata" />;
   },
+  MockupTestsNotWanted: () => null,
   MockupUxFlows: ({ mockupId }: { mockupId: string }) => (
     <div data-testid="mockup-ux-flows" data-mockup-id={mockupId} />
   ),
@@ -1763,5 +1778,72 @@ describe("TaskPage dynamic children tabs", () => {
         },
       }),
     );
+  });
+});
+
+describe("TaskPage by project role", () => {
+  const taskPath = "/projects/project-1/initiatives/initiative-1/tasks/task-1";
+  const pageAs = (entry: string) => (
+    <MemoryRouter initialEntries={[entry]}>
+      <ProjectAccessProvider organizationId="org-1" projectId="project-1">
+        <TaskPage
+          organizationId="org-1"
+          projectId="project-1"
+          initiativeId="initiative-1"
+          taskId="task-1"
+        />
+      </ProjectAccessProvider>
+    </MemoryRouter>
+  );
+  const offersEdit = () =>
+    mockCapsuleAction.mock.calls.some(([props]) => props.id === "edit-task");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockActiveTab = "task";
+    mockActiveType = null;
+    mockIsPlatformAdmin = false;
+    mockHierarchyTask = createTask();
+    mockWorkItemTask = createTask();
+    mockWorkItemTypeDefinition = createDefinition();
+    mockWorkItemTypes = [
+      asSummary(createDefinition({ allowedParentTypes: ["STANDARD"] })),
+    ];
+    mockWorkItemTypesFetched = true;
+  });
+
+  it.each([
+    [ProjectRole.Viewer, false],
+    [ProjectRole.Member, true],
+  ])("lets a %s read the task; can change it: %s", (role, canChange) => {
+    mockProjectRole = role;
+    const { unmount } = render(pageAs(taskPath));
+    expect(screen.getByTestId("work-item-read-view")).toBeInTheDocument();
+    expect(offersEdit()).toBe(canChange);
+    unmount();
+
+    mockActiveTab = "children:STANDARD";
+    render(pageAs(taskPath));
+    expect(mockEntityGrid).toHaveBeenLastCalledWith(
+      expect.objectContaining({ showCreateButton: canChange }),
+    );
+  });
+
+  it("opens an editing link for reading as a VIEWER", () => {
+    mockProjectRole = ProjectRole.Viewer;
+    render(pageAs(`${taskPath}?editing=true`));
+
+    expect(screen.getByTestId("work-item-read-view")).toBeInTheDocument();
+    expect(mockWorkItemEditor).not.toHaveBeenCalled();
+  });
+
+  it("opens an editing link in the editor once a MEMBER's role has loaded", () => {
+    mockProjectRole = null;
+    const page = render(pageAs(`${taskPath}?editing=true`));
+    expect(mockWorkItemEditor).not.toHaveBeenCalled();
+
+    mockProjectRole = ProjectRole.Member;
+    page.rerender(pageAs(`${taskPath}?editing=true`));
+    expect(screen.getByTestId("work-item-editor-done")).toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 import { useModalState } from "../Modals/useModalState";
+import { isReasoningEffortId } from "./reasoningEffort";
 import { ModalWorkOwner } from "../Modals/ModalWorkOwner";
 import type { RunAttachmentReference } from "../../api";
 import AccountTreeIcon from "@mui/icons-material/AccountTree";
@@ -88,6 +89,7 @@ import { requestSessionMessageInteraction } from "./operations/AgentOperationPro
 import { useAutoAdvanceFeatureSyncIterate } from "./useAutoAdvanceFeatureSyncIterate";
 import { CODE_REVIEW_SURFACE_ID } from "./surfaceSelectionMemory";
 import type { UnavailableOutcome } from "./codingSessionFeedback";
+import { useProjectAccess } from "../ProjectAccess";
 
 type CodingSessionStickyTop =
   | number
@@ -183,6 +185,8 @@ interface CodingSessionProps {
    * Omit for single-machine setups.
    */
   machineId?: string;
+  /** The approved proposal this session is started from, which then links to it. */
+  sourceProposalId?: string;
   /**
    * Launch kickoff carried over from the wizard's Submit Prompt click in
    * step 3. A string (possibly empty) means the parent is asking us to
@@ -263,6 +267,7 @@ const CodingSessionActive = memo(
     reasoningEffort,
     fastMode,
     machineId,
+    sourceProposalId,
     launch,
     conversationId,
     nodeDecisionWorkflowName,
@@ -273,6 +278,25 @@ const CodingSessionActive = memo(
     scrollPolicy,
     taskContextStickyTop = 0,
   }: CodingSessionActiveProps) => {
+    // State, not a ref: the conversation still measures the card while leaving.
+    const [taskContextCard, setTaskContextCard] = useState<HTMLElement | null>(
+      null,
+    );
+    const conversationScrollPolicy = useMemo<
+      ConversationScrollPolicy | undefined
+    >(
+      () =>
+        scrollPolicy?.mode === "owned"
+          ? {
+              ...scrollPolicy,
+              coveredTop: () =>
+                (scrollPolicy.coveredTop?.() ?? 0) +
+                (taskContextCard?.offsetHeight ?? 0),
+            }
+          : scrollPolicy,
+      [scrollPolicy, taskContextCard],
+    );
+    const { startAgentSessions } = useProjectAccess();
     const agentSessionId = agentSession.id;
     const latestProviderSessionId = useLatestProviderSessionId(
       organizationId,
@@ -496,16 +520,7 @@ const CodingSessionActive = memo(
       codingSessionConfig?.version === "v2" ? codingSessionConfig : undefined;
     const effortFromConfig = ((): ReasoningEffort | undefined => {
       const e = codingSessionConfig?.effort;
-      if (
-        e === "low" ||
-        e === "medium" ||
-        e === "high" ||
-        e === "xhigh" ||
-        e === "max"
-      ) {
-        return e;
-      }
-      return undefined;
+      return isReasoningEffortId(e) ? e : undefined;
     })();
     const effectiveModel = codingSessionConfig?.model ?? localModel;
     const effectiveReasoningEffort = effortFromConfig ?? localReasoningEffort;
@@ -618,6 +633,7 @@ const CodingSessionActive = memo(
         : {}),
       deferInitialDispatch: true,
       ...(machineId ? { machineId } : {}),
+      ...(sourceProposalId ? { sourceProposalId } : {}),
       ...(launchWorktree ? { worktree: launchWorktree } : {}),
       ...(configV2?.servicePlaceChoices?.length
         ? { servicePlaceChoices: configV2.servicePlaceChoices }
@@ -941,6 +957,7 @@ const CodingSessionActive = memo(
             <LocalRuntimeUnavailableAlert error={combinedError} />
             {taskData ? (
               <Box
+                ref={setTaskContextCard}
                 data-testid="coding-session-task-context"
                 sx={{
                   position: "sticky",
@@ -981,7 +998,7 @@ const CodingSessionActive = memo(
                 planId={launchPlanId ?? undefined}
                 stepId={launchStepId ?? undefined}
                 hideComposer
-                scrollPolicy={scrollPolicy}
+                scrollPolicy={conversationScrollPolicy}
                 agentSessionMetadata={sessionMetadata}
                 attachedAgent={attachedAgent}
               />
@@ -994,7 +1011,7 @@ const CodingSessionActive = memo(
           <SessionErrorAlert
             error={combinedError}
             errorCode={lifecycle.errorCode}
-            onRetry={retryInitialPrompt}
+            onRetry={startAgentSessions ? retryInitialPrompt : undefined}
             failureIdentity={`${
               lifecycle.errorCode ?? "SESSION_ERROR"
             }:${combinedError}`}
@@ -1041,6 +1058,7 @@ const CodingSessionActive = memo(
         >
           {taskData ? (
             <Box
+              ref={setTaskContextCard}
               data-testid="coding-session-task-context"
               sx={{
                 position: "sticky",
@@ -1060,19 +1078,21 @@ const CodingSessionActive = memo(
             </Box>
           ) : null}
 
-          <CapsuleAction
-            behavior="click"
-            id="review"
-            disabled={!interactionAccess.isDeviceEnabled && !reviewFeedback}
-            label="Review"
-            icon={CodeReviewIcon}
-            onClick={handleReview}
-            feedback={reviewFeedback}
-            inProgress={requestingCodeReview}
-            actionGroup="page"
-            tier="page"
-            order={20}
-          />
+          {startAgentSessions && (
+            <CapsuleAction
+              behavior="click"
+              id="review"
+              disabled={!interactionAccess.isDeviceEnabled && !reviewFeedback}
+              label="Review"
+              icon={CodeReviewIcon}
+              onClick={handleReview}
+              feedback={reviewFeedback}
+              inProgress={requestingCodeReview}
+              actionGroup="page"
+              tier="page"
+              order={20}
+            />
+          )}
           <CommitCapsuleAction
             runId={runId}
             providerRunId={providerRunId}
@@ -1164,7 +1184,7 @@ const CodingSessionActive = memo(
               onStopRun={lifecycle.stopRun}
               stoppingRun={lifecycle.stoppingRun}
               onProposalsAccepted={handleProposalsAccepted}
-              scrollPolicy={scrollPolicy}
+              scrollPolicy={conversationScrollPolicy}
               agentSessionMetadata={sessionMetadata}
               fileReferenceScope={
                 taskData

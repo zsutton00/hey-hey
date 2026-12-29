@@ -34,6 +34,7 @@ import { useSurfaceCatalogNotice } from "./useSurfaceCatalogNotice";
 import { useSurfaceSelection } from "./useSurfaceSelection";
 import { useCliRequired } from "./runtime/hooks/useCliRequired";
 import { useAgentSessionInteractionAccess } from "./operations/useAgentSessionInteractionAccess";
+import { useProjectAccess } from "../ProjectAccess";
 
 // Stable per-surface id for the provider/model/effort triple. No picker UI on
 // this surface, so the selection silently defaults from the catalog of the CLI on
@@ -66,6 +67,7 @@ const FeatureTreeConversationActive: React.FC<
   onCreateNewConversation,
   scrollable,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const launch = useLaunchRunOrchestration({
     organizationId,
     apiClient,
@@ -292,7 +294,7 @@ const FeatureTreeConversationActive: React.FC<
     );
   }
 
-  if (catalogNotice) {
+  if (catalogNotice && startAgentSessions) {
     return <>{catalogNotice}</>;
   }
 
@@ -309,7 +311,7 @@ const FeatureTreeConversationActive: React.FC<
     );
   }
 
-  if (!lifecycle.runId) {
+  if (!lifecycle.runId && startAgentSessions) {
     return <LoadingPanel />;
   }
 

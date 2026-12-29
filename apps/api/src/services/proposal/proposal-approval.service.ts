@@ -1,4 +1,5 @@
 import { reconciliationPatch } from './proposal-reconciliation-content';
+import { storedImageContent } from '../tasks/image-section-content.validator';
 import { isEqual } from 'lodash';
 import { readProjectReadyCandidates } from './project-ready-futures';
 import {
@@ -125,6 +126,10 @@ import {
   WorkItemTypeRegistryService,
   writtenAgentSettableStatuses,
 } from 'src/services/tasks/work-item-type-registry.service';
+import {
+  readTestsNotWantedPerson,
+  stampTestsNotWanted,
+} from 'src/services/tasks/requirement-tests-not-wanted';
 import {
   collectWorkItemMentionContent,
   type WorkItemMentionSectionRow,
@@ -695,6 +700,11 @@ export class ProposalApprovalService {
     userId: UserId,
     request: FutureApplyRequest,
   ): Promise<FutureApplyResponse> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      userId,
+      'changeProjectContent',
+    );
     const selected = await this.prisma.db.$transaction((tx) =>
       readFutureRevision(
         tx,
@@ -1250,6 +1260,11 @@ export class ProposalApprovalService {
     acknowledgeOutOfDate = false,
     reviewedReconciliationRevisionId?: string,
   ): Promise<ApprovalResult> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      userId,
+      'approveProposals',
+    );
     const projectPolicy =
       await this.projectApprovalPolicyService.resolve(projectId);
     const grouped = this.proposalGroupDecisionService
@@ -2481,7 +2496,8 @@ export class ProposalApprovalService {
           for (const section of sections as Array<Record<string, unknown>>) {
             if (
               typeof section.key !== 'string' ||
-              storedSections.get(section.key) !== section.content
+              storedSections.get(section.key) !==
+                storedImageContent(section.content)
             ) {
               mismatches.push(`sections.${String(section.key)}`);
             }
@@ -3232,6 +3248,13 @@ export class ProposalApprovalService {
       return [];
     }
     const nextContent = task.sections[0]?.materializedMarkdown ?? undefined;
+    await this.recordTestsNotWanted(
+      tx,
+      proposal,
+      resultingEntityId,
+      prior,
+      nextContent,
+    );
     let diff: RequirementCitationEdgeDiff;
     try {
       diff = diffRequirementCitationEdges(
@@ -3266,6 +3289,37 @@ export class ProposalApprovalService {
       deletes: diff.deletes.length,
     });
     return diff.deletes.map((edge) => edge.id);
+  }
+
+  /** Write who decided, and when, into the Feature's Tests-not-wanted choices. */
+  private async recordTestsNotWanted(
+    tx: AnyTransactionClient,
+    proposal: Proposal,
+    featureId: string,
+    prior: PriorRequirementCitations,
+    nextContent: string | undefined,
+  ): Promise<void> {
+    const stamped = await stampTestsNotWanted({
+      prior: prior.priorContent,
+      next: nextContent,
+      recordedAt: new Date(),
+      readPerson: () =>
+        readTestsNotWantedPerson(tx, {
+          id: proposal.id,
+          requestorId: proposal.requestorId,
+          source: deriveProposalSourceContext(proposal).source,
+        }),
+    });
+    if (stamped === undefined || stamped === nextContent) {
+      return;
+    }
+    await this.taskService.applySectionUpdatesInTransaction(
+      tx as Prisma.TransactionClient,
+      proposal.organizationId as OrganizationId,
+      featureId as TaskId,
+      [{ key: 'requirements', content: stamped }],
+      { changeReason: 'Recorded who decided that Tests are not wanted.' },
+    );
   }
 
   /**
@@ -3378,6 +3432,11 @@ export class ProposalApprovalService {
     userId: UserId,
     reason?: string,
   ): Promise<RejectionResult> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      userId,
+      'approveProposals',
+    );
     const projectPolicy =
       await this.projectApprovalPolicyService.resolve(projectId);
     const grouped = this.proposalGroupDecisionService
@@ -3825,6 +3884,7 @@ export class ProposalApprovalService {
           projectId,
           proposal.targetEntityId,
           options.reservedTargetEntityId,
+          proposal.id,
         );
       default:
         // The CREATE-enactable target types above are now exhaustive, so this
@@ -4261,7 +4321,8 @@ export class ProposalApprovalService {
     organizationId: OrganizationId,
     projectId: ProjectId,
     targetEntityId: string,
-    reservedTargetEntityId?: string,
+    reservedTargetEntityId: string | undefined,
+    proposalId: string,
   ): Promise<EnactResult> {
     const isGroupedReservedCreate =
       reservedTargetEntityId !== undefined &&
@@ -4273,6 +4334,12 @@ export class ProposalApprovalService {
         projectId,
         organizationId,
       });
+      await this.workItemTypeRegistry.assertNotCanonicallyRetiredInTransaction(
+        tx as Prisma.TransactionClient,
+        targetEntityId,
+        projectId,
+        proposalId,
+      );
       const { runPostCommit } =
         await this.workItemTypeLifecycle.restoreInTransaction(
           tx as Prisma.TransactionClient,
@@ -4430,6 +4497,12 @@ export class ProposalApprovalService {
             ],
           };
         }
+        await this.workItemTypeRegistry.assertNotCanonicallyRetiredInTransaction(
+          tx as Prisma.TransactionClient,
+          targetEntityId,
+          projectId,
+          proposal.id,
+        );
         const lifecycleRow =
           await this.workItemTypeLifecycle.resolveInTransaction(
             tx as Prisma.TransactionClient,

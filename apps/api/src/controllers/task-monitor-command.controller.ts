@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -25,6 +26,7 @@ import { readControllerBindingSecret } from '../services/controller-authorizatio
 
 @ApiTags('tasks')
 @ApiBearerAuth()
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/work-items/:monitorId/monitor-commands',
 )

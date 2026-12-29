@@ -490,19 +490,7 @@ const runtimeModelCatalogGetSuccessSchema = z
                   .object({
                     id: z.string().min(1),
                     label: z.string().min(1),
-                    efforts: z.array(
-                      z.enum([
-                        'none',
-                        'minimal',
-                        'low',
-                        'medium',
-                        'high',
-                        'xhigh',
-                        'max',
-                        'ultra',
-                        'default',
-                      ]),
-                    ),
+                    efforts: z.array(z.string().min(1)),
                     serviceTiers: z.array(z.enum(['priority'])).optional(),
                     opencodeModelRef: z
                       .object({

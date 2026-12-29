@@ -4,8 +4,7 @@ import { z } from 'zod';
 export const WORKFLOW_EDGE_PREDICATE_MAX_LENGTH = 200;
 export const WORKFLOW_EDGE_ACTION_LABEL_MAX_LENGTH = 200;
 
-export const WORKFLOW_EDGE_PREDICATE_PATTERN =
-  /^(?=.*[A-Za-z0-9_.:/=()!<>&|+\-])[A-Za-z0-9_ .:/=()!<>&|+\-]+$/;
+export const WORKFLOW_EDGE_PREDICATE_PATTERN = /^.*\S.*$/;
 
 const sourceStepTempIdSchema = z
   .string()
@@ -30,9 +29,12 @@ export const workflowEdgePredicateSchema = z
   .string()
   .min(1)
   .max(WORKFLOW_EDGE_PREDICATE_MAX_LENGTH)
-  .regex(WORKFLOW_EDGE_PREDICATE_PATTERN)
+  .regex(WORKFLOW_EDGE_PREDICATE_PATTERN, {
+    message:
+      'Branch label must be a single line of text and must not be blank.',
+  })
   .describe(
-    'Non-blank CONDITIONAL or LOOP branch label or predicate using the portable workflow predicate character set',
+    'CONDITIONAL or LOOP branch label: one non-blank line of plain text, punctuation included',
   );
 
 export const workflowEdgeActionLabelSchema = z

@@ -13,7 +13,6 @@ import type {
 } from "../../../api";
 import {
   AgentSessionCurrentState,
-  EntityType,
   MessageType,
   SystemMessageDataNoticeSeverityEnum,
   SystemMessageDataTypeEnum,
@@ -42,6 +41,7 @@ import {
 import { SolidAlert } from "../Card/SolidAlert";
 import { SupervisionDecisionMessage } from "./SupervisionDecisionMessage";
 import { TaskMonitorInterventionMessage } from "./TaskMonitorInterventionMessage";
+import { visibleReportAttachments } from "../../Reports/reportConfig";
 import { ReportActions } from "../../shared/ReportActions";
 import {
   FIELD_REGISTRY,
@@ -51,12 +51,9 @@ import {
 } from "../../LlmForms/Registry";
 import { getInterstitialTiming } from "./interstitialTiming";
 import { useRetryConversationOpenTrigger } from "../../../data/hooks";
-import {
-  UncertaintyItem,
-  buildUncertaintyDiscussContext,
-} from "../../Uncertainties";
+import { ConversationUncertainty } from "../../Uncertainties/ConversationUncertainty";
 import { SYSTEM_MESSAGE_MAX_WIDTH } from "./messageMaxWidth";
-import { useModal } from "../../../contexts/ModalContext";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const TERMINAL_CAPACITY_MESSAGE =
   "The provider is temporarily at capacity for the selected model. Please retry.";
@@ -108,7 +105,7 @@ const isSilentCompletion = (message: ConversationMessageType["message"]) =>
   message.data.response === "" &&
   !getNoticeSeverity(message.data) &&
   !message.proposals?.length &&
-  !message.reports?.length;
+  visibleReportAttachments(message.reports).length === 0;
 
 const toUserMessageDisplayText = (
   message: ConversationMessageType["message"],
@@ -158,6 +155,7 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
     renderTimestamp = false,
     "data-testid": dataTestId,
   }) => {
+    const { startAgentSessions } = useProjectAccess();
     // Get context data instead of props
     const {
       project,
@@ -174,7 +172,6 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
       hideAnalysisAction,
       hideProcessingPlaceholder,
     } = useConversationContext();
-    const modal = useModal();
     const retryOpenTrigger = useRetryConversationOpenTrigger({
       onSuccess: handleRetrySuccess,
     });
@@ -355,27 +352,11 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
                     maxWidth: SYSTEM_MESSAGE_MAX_WIDTH,
                   }}
                 >
-                  <UncertaintyItem
-                    category={agentUncertaintyData.category}
-                    severity={agentUncertaintyData.severity}
-                    statement={agentUncertaintyData.statement}
+                  <ConversationUncertainty
+                    uncertainty={agentUncertaintyData}
+                    cardId={conversationMessage.message.id}
+                    sourceMessageId={conversationMessage.message.id}
                     testId="conversation-agent-uncertainty"
-                    onDiscuss={
-                      agentSessionId && modal
-                        ? () =>
-                            modal.openModal({
-                              type: "discuss",
-                              organizationId: project.organizationId,
-                              projectId: project.id,
-                              entityId: agentSessionId,
-                              entityType: EntityType.AgentSession,
-                              contextPreview:
-                                buildUncertaintyDiscussContext(
-                                  agentUncertaintyData,
-                                ),
-                            })
-                        : undefined
-                    }
                   />
                 </Box>
               ) : (
@@ -426,7 +407,8 @@ export const ConversationMessage: React.FC<ConversationMessageProps> = memo(
                 })()
               )}
 
-              {conversationMessage.message.type === MessageType.System &&
+              {startAgentSessions &&
+                conversationMessage.message.type === MessageType.System &&
                 conversationMessage.message.data?.response ===
                   TERMINAL_CAPACITY_MESSAGE && (
                   <Button

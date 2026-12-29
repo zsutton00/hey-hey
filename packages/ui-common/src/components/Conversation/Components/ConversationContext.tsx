@@ -35,6 +35,7 @@ import {
 } from "../../AgentSession/runtime/hooks/useLatestTurnToolCalls";
 import { isInterstitialMessageData } from "../../LlmForms/Registry/InterstitialField";
 import { ToolCallDisplayStateProvider } from "../../LlmForms/Registry/LatestTurnToolCalls";
+import { useProjectAccess } from "../../ProjectAccess";
 import { useWorkflowStatus } from "../../../hooks/useWorkflowStatus";
 import type {
   ConversationMessage,
@@ -64,7 +65,10 @@ import {
   isRoutingMessage,
 } from "../utils";
 import { determineMessageState } from "../utils/messageStateUtils";
-import { placeCodingPlanReviewMessage } from "../utils/codingPlanConversation";
+import {
+  placeCodingPlanReviewMessage,
+  withoutAnsweredDiscrepancies,
+} from "../utils/codingPlanConversation";
 import { applyVisualPreviewPresentationState } from "../utils/visualPreviewPresentation";
 import type { SuggestionDecisionState } from "../hooks/useSuggestionDecisions";
 import type {
@@ -106,6 +110,9 @@ interface ConversationContextValue {
   /** The message awaiting a reply through its form or the composer. */
   responseTargetMessageId: string | undefined;
   initialScrollReady: boolean;
+  /** New messages arrived while the reader was away and are still out of view. */
+  hasNewMessagesBelow: boolean;
+  showNewMessages: () => void;
   hasOlderMessages: boolean;
   isLoadingOlderMessages: boolean;
   olderMessagesError: Error | null;
@@ -381,10 +388,14 @@ const appendMessageTreeToTimeline = (
       isEmptyExternalAgentCompletionMessage(message) ||
       isHiddenQuestionsMessage(message);
 
-    if (!isWorkflowPlumbing) {
+    const shown = isWorkflowPlumbing
+      ? null
+      : withoutAnsweredDiscrepancies(message);
+
+    if (shown) {
       timeline.push({
-        message,
-        state: determineMessageState(message),
+        message: shown,
+        state: determineMessageState(shown),
         canEdit: !hasUserResponse,
       });
     }
@@ -540,7 +551,7 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
   animationType = "minimal",
   renderNestedUserMessages = false,
   scrollPolicy,
-  readOnly = false,
+  readOnly: readOnlyRequested = false,
   hideAnalysisAction = false,
   hideProcessingPlaceholder = false,
   navigate,
@@ -558,6 +569,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
   goalPmConversationLink,
   onFocusComposer,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
+  const readOnly = readOnlyRequested || !startAgentSessions;
   const activeConversation = conversation;
   const activeConversationId = activeConversation?.id;
   const messageQuery = useConversationMessages(
@@ -742,12 +755,20 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       RUNNING_TURN_STATES.includes(agentSessionCurrentState),
   });
 
-  const { handleStepClick, loadOlderMessages, initialScrollReady } =
-    useConversationScrolling({
-      scrollPolicy,
-      conversationTimeline,
-      conversationId: activeConversation?.id ?? null,
-    });
+  // Loaded messages never wait for the queued-inputs read.
+  const messagesReady = messageQuery.isFetched || messages.length > 0;
+  const {
+    handleStepClick,
+    loadOlderMessages,
+    initialScrollReady,
+    hasNewMessagesBelow,
+    showNewMessages,
+  } = useConversationScrolling({
+    scrollPolicy,
+    conversationTimeline,
+    conversationId: activeConversation?.id ?? null,
+    messagesRefreshed: messageQuery.isRefreshed,
+  });
   const loadOlderMessagesPreservingPosition = useCallback(
     () => loadOlderMessages(messageQuery.loadOlder),
     [loadOlderMessages, messageQuery.loadOlder],
@@ -831,10 +852,12 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       return {
         messages,
         messagesError: messageQuery.error,
-        messagesReady: messageQuery.isFetched,
+        messagesReady,
         messagesRefreshed: messageQuery.isRefreshed,
         responseTargetMessageId: targetMessageId,
         initialScrollReady,
+        hasNewMessagesBelow,
+        showNewMessages,
         hasOlderMessages: messageQuery.hasOlder,
         isLoadingOlderMessages: messageQuery.isLoadingOlder,
         olderMessagesError: messageQuery.olderError,
@@ -888,10 +911,12 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
       // Core Data
       messages,
       messagesError: messageQuery.error,
-      messagesReady: messageQuery.isFetched,
+      messagesReady,
       messagesRefreshed: messageQuery.isRefreshed,
       responseTargetMessageId: targetMessageId,
       initialScrollReady,
+      hasNewMessagesBelow,
+      showNewMessages,
       hasOlderMessages: messageQuery.hasOlder,
       isLoadingOlderMessages: messageQuery.isLoadingOlder,
       olderMessagesError: messageQuery.olderError,
@@ -948,7 +973,7 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
     messages,
     responseModel,
     messageQuery.error,
-    messageQuery.isFetched,
+    messagesReady,
     messageQuery.isRefreshed,
     targetMessageId,
     messageQuery.hasOlder,
@@ -976,6 +1001,8 @@ export const ConversationProvider: React.FC<ConversationProviderProps> = ({
     handleStepClick,
     loadOlderMessagesPreservingPosition,
     initialScrollReady,
+    hasNewMessagesBelow,
+    showNewMessages,
     animationType,
     suggestionDecisions,
     readOnly,

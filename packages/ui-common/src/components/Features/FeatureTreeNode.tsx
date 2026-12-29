@@ -9,6 +9,7 @@ import {
 } from "@dnd-kit/core";
 import type { FeatureTreeFeature } from "../../data/hooks/useFeatureTree";
 import { FeatureTagDot } from "./FeatureTagDot";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface FeatureTreeNodeProps {
   feature: FeatureTreeFeature;
@@ -54,6 +55,7 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
   onClearError,
   onReparentDrop,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { active } = useCoreDndContext();
   const activeData = active?.data.current as
     Partial<ReparentDragData> | undefined;
@@ -81,6 +83,7 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
   } = useDraggable({
     id: `feature-tree-drag-${feature.id}`,
     data: dragData,
+    disabled: !changeContent,
   });
 
   const handleDrop = useCallback(
@@ -132,7 +135,7 @@ export const FeatureTreeNode: React.FC<FeatureTreeNodeProps> = ({
       href={href}
       onClick={handleClick}
       onPointerLeave={handlePointerLeave}
-      {...attributes}
+      {...(changeContent ? attributes : undefined)}
       {...listeners}
       sx={{
         width: 220,

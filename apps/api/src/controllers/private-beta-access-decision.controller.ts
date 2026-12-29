@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -32,6 +33,7 @@ import { PrivateBetaAccessRequestDecisionPipe } from '../pipes/private-beta-acce
 
 @ApiTags('Private Beta Access')
 @ApiBearerAuth()
+@NotProjectChange('platformAdmin')
 @Controller('api/v1/admin/private-beta-access-requests')
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class PrivateBetaAccessDecisionController {

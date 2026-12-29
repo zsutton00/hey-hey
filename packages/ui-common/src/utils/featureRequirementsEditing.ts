@@ -121,6 +121,28 @@ export const updateRequirementStatement = (
 ): FeatureRequirementRecord[] =>
   updateRecord(records, id, (record) => ({ ...record, statement }));
 
+/** Marks a requirement as not wanting Tests; the server records who and when. */
+export const markRequirementTestsNotWanted = (
+  records: readonly FeatureRequirementRecord[],
+  id: string,
+  reason: string,
+): FeatureRequirementRecord[] => {
+  const trimmed = reason.trim();
+  return updateRecord(records, id, (record) => ({
+    ...record,
+    testsNotWanted: trimmed ? { reason: trimmed } : {},
+  }));
+};
+
+export const clearRequirementTestsNotWanted = (
+  records: readonly FeatureRequirementRecord[],
+  id: string,
+): FeatureRequirementRecord[] =>
+  updateRecord(records, id, (record) => {
+    const { testsNotWanted: _removed, ...rest } = record;
+    return rest;
+  });
+
 export const deleteRequirement = (
   records: readonly FeatureRequirementRecord[],
   id: string,

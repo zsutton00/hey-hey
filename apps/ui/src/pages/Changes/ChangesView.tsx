@@ -35,6 +35,7 @@ import { ChangeRecordRow } from "./ChangeRecordRow";
 import { RecordedEditModal } from "./RecordedEditModal";
 import { CommitRequestsList } from "./CommitRequestsList";
 import { groupChangeRecords, placeLabel, toChangePlace } from "./changePlaces";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const PAGE_SIZE = 50;
 const CHANGES_TABS = ["records", "commit-requests"] as const;
@@ -46,6 +47,7 @@ export function ChangesView({
   organizationId: string;
   projectId: string;
 }) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const [filters, setFilters] = useQueryStates({
     agentSessionId: parseAsString,
@@ -126,17 +128,19 @@ export function ChangesView({
             {t("changes.subtitle")}
           </Typography>
         </Stack>
-        <Button
-          variant="contained"
-          startIcon={<CommitIcon />}
-          disabled={!modal}
-          onClick={() =>
-            modal?.openModal({ type: "commit", organizationId, projectId })
-          }
-          data-testid="changes-commit-button"
-        >
-          {t("changes.bulkCommit.button")}
-        </Button>
+        {startAgentSessions && (
+          <Button
+            variant="contained"
+            startIcon={<CommitIcon />}
+            disabled={!modal}
+            onClick={() =>
+              modal?.openModal({ type: "commit", organizationId, projectId })
+            }
+            data-testid="changes-commit-button"
+          >
+            {t("changes.bulkCommit.button")}
+          </Button>
+        )}
       </Stack>
       <Tabs
         value={filters.changesTab}

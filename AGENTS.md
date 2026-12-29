@@ -10,6 +10,10 @@ This file is pruned periodically. Add a rule only when its absence has demonstra
 
 Get explicit user approval before adding or tightening any rule that blocks an operation or adds a prerequisite beyond the agreed requirements, including in new features.
 
+## Agents judge; don't invent rules
+
+Hey Hey is an agentic product. Unless the user states a precise rule, don't invent one: no gate, lookup, fallback chain or required link that decides in the agent's place, whether in code, prompts, tool results, requirements or tasks. A word in an existing document is not a rule just because it can be read literally. Give the agent what it needs, let it judge, and have it ask when it can't tell.
+
 ## Commands
 
 - `pnpm bootstrap` installs; `pnpm generate:contracts` regenerates from OpenAPI; `pnpm check` is the repo-wide gate.

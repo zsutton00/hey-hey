@@ -1,3 +1,4 @@
+import { ProjectChange, fromParam } from '../auth/project-operation';
 import {
   isControllerActionInputs,
   messageControllerInputs,
@@ -815,6 +816,7 @@ export class MessageController {
     if (violation) throw new BadRequestException(violation);
   }
 
+  @ProjectChange({ in: [fromParam('message', 'id')] })
   @Patch(':id')
   async updateMessage(
     @CurrentOrganization() organizationId: OrganizationId,
@@ -848,6 +850,7 @@ export class MessageController {
     );
   }
 
+  @ProjectChange({ in: [fromParam('message', 'id')] })
   @Post(':id/prepend')
   async prependMessage(
     @Param('projectId') projectId: ProjectId,
@@ -883,6 +886,7 @@ export class MessageController {
     );
   }
 
+  @ProjectChange({ in: [fromParam('message', 'id')] })
   @Post(':id/retry')
   async retryMessage(
     @CurrentOrganization() organizationId: OrganizationId,

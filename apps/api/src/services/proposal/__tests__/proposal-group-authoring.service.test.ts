@@ -343,7 +343,7 @@ describe('ProposalGroupAuthoringService', () => {
     );
 
     await expect(
-      service.start(ORGANIZATION_ID, PROJECT_ID, {
+      service.start(ORGANIZATION_ID, PROJECT_ID, USER_ID, {
         originatingMessageId: '30000000-0000-4000-8000-000000000099',
       } as any),
     ).resolves.toEqual(snapshot);
@@ -763,7 +763,7 @@ describe('ProposalGroupAuthoringService', () => {
     );
 
     await expect(
-      service.start(ORGANIZATION_ID, PROJECT_ID, {}),
+      service.start(ORGANIZATION_ID, PROJECT_ID, USER_ID, {}),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

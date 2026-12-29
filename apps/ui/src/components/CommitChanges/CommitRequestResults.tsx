@@ -19,6 +19,7 @@ import {
 } from "@hey-hey/ui-common/api";
 import { CommitAgentProgress } from "./CommitAgentProgress";
 import { CommitLeftUncommittedList } from "./CommitLeftUncommittedList";
+import { CommitUnlinkedList } from "./CommitUnlinkedList";
 
 const SHORT_HASH_LENGTH = 8;
 /** The table scrolls inside this height so what follows it stays in view. */
@@ -87,7 +88,11 @@ export function CommitRequestResults({
 
       {request.commits.length === 0 ? (
         <Typography variant="body2" color="text.secondary">
-          {t("changes.commitAgent.noCommitsYet")}
+          {t(
+            request.status === ProjectChangeCommitRequestStatusEnum.Done
+              ? "changes.commitAgent.noCommits"
+              : "changes.commitAgent.noCommitsYet",
+          )}
         </Typography>
       ) : (
         <Box
@@ -165,7 +170,40 @@ export function CommitRequestResults({
         </Box>
       )}
 
+      <CommitUnlinkedList records={request.unlinkedRecords} />
+
       <CommitLeftUncommittedList items={request.leftUncommitted} />
+
+      {request.refusedCommands && request.refusedCommands.length > 0 ? (
+        <Stack
+          spacing={0.75}
+          data-testid="commit-refused-commands"
+          sx={{ maxHeight: 240, overflowY: "auto" }}
+        >
+          <Typography variant="subtitle2">
+            {t("changes.commitAgent.refused.heading")}
+          </Typography>
+          {request.refusedCommands.map((refused, index) => (
+            <Stack
+              key={`${index}:${refused.command}`}
+              data-testid="commit-refused-command"
+            >
+              <Typography
+                component="code"
+                variant="body2"
+                sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
+              >
+                {refused.command}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {t("changes.commitAgent.refused.reason", {
+                  reason: refused.reason,
+                })}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      ) : null}
     </Stack>
   );
 }

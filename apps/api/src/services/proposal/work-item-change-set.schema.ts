@@ -25,6 +25,7 @@ import {
   WorkItemStandardRelationshipCreateOperation,
   WorkItemUpdateOperation,
 } from '@hey-hey/contracts/api/models';
+import { testsNotWantedInputSchema } from '../tasks/feature-requirement-authoring.schemas';
 import type {
   RelationshipDecision,
   RelationshipDecisionOriginal,
@@ -159,6 +160,7 @@ const workItemUpdateOperationSchema = z
     dueDate: z.string().datetime({ offset: true }).nullable().optional(),
     assigneeId: z.string().uuid().nullable().optional(),
     tag: featureTagSchema.optional(),
+    testsNotWanted: testsNotWantedInputSchema.nullable().optional(),
     serviceIds: serviceIdsSchema.optional(),
   })
   .strict();
@@ -278,7 +280,7 @@ const workItemRelationshipUpdateOperationSchema = z
     edgeType: authorableAgentEdgeTypeSchema.optional(),
     category: agentEdgeCategorySchema.optional(),
     direction: agentEdgeDirectionSchema.optional(),
-    predicate: z.string().nullable().optional(),
+    predicate: workflowEdgePredicateSchema.nullable().optional(),
     actionLabel: workflowEdgeActionLabelSchema.nullable().optional(),
     transitionRole: workflowTransitionRoleSchema.nullable().optional(),
     messageOrder: workflowMessageOrderSchema.nullable().optional(),
@@ -424,7 +426,7 @@ const relationshipReplacementSchema = z
     edgeType: authorableAgentEdgeTypeSchema,
     category: agentEdgeCategorySchema.optional(),
     direction: agentEdgeDirectionSchema.optional(),
-    predicate: z.string().nullable().optional(),
+    predicate: workflowEdgePredicateSchema.nullable().optional(),
     actionLabel: workflowEdgeActionLabelSchema.nullable().optional(),
     transitionRole: workflowTransitionRoleSchema.nullable().optional(),
     messageOrder: workflowMessageOrderSchema.nullable().optional(),

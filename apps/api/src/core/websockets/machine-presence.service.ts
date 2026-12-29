@@ -8,6 +8,8 @@ export class MachinePresenceService {
   private readonly logger = new Logger(MachinePresenceService.name);
   private readonly PRESENCE_TTL_SECONDS = 90;
   private readonly BINDINGS_TTL_SECONDS = 120;
+  /** A CLI replays its state as soon as it signs in, so this need not outlive the replay long. */
+  private readonly CONNECTION_TTL_SECONDS = 3600;
 
   constructor(private redisService: RedisService) {}
 
@@ -32,6 +34,25 @@ export class MachinePresenceService {
       client.srem(`machine:user:${userId}`, machineId),
     ]);
     this.logger.verbose('[presence] removed', { machineId, userId });
+  }
+
+  /** The socket the machine last signed in on, shared by every API instance. */
+  async setCurrentConnection(
+    machineId: MachineId,
+    socketId: string,
+  ): Promise<void> {
+    await this.redisService
+      .getClient()
+      .set(
+        `machine:connection:${machineId}`,
+        socketId,
+        'EX',
+        this.CONNECTION_TTL_SECONDS,
+      );
+  }
+
+  async getCurrentConnection(machineId: MachineId): Promise<string | null> {
+    return this.redisService.getClient().get(`machine:connection:${machineId}`);
   }
 
   async setBindings(

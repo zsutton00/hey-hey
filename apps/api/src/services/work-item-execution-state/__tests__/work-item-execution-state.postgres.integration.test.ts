@@ -66,6 +66,11 @@ class FakeRedis {
     this.keys.set(key, value);
   }
 
+  async get(key: string): Promise<unknown> {
+    this.guard();
+    return this.keys.get(key) ?? null;
+  }
+
   async exists(key: string): Promise<number> {
     this.guard();
     return this.keys.has(key) ? 1 : 0;
@@ -299,6 +304,7 @@ describe('Work item execution state with a real database', () => {
       lastActivity: new Date(),
     });
     void presence.setPresence(machineId, userId);
+    void presence.setCurrentConnection(machineId, id);
 
     return { id, disconnect: jest.fn() } as unknown as Socket;
   };
@@ -487,12 +493,70 @@ describe('Work item execution state with a real database', () => {
     const accepted = await retained(scope, workItemId);
     roomEvents.length = 0;
 
+    await report(owner, workItemId, 5, projections.failed);
+    // Delayed reports from the connection the owner has since replaced.
+    connect(owner.userId, owner.machineId);
     await report(owner, workItemId, 5, projections.running);
     await report(owner, workItemId, 2, projections.completed);
 
     expect(await retained(scope, workItemId)).toEqual(accepted);
     expect(roomEvents).toEqual([]);
-    expect(rejectionCodes()).toEqual(['STALE']);
+    expect(rejectionCodes()).toEqual(['NOT_CURRENT_CONNECTION', 'STALE']);
+  });
+
+  it('takes a fuller report of the same revision only from the current connection', async () => {
+    const scope = await seedProject();
+    const owner = await seedOwner(scope);
+    const workItemId = await seedWorkItem(scope);
+    // What a CLI sends a platform that does not list the wait, then what it sends after an upgrade.
+    const older = projections.running;
+    const full: TaskMonitorStateProjection = {
+      ...older,
+      availableActions: [
+        ...older.availableActions,
+        { kind: 'USAGE_LIMIT_CONTINUATION', command: 'RESUME' },
+      ],
+      usageLimitWait: {
+        status: 'WAITING',
+        provider: 'claude',
+        taskId: randomUUID(),
+        agentSessionId: randomUUID(),
+        stoppedAt: '2026-12-21T10:00:00.000Z',
+        continueAt: '2026-12-28T10:00:00.000Z',
+      },
+    };
+    await report(owner, workItemId, 7, older);
+    const reconnected = {
+      ...owner,
+      socket: connect(owner.userId, owner.machineId),
+    };
+    roomEvents.length = 0;
+
+    await expect(
+      report(reconnected, workItemId, 7, full),
+    ).resolves.toMatchObject({ outcome: 'ACCEPTED', revision: 2 });
+    const upgraded = await retained(scope, workItemId);
+    expect(upgraded.state.projection).toEqual(full);
+    expect(roomEvents[0]?.event.executionState).toEqual(upgraded);
+
+    // A true repeat, then the older form arriving late from the first connection.
+    await expect(
+      report(reconnected, workItemId, 7, full),
+    ).resolves.toMatchObject({ outcome: 'DUPLICATE' });
+    await expect(report(owner, workItemId, 7, older)).resolves.toMatchObject({
+      outcome: 'DUPLICATE',
+    });
+    expect(await retained(scope, workItemId)).toEqual(upgraded);
+
+    // Without proof of the current connection the retained state stands.
+    redis.failing = true;
+    await report(reconnected, workItemId, 7, older);
+    redis.failing = false;
+    expect((await retained(scope, workItemId)).state.projection).toEqual(full);
+    expect(rejectionCodes()).toEqual([
+      'NOT_CURRENT_CONNECTION',
+      'CURRENT_CONNECTION_UNREADABLE',
+    ]);
   });
 
   it('lets exactly one of two simultaneous reports become the latest state', async () => {
@@ -636,8 +700,16 @@ describe('Work item execution state with a real database', () => {
     const contenders = Array.from({ length: 6 }, (_, index) =>
       service.observe(
         index % 2 === 0
-          ? { userId: owner.userId, machineId: owner.machineId }
-          : { userId: other.userId, machineId: other.machineId },
+          ? {
+              userId: owner.userId,
+              machineId: owner.machineId,
+              connectionId: owner.socket.id,
+            }
+          : {
+              userId: other.userId,
+              machineId: other.machineId,
+              connectionId: other.socket.id,
+            },
         {
           workItemId,
           machineId: index % 2 === 0 ? owner.machineId : other.machineId,

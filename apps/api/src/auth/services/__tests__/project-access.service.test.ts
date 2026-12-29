@@ -140,27 +140,28 @@ describe('ProjectAccessService', () => {
     });
   });
 
-  it('requires an allowed project role for role-restricted actions', async () => {
-    project.findFirst.mockResolvedValue({ id: 'alice-project' });
-    await access.assertProjectRoles('alice', 'same-org', 'alice-project', [
-      'OWNER',
-      'ARCHITECT',
-    ]);
-    expect(project.findFirst).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        id: 'alice-project',
-        organizationId: 'same-org',
-        deletedAt: null,
-        members: {
-          some: { userId: 'alice', role: { in: ['OWNER', 'ARCHITECT'] } },
-        },
-      }),
-      select: { id: true },
-    });
-
-    project.findFirst.mockResolvedValue(null);
+  it('spans only the projects where the role allows the capability', async () => {
+    project.findMany.mockResolvedValueOnce([{ id: 'contributing' }]);
     await expect(
-      access.assertProjectRoles('bob', 'same-org', 'alice-project', ['OWNER']),
-    ).rejects.toThrow(ForbiddenException);
+      access.projectIdsAllowing('alice', 'same-org', 'changeProjectContent'),
+    ).resolves.toEqual(['contributing']);
+    expect(project.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          organizationId: 'same-org',
+          members: {
+            some: {
+              userId: 'alice',
+              role: { in: ['OWNER', 'ARCHITECT', 'MEMBER'] },
+            },
+          },
+        }),
+      }),
+    );
+
+    project.findMany.mockResolvedValueOnce([]);
+    await expect(
+      access.projectIdsAllowing('bob', 'same-org', 'changeProjectContent'),
+    ).rejects.toThrow(new ForbiddenException('Insufficient permissions'));
   });
 });

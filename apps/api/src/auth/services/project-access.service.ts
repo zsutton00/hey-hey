@@ -8,6 +8,22 @@ import {
   projectRolesAllowing,
 } from '../role-permissions';
 
+/** Active members of a project whose role allows the capability. */
+export function activeMembersAllowing(
+  capability: ProjectCapability,
+  organizationId: string,
+  projectId: string,
+): Prisma.ProjectMemberWhereInput {
+  return {
+    projectId,
+    role: { in: [...projectRolesAllowing(capability)] },
+    user: {
+      isActive: true,
+      memberships: { some: { organizationId, isActive: true } },
+    },
+  };
+}
+
 /** Current persistence, never token membership snapshots, owns project access. */
 @Injectable()
 export class ProjectAccessService {
@@ -72,32 +88,6 @@ export class ProjectAccessService {
     }
   }
 
-  async assertProjectRoles(
-    userId: string,
-    organizationId: string,
-    projectId: string,
-    roles: readonly ProjectRole[],
-  ): Promise<void> {
-    const project = await this.prisma.db.project.findFirst({
-      where: {
-        ...this.projectWhere(userId, organizationId),
-        id: projectId,
-        members: { some: { userId, role: { in: [...roles] } } },
-      },
-      select: { id: true },
-    });
-    if (!project) {
-      this.logger.warn('Project role denied', {
-        userId,
-        organizationId,
-        projectId,
-        roles,
-        reason: 'inaccessible_project_or_insufficient_role',
-      });
-      throw new ForbiddenException('Insufficient project role');
-    }
-  }
-
   async accessibleProjectIds(
     userId: string,
     organizationId: string,
@@ -108,6 +98,37 @@ export class ProjectAccessService {
       select: { id: true },
       orderBy: { id: 'asc' },
     });
+    return projects.map((project) => project.id);
+  }
+
+  /**
+   * The accessible projects where the caller's role allows the capability. For
+   * work that spans projects, where one refused project must not stop the rest.
+   */
+  async projectIdsAllowing(
+    userId: string,
+    organizationId: string,
+    capability: ProjectCapability,
+  ): Promise<string[]> {
+    const projects = await this.prisma.db.project.findMany({
+      where: {
+        ...this.projectWhere(userId, organizationId),
+        members: {
+          some: { userId, role: { in: [...projectRolesAllowing(capability)] } },
+        },
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    if (projects.length === 0) {
+      this.logger.warn('Project role denied', {
+        userId,
+        organizationId,
+        capability,
+        reason: 'no_project_allows_capability',
+      });
+      throw new ForbiddenException('Insufficient permissions');
+    }
     return projects.map((project) => project.id);
   }
 
@@ -129,6 +150,7 @@ export class ProjectAccessService {
     projectId: string,
     userId: string,
     capability: ProjectCapability,
+    operation?: string,
   ): Promise<ProjectRole> {
     const role = await this.findProjectRole(projectId, userId);
     if (!role || !projectRolesAllowing(capability).includes(role)) {
@@ -137,6 +159,7 @@ export class ProjectAccessService {
         projectId,
         capability,
         role,
+        ...(operation ? { operation } : {}),
       });
       throw new ForbiddenException('Insufficient permissions');
     }

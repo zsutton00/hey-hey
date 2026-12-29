@@ -57,6 +57,7 @@ import { useLocalSubmissionState } from "./useLocalSubmissionState";
 import { useFormDraftAutoSave } from "./useFormDraftAutoSave";
 import { useFormStateLogging } from "./useFormStateLogging";
 import { getRegistryType } from "./utils";
+import { useProjectAccess } from "../ProjectAccess";
 
 // Re-export SecondAction for consumers who import from DynamicForm
 export type { SecondAction } from "./types";
@@ -683,6 +684,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
   // Resolve dynamic secondary actions config from registry entries.
   // Uses first-match-wins: if multiple fields declare dynamicSecondaryActions,
   // only the first one's config is used for the API query.
+  const { startAgentSessions } = useProjectAccess();
   const dynamicActionsConfig = useMemo(() => {
     for (const el of uiElements) {
       const type = getRegistryType(el);
@@ -1526,7 +1528,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
 
         <DynamicFormButtons
           uiElements={uiElements}
-          secondActions={allButtonActions}
+          secondActions={startAgentSessions ? allButtonActions : []}
           onSecondActionExecute={handleFooterSecondActionExecute}
           hasContent={hasContent}
           isSubmitted={effectiveIsSubmitted}
@@ -1534,7 +1536,7 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
           disabled={disabled || hasUnresolvedFieldValidity}
           showSkeleton={showSkeleton}
           formValues={watchedValues}
-          showButtons={showButtons}
+          showButtons={showButtons && startAgentSessions}
           hasSecondaryActionInFlight={hasSecondaryActionInFlight}
         />
       </Stack>

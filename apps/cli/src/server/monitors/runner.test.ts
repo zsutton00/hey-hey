@@ -396,7 +396,6 @@ describe('MonitorRunner', () => {
       config: {
         type: AgentSessionConfigV2TypeEnum.CodingSession,
         version: AgentSessionConfigV2VersionEnum.V2,
-        model: 'gpt-5-codex',
       },
     });
 

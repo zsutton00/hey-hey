@@ -7,6 +7,7 @@ import {
   EntityListItem,
   implementationHintAdapter,
 } from "../Entity";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ImplementationHintsListProps {
   organizationId: string;
@@ -31,6 +32,7 @@ export const ImplementationHintsList: React.FC<
   onHintClick,
   onHintDeleted,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { deleteImplementationHint } = useDeleteImplementationHint({
     organizationId,
     serviceId,
@@ -74,7 +76,7 @@ export const ImplementationHintsList: React.FC<
             <EntityListItem
               {...props}
               onClick={handleClick}
-              onDelete={handleDelete}
+              onDelete={changeContent ? handleDelete : undefined}
             />
           );
         }}

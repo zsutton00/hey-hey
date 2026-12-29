@@ -43,13 +43,16 @@ import type {
   SearchEntity,
 } from "../SmarterTextAreaCard/types";
 import { MentionBadgeInner } from "../SmarterTextAreaCard/MentionBadge";
+import { RequirementTestsNotWanted } from "../shared/RequirementTestsNotWanted";
 import { readFeatureRequirementsSection } from "../../utils/featureRequirementsSection";
 import {
   addRequirement,
   addRequirementCitation,
   buildRequirementEditorLayout,
+  clearRequirementTestsNotWanted,
   deleteRequirement,
   filterRequirementCitationResults,
+  markRequirementTestsNotWanted,
   moveRequirement,
   nextRequirementGroupLabel,
   removeRequirementCitation,
@@ -94,6 +97,8 @@ const SLOT_LABELS = {
 
 const UNGROUPED_CONTAINER_ID = "requirements-ungrouped";
 const NEW_GROUP_OPTION = "__new_group__";
+/** Matches the reason limit in the API contract. */
+const TESTS_NOT_WANTED_REASON_LIMIT = 2000;
 
 const groupContainerId = (label: string): string =>
   `requirements-group:${label}`;
@@ -118,6 +123,8 @@ interface RequirementRowProps {
     citation: { entityType: string; entityId: string },
   ) => void;
   onMoveToNewGroup: (id: string) => void;
+  onMarkTestsNotWanted: (id: string, reason: string) => void;
+  onClearTestsNotWanted: (id: string) => void;
   onDelete: (id: string) => void;
 }
 
@@ -211,6 +218,94 @@ const RequirementSlotRow: React.FC<RequirementSlotRowProps> = ({
   );
 };
 
+interface TestsNotWantedControlProps {
+  choice: FeatureRequirementRecord["testsNotWanted"];
+  disabled: boolean;
+  onMark: (reason: string) => void;
+  onClear: () => void;
+}
+
+/** Marks one requirement as not wanting Tests, with an optional reason, or undoes it. */
+const TestsNotWantedControl: React.FC<TestsNotWantedControlProps> = ({
+  choice,
+  disabled,
+  onMark,
+  onClear,
+}) => {
+  const [reasonDraft, setReasonDraft] = useState<string | null>(null);
+
+  if (reasonDraft !== null && !disabled) {
+    const confirm = () => {
+      onMark(reasonDraft);
+      setReasonDraft(null);
+    };
+    return (
+      <Stack direction="row" spacing={1} alignItems="center">
+        <InputBase
+          autoFocus
+          value={reasonDraft}
+          placeholder="Why not? (optional)"
+          onChange={(event) => setReasonDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              confirm();
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setReasonDraft(null);
+            }
+          }}
+          inputProps={{
+            "aria-label": "Reason Tests are not wanted",
+            "data-testid": "requirement-tests-reason-input",
+            maxLength: TESTS_NOT_WANTED_REASON_LIMIT,
+          }}
+          sx={{ flex: 1, fontSize: 13 }}
+        />
+        <Button size="small" onClick={confirm}>
+          Mark as not wanted
+        </Button>
+        <Button
+          size="small"
+          color="inherit"
+          onClick={() => setReasonDraft(null)}
+        >
+          Cancel
+        </Button>
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack direction="row" spacing={1} alignItems="center">
+      {choice ? <RequirementTestsNotWanted choice={choice} /> : null}
+      {choice ? (
+        <Button
+          size="small"
+          color="inherit"
+          disabled={disabled}
+          onClick={onClear}
+          data-testid="requirement-tests-wanted"
+        >
+          Undo
+        </Button>
+      ) : (
+        <Button
+          size="small"
+          color="inherit"
+          disabled={disabled}
+          onClick={() => setReasonDraft("")}
+          data-testid="requirement-tests-not-wanted-action"
+          sx={{ textTransform: "none" }}
+        >
+          Tests not wanted…
+        </Button>
+      )}
+    </Stack>
+  );
+};
+
 const RequirementRow: React.FC<RequirementRowProps> = ({
   record,
   disabled,
@@ -221,6 +316,8 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
   onAddCitation,
   onRemoveCitation,
   onMoveToNewGroup,
+  onMarkTestsNotWanted,
+  onClearTestsNotWanted,
   onDelete,
 }) => {
   const {
@@ -319,6 +416,12 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
             </span>
           </Tooltip>
         </Stack>
+        <TestsNotWantedControl
+          choice={record.testsNotWanted}
+          disabled={disabled}
+          onMark={(reason) => onMarkTestsNotWanted(record.id, reason)}
+          onClear={() => onClearTestsNotWanted(record.id)}
+        />
       </Stack>
     </Box>
   );
@@ -603,6 +706,15 @@ export const FeatureRequirementsSectionEditor: React.FC<
       emit(setRequirementGroup(records, id, group)),
     [emit, records],
   );
+  const handleMarkTestsNotWanted = useCallback(
+    (id: string, reason: string) =>
+      emit(markRequirementTestsNotWanted(records, id, reason)),
+    [emit, records],
+  );
+  const handleClearTestsNotWanted = useCallback(
+    (id: string) => emit(clearRequirementTestsNotWanted(records, id)),
+    [emit, records],
+  );
   const handleDelete = useCallback(
     (id: string) => emit(deleteRequirement(records, id)),
     [emit, records],
@@ -671,6 +783,8 @@ export const FeatureRequirementsSectionEditor: React.FC<
     onAddCitation: handleAddCitation,
     onRemoveCitation: handleRemoveCitation,
     onMoveToNewGroup: handleMoveToNewGroup,
+    onMarkTestsNotWanted: handleMarkTestsNotWanted,
+    onClearTestsNotWanted: handleClearTestsNotWanted,
     onDelete: handleDelete,
   };
 
@@ -804,6 +918,18 @@ export function SingleRequirementEditor({
           }
         />
       ))}
+      <TestsNotWantedControl
+        choice={record.testsNotWanted}
+        disabled={disabled}
+        onMark={(reason) =>
+          onChange(
+            markRequirementTestsNotWanted([record], record.id, reason)[0],
+          )
+        }
+        onClear={() =>
+          onChange(clearRequirementTestsNotWanted([record], record.id)[0])
+        }
+      />
     </Stack>
   );
 }

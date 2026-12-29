@@ -545,6 +545,8 @@ export class ProposalReconciliationAdapterService {
         parentTaskId: task.parentTaskId,
         initiativeId: task.initiativeId,
         config: task.config,
+        // Only when recorded, so bases captured before the field still match.
+        ...(task.testsNotWanted ? { testsNotWanted: task.testsNotWanted } : {}),
         archivedAt: task.archivedAt?.toISOString() ?? null,
         serviceIds: task.serviceRelations.map((service) => service.serviceId),
         sections,

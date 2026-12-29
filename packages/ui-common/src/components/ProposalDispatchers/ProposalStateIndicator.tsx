@@ -1,4 +1,5 @@
 import { ProposalApprovalEligibilityContext } from "./ProposalApprovalDetails";
+import { useProjectAccess } from "../ProjectAccess";
 import { useModalState } from "../Modals/useModalState";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
 import { ProposalReconciliationContext } from "../ProposalReconciliation/ProposalReconciliationReview";
@@ -54,6 +55,11 @@ interface ProposalStateIndicatorProps {
   onApply: () => void;
   onReject?: (reason: string) => Promise<void>;
   disabled?: boolean;
+  /**
+   * Blocks approval only, for content that is incomplete or still loading.
+   * Reject stays available.
+   */
+  approveDisabled?: boolean;
   loading?: boolean;
   approvalProgress?: ApprovalProgress;
   /**
@@ -67,6 +73,8 @@ interface ProposalStateIndicatorProps {
    * Presentation only: the server enforces approval permissions.
    */
   canApprove?: boolean;
+  /** Puts an action where the completed label goes; it is given that label. */
+  renderApplied?: (completed: React.ReactElement) => React.ReactElement;
 }
 
 export const ProposalStateIndicator: React.FC<ProposalStateIndicatorProps> = (
@@ -92,14 +100,18 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
   onApply,
   onReject,
   disabled,
+  approveDisabled,
   loading,
   approvalProgress,
   applyLabel,
   canApprove = true,
+  renderApplied,
 }) => {
   const apiEligible = useContext(ProposalApprovalEligibilityContext);
   canApprove = canApprove && apiEligible !== false;
-  const readOnly = useContext(ProposalPresentationContext) === "read-only";
+  const { takePartInApproval } = useProjectAccess();
+  const presentation = useContext(ProposalPresentationContext);
+  const readOnly = presentation === "read-only" || !takePartInApproval;
   const [rejectDialogOpen, setRejectDialogOpen, rejectDialogOpenOwnerKey] =
     useModalState(false);
   const [rejectReason, setRejectReason] = useState("");
@@ -107,7 +119,8 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
   const rejectPendingRef = useRef(false);
   const outOfDateReview = useContext(ProposalReconciliationContext);
   const submitApply = outOfDateReview?.submit ?? onApply;
-  const approvalDisabled = disabled || outOfDateReview?.approvalDisabled;
+  const approvalDisabled =
+    disabled || approveDisabled || outOfDateReview?.approvalDisabled;
 
   const handleOpenRejectDialog = useCallback(() => {
     setRejectState("idle");
@@ -170,6 +183,61 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
       : applyLabel) ?? ACTION_LABELS[action];
   const canSubmitReject = isRejectReasonValid(action, rejectReason);
 
+  const rejectButton = !readOnly && onReject && (
+    <Button
+      size="small"
+      variant="outlined"
+      color="error"
+      onClick={handleOpenRejectDialog}
+      disabled={disabled}
+    >
+      Reject
+    </Button>
+  );
+  const rejectDialog =
+    !readOnly && onReject ? (
+      <Dialog
+        ownerKey={rejectDialogOpenOwnerKey}
+        open={rejectDialogOpen}
+        onClose={handleCloseRejectDialog}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Reject Proposal</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            fullWidth
+            multiline
+            minRows={2}
+            maxRows={6}
+            label="Reason for rejection"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            onKeyDown={handleRejectKeyDown}
+            slotProps={{
+              htmlInput: {
+                "data-testid": "proposal-reject-reason-input",
+              },
+            }}
+            sx={{ mt: 1 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleCloseRejectDialog}>Cancel</Button>
+          <Button
+            color="error"
+            variant="contained"
+            disabled={!canSubmitReject}
+            onClick={handleSubmitReject}
+            data-testid="proposal-reject-submit"
+          >
+            Reject
+          </Button>
+        </DialogActions>
+      </Dialog>
+    ) : null;
+
   if (rejectState === "rejecting") {
     return <CircularProgress size={20} />;
   }
@@ -228,7 +296,7 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
   }
 
   if (status.state === "applied") {
-    return (
+    const completed = (
       <Stack direction="row" spacing={1} alignItems="center">
         <Chip
           icon={<CheckCircleOutlineIcon />}
@@ -240,6 +308,8 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
         {loading ? <CircularProgress size={16} /> : null}
       </Stack>
     );
+
+    return renderApplied ? renderApplied(completed) : completed;
   }
 
   if (status.state === "failed") {
@@ -263,6 +333,7 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
               Retry {label}
             </Button>
           )}
+          {status.undecided ? rejectButton : null}
         </Stack>
         {status.error ? (
           <Typography variant="body2" color="error.main">
@@ -270,6 +341,7 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
           </Typography>
         ) : null}
         <ProposalFailureDiagnostic diagnostic={status.diagnostic} />
+        {status.undecided ? rejectDialog : null}
       </Stack>
     );
   }
@@ -312,17 +384,7 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
     <>
       <Stack direction="row" spacing={1} alignItems="center">
         {!readOnly && canApprove && wrappedApproveButton}
-        {!readOnly && onReject && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="error"
-            onClick={handleOpenRejectDialog}
-            disabled={disabled}
-          >
-            Reject
-          </Button>
-        )}
+        {rejectButton}
         {approvalProgress ? (
           <Typography
             data-testid="proposal-approval-progress"
@@ -335,48 +397,7 @@ const ProposalStateIndicatorContent: React.FC<ProposalStateIndicatorProps> = ({
           <Chip label="Pending" size="small" />
         ) : null}
       </Stack>
-      {!readOnly && onReject && (
-        <Dialog
-          ownerKey={rejectDialogOpenOwnerKey}
-          open={rejectDialogOpen}
-          onClose={handleCloseRejectDialog}
-          maxWidth="sm"
-          fullWidth
-        >
-          <DialogTitle>Reject Proposal</DialogTitle>
-          <DialogContent>
-            <TextField
-              autoFocus
-              fullWidth
-              multiline
-              minRows={2}
-              maxRows={6}
-              label="Reason for rejection"
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              onKeyDown={handleRejectKeyDown}
-              slotProps={{
-                htmlInput: {
-                  "data-testid": "proposal-reject-reason-input",
-                },
-              }}
-              sx={{ mt: 1 }}
-            />
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={handleCloseRejectDialog}>Cancel</Button>
-            <Button
-              color="error"
-              variant="contained"
-              disabled={!canSubmitReject}
-              onClick={handleSubmitReject}
-              data-testid="proposal-reject-submit"
-            >
-              Reject
-            </Button>
-          </DialogActions>
-        </Dialog>
-      )}
+      {rejectDialog}
     </>
   );
 };

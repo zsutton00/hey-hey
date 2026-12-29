@@ -553,7 +553,20 @@ describe("shared composer to subagent transport", () => {
           }}
         />
       ) : (
-        <ValidationSession {...scope} agentSession={session} taskData={null} />
+        <ValidationSession
+          {...scope}
+          agentSession={{
+            ...session,
+            config: {
+              type: "VALIDATION",
+              version: "v1",
+              model: "model",
+              target: { scope: "task", entityId: "task" },
+            },
+          }}
+          taskData={null}
+          onFinish={() => undefined}
+        />
       );
     interactionState = "WAITING";
     render(<MemoryRouter>{content}</MemoryRouter>);

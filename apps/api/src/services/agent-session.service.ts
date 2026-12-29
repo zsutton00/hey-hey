@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { changesCommitConfigSchema } from './reports/changes-commit-config';
+import { validationSessionConfigSchema } from './validation-session-config';
 import {
   ExternalRecordService,
   UnsupportedStoredLocatorException,
@@ -528,9 +529,7 @@ const externalRecordConfigSchema = z
     ),
     version: z.literal(AgentSessionConfigExternalRecordAgentV1.VersionEnum.V1),
     model: z.string().min(1),
-    effort: z
-      .nativeEnum(AgentSessionConfigExternalRecordAgentV1.EffortEnum)
-      .optional(),
+    effort: z.string().min(1).optional(),
     externalRecordId: z.string().uuid(),
     recordType: z.nativeEnum(
       AgentSessionConfigExternalRecordAgentV1.RecordTypeEnum,
@@ -546,10 +545,8 @@ const AGENT_SESSION_CONFIG_TYPES = new Set<string>([
   AgentSessionConfigProjectReportV1.TypeEnum.ProjectReport,
   AgentSessionConfigExternalRecordAgentV1.TypeEnum.ExternalRecordAgent,
   'CHANGES_COMMIT',
+  'VALIDATION',
 ]);
-const ENTITY_CONVERSATION_EFFORT_VALUES = new Set<string>(
-  Object.values(AgentSessionConfigEntityConversationV1.EffortEnum),
-);
 const PROJECT_ASSISTANT_CONFIG_KEYS = new Set([
   'enabled',
   'allowEdgeUpdates',
@@ -3655,7 +3652,8 @@ export class AgentSessionService {
     }
     if (
       config.type === 'EXTERNAL_RECORD_AGENT' ||
-      config.type === 'CHANGES_COMMIT'
+      config.type === 'CHANGES_COMMIT' ||
+      config.type === 'VALIDATION'
     ) {
       // Generated types carry optional (possibly undefined) fields that Prisma's
       // InputJsonValue rejects; a JSON round trip drops them like the DB would.
@@ -4450,6 +4448,16 @@ export class AgentSessionService {
       }
       return result.data;
     }
+    if (config.type === 'VALIDATION') {
+      const result = validationSessionConfigSchema.safeParse(config);
+      if (!result.success) {
+        this.logger.warn('Invalid validation session config', {
+          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
+        });
+        throw new BadRequestException('Invalid validation session config');
+      }
+      return result.data;
+    }
     if (config.type === 'EXTERNAL_RECORD_AGENT') {
       const result = externalRecordConfigSchema.safeParse(config);
       if (!result.success) {
@@ -4509,12 +4517,9 @@ export class AgentSessionService {
           'config.model is required and must be a non-empty string for ENTITY_CONVERSATION',
         );
       }
-      if (
-        config.effort !== undefined &&
-        !ENTITY_CONVERSATION_EFFORT_VALUES.has(config.effort)
-      ) {
+      if (config.effort !== undefined && config.effort.length === 0) {
         throw new BadRequestException(
-          'config.effort must be a supported Entity Conversation effort when present',
+          'config.effort must be a non-empty reasoning effort id when present',
         );
       }
       this.assertValidProjectAssistantConfig(config.projectAssistant);
@@ -4848,6 +4853,19 @@ export class AgentSessionService {
       }
       return result.data;
     }
+    if (typeRaw === 'VALIDATION') {
+      const result = validationSessionConfigSchema.safeParse(value);
+      if (!result.success) {
+        this.logger.error('Stored validation session config is invalid', {
+          issues: result.error.issues.map(({ code, path }) => ({ code, path })),
+        });
+        throw new ServerStateException(
+          'AGENT_SESSION_STATE_INCONSISTENT',
+          'Stored validation session config is invalid',
+        );
+      }
+      return result.data;
+    }
     if (typeRaw === 'EXTERNAL_RECORD_AGENT') {
       const result = externalRecordConfigSchema.safeParse(value);
       if (!result.success) {
@@ -4905,12 +4923,8 @@ export class AgentSessionService {
         version: AgentSessionConfigEntityConversationV1.VersionEnum.V1,
         model: modelRaw,
       };
-      if (
-        typeof record.effort === 'string' &&
-        ENTITY_CONVERSATION_EFFORT_VALUES.has(record.effort)
-      ) {
-        result.effort =
-          record.effort as AgentSessionConfigEntityConversationV1.EffortEnum;
+      if (typeof record.effort === 'string' && record.effort.length > 0) {
+        result.effort = record.effort;
       } else if (record.effort !== undefined) {
         this.logger.warn(
           'Entity Conversation config has invalid effort; dropping selection',

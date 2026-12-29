@@ -1,6 +1,7 @@
 import { Stack, Typography } from "@mui/material";
 import React from "react";
 import { ReportViewer } from "../Reports";
+import { visibleReportAttachments } from "../Reports/reportConfig";
 import type { CorrelatedActivityDisplayRecord } from "../../data/hooks/useCorrelatedActivity";
 import { ActivityHistoryRow } from "./ActivityHistoryRow";
 import { ActivityGraphLayout } from "./ActivityGraphLayout";
@@ -16,7 +17,7 @@ export const ActivityDetailLayout: React.FC<ActivityDetailLayoutProps> = ({
   activity,
   projectId,
 }) => {
-  const reports = activity.reports;
+  const reports = visibleReportAttachments(activity.reports);
   const graph = mapActivityRecordToGraphData(activity);
 
   return (

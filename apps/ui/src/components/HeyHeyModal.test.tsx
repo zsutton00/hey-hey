@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,15 @@ vi.mock("@hey-hey/ui-common/hooks", async (importOriginal) => {
   return { ...actual, useUserIdentity: useUserIdentityMock };
 });
 
+vi.mock(
+  "@hey-hey/ui-common/components/ProjectAccess",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@hey-hey/ui-common/components/ProjectAccess")
+    >()),
+    ProjectAccessProvider: ({ children }: { children: ReactNode }) => children,
+  }),
+);
 vi.mock("@hey-hey/ui-common/components/AdvancedSearch", () => ({
   AdvancedSearch: () => (
     <div data-testid="advanced-search">

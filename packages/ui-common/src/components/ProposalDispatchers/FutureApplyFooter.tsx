@@ -18,6 +18,7 @@ import {
   FutureRevisionSteps,
   FutureStepDone,
 } from "../ProposalDetail/FutureRevisionSteps";
+import { useProjectAccess } from "../ProjectAccess";
 
 /** Names who cancelled and when, from the proposal that cancelled the future. */
 function CancelledFuture({
@@ -131,6 +132,7 @@ export function FutureApplyFooter(props: FutureApplyFooterProps) {
 
 function FutureApplyFooterContent(props: FutureApplyFooterProps) {
   const { onApplied, approveControl } = props;
+  const { takePartInApproval } = useProjectAccess();
   const reconciliation = useContext(ProposalReconciliationContext);
   const proposalRead = "proposalRead" in props ? props.proposalRead : undefined;
   const initial =
@@ -172,15 +174,17 @@ function FutureApplyFooterContent(props: FutureApplyFooterProps) {
             />
           }
           apply={
-            <Button
-              size="small"
-              variant="contained"
-              color="success"
-              disabled
-              data-testid="future-apply"
-            >
-              Apply
-            </Button>
+            takePartInApproval && (
+              <Button
+                size="small"
+                variant="contained"
+                color="success"
+                disabled
+                data-testid="future-apply"
+              >
+                Apply
+              </Button>
+            )
           }
         />
         {previous && !reconciliation?.staged && approveControl}

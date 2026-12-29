@@ -8,6 +8,7 @@ const API_FLYWAY_DIR = resolve(__dirname, '../../../../../api/db/flyway');
 const TEST_KIND_MIGRATION = 'V2026.11.29.204257__publish_test_monitor_kind.sql';
 const TEST_SETUP_NEEDED_MIGRATION =
   'V2026.12.13.072231__declare_test_monitor_setup_needed_verdict.sql';
+const TEST_NOT_RUN_MIGRATION = 'V2026.12.27.193000__declare_test_monitor_not_run_verdict.sql';
 
 const dollarQuotedJson = <T = Record<string, unknown>>(file: string, tag: string): T => {
   const sql = readFileSync(resolve(API_FLYWAY_DIR, file), 'utf8');
@@ -21,10 +22,16 @@ const dollarQuotedJson = <T = Record<string, unknown>>(file: string, tag: string
  * migration order: the Task kind, then its policies for any key the kind does not declare.
  */
 export const shippedTaskMonitorKind = (): WorkItemTypeMonitorKind => {
+  const declared = dollarQuotedJson<{ allowedLaunchMethods: string[] }>(
+    'V2026.11.13.064226__publish_task_monitor_task_kind.sql',
+    'kind',
+  );
   const published = {
     ...dollarQuotedJson('V2026.11.16.102036__publish_monitor_acceptance_effects.sql', 'acceptance'),
     ...dollarQuotedJson('V2026.11.15.224545__publish_task_monitor_kind_policies.sql', 'policies'),
-    ...dollarQuotedJson('V2026.11.13.064226__publish_task_monitor_task_kind.sql', 'kind'),
+    ...declared,
+    // A later migration removes Plan and publishes no literal of its own.
+    allowedLaunchMethods: declared.allowedLaunchMethods.filter((method) => method !== 'plan'),
     setupSettings: dollarQuotedJson<unknown[]>(
       'V2026.11.29.043827__publish_task_monitor_setup_settings.sql',
       'settings',
@@ -42,13 +49,20 @@ export const shippedTaskMonitorKind = (): WorkItemTypeMonitorKind => {
 
 /** The Test kind the shipped migrations publish, read as the CLI reads it. */
 export const shippedTestMonitorKind = (): WorkItemTypeMonitorKind => {
-  const base = dollarQuotedJson<{ display: { verdicts: unknown[] } }>(TEST_KIND_MIGRATION, 'kind');
+  const base = dollarQuotedJson<{ display: { verdicts: { verdict: string }[] } }>(
+    TEST_KIND_MIGRATION,
+    'kind',
+  );
+  const notRun = dollarQuotedJson(TEST_NOT_RUN_MIGRATION, 'verdict');
   const published = {
     ...base,
     display: {
       ...base.display,
       verdicts: [
-        ...base.display.verdicts,
+        // The migration lists Not run just before Blocked.
+        ...base.display.verdicts.flatMap((declared) =>
+          declared.verdict === 'BLOCKED' ? [notRun, declared] : [declared],
+        ),
         dollarQuotedJson(TEST_SETUP_NEEDED_MIGRATION, 'verdict'),
       ],
     },
@@ -119,7 +133,7 @@ export interface ServedNodeResult {
 
 export const nodeResultPayload = (
   nodeId: string,
-  outcome: 'ACCEPTED' | 'FAILED' | 'SETUP_NEEDED',
+  outcome: 'ACCEPTED' | 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN',
   reason = outcome === 'ACCEPTED' ? 'All requirement checks passed.' : 'Requirement check failed.',
 ) => ({
   reportType: 'MONITOR_NODE_RESULT',

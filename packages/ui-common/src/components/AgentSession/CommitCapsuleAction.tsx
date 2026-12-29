@@ -24,6 +24,7 @@ import type { AgentProvider } from "./runtime/index";
 import type { RuntimeModelCatalogSource } from "./useRuntimeModelCatalog";
 import { COMMIT_SURFACE_ID } from "./surfaceSelectionMemory";
 import { useSubmitCommitPrompt } from "./useSubmitCommitPrompt";
+import { useProjectAccess } from "../ProjectAccess";
 
 export const resolveCommitBlockedReason = (
   interactionAccess: AgentSessionInteractionAccess,
@@ -98,6 +99,7 @@ export const CommitCapsuleAction: React.FC<CommitCapsuleActionProps> = ({
   trackSubmitPromptTelemetry,
   order,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [modalOpen, setModalOpen, modalOpenOwnerKey] = useModalState(false);
   const [failure, setFailure] = useState<CommitFailure | null>(null);
   const failureGenerationRef = useRef(0);
@@ -171,7 +173,7 @@ export const CommitCapsuleAction: React.FC<CommitCapsuleActionProps> = ({
 
   return (
     <>
-      {showAction ? (
+      {showAction && startAgentSessions ? (
         <CapsuleAction
           behavior="click"
           id="commit"

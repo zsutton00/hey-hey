@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { z } from 'zod/v4';
+import { TestReportMediaType, type TestReportMedia } from '@hey-hey/contracts/api/models';
 import { writeJsonFileAtomic } from '../../agent-runtime/credentials/storage/fileUtils';
 import { resolveBaseDir } from '../../session/paths';
 
@@ -13,6 +14,9 @@ const testSnapshot = z.strictObject({
   name: z.string(),
   steps: z.string(),
   expectedOutcome: z.string(),
+  /** What the Test sets out to show and what must be true first. Absent when the Test has none. */
+  goal: z.string().optional(),
+  assumptions: z.string().optional(),
   guidance: z.string().nullable(),
   freshness: z
     .strictObject({
@@ -54,26 +58,49 @@ export const testCheckResult = z.strictObject({
   outcome: z.enum(['PASSED', 'FAILED', 'NOT_RUN']),
   detail: text,
 });
-export const testRunConclusion = z.object({
-  script: z
-    .strictObject({
-      path: text,
-      commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
-      testVersion: z.iso.datetime({ offset: true }),
-      wordingFingerprint: z
-        .string()
-        .regex(/^sha256:[0-9a-f]{64}$/)
-        .optional(),
-    })
+const executedScript = z.strictObject({
+  path: text,
+  /** Absent when what ran was not saved to a branch. */
+  commit: z
+    .string()
+    .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
     .optional(),
+  testVersion: z.iso.datetime({ offset: true }),
+  /** Absent when the wording the script came from could not be established. */
+  wordingFingerprint: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/)
+    .optional(),
+  origin: z.enum(
+    ['FOUND', 'BROUGHT_OVER', 'WRITTEN'],
+    'Say where the script came from: FOUND where the run works, BROUGHT_OVER from its recorded commit, or WRITTEN by this run.',
+  ),
+});
+
+export const testRunConclusion = z.object({
+  script: executedScript.optional(),
   target: text.nullable(),
   failureReason: text.nullable(),
   evidence: z.array(z.strictObject({ label: text, url: z.url({ protocol: /^https?$/ }) })),
+  /** Absolute paths of the images and videos the test runner saved. They never leave this computer. */
+  media: z
+    .array(text.refine(isAbsolute, 'Give each media file as an absolute path on this computer.'))
+    .optional(),
   /**
-   * Why the recorded test setup cannot be used, for example its runner is not installed. Accepted
-   * only while no check has run; once anything ran, the result is a real pass or fail.
+   * The Service with no working test setup, and whether its testing Service or its test runner is
+   * missing. Accepted only while no check has run; once anything ran, the result is a real pass or
+   * fail.
    */
   setupNeeded: text.nullable().optional(),
+  /** Anything else that stopped the run before a check ran. Saves no result for the Test. */
+  blocked: z
+    .strictObject({
+      reason: text,
+      /** The exact step or command the person can take. */
+      step: text,
+    })
+    .nullable()
+    .optional(),
   /** How the setup chosen on a setup card ran. Required while such a card is being proven. */
   setup: z
     .strictObject({
@@ -84,11 +111,33 @@ export const testRunConclusion = z.object({
     .optional(),
 });
 
+export type TestRunBlocker = NonNullable<z.infer<typeof testRunConclusion>['blocked']>;
+
+const keptMedia = z.strictObject({
+  runId: z.uuid(),
+  machineId: text,
+  files: z
+    .array(
+      z.strictObject({
+        mediaId: z.uuid().nullable(),
+        fileName: text,
+        mediaType: z.enum(TestReportMediaType),
+      }),
+    )
+    .min(1),
+}) satisfies z.ZodType<TestReportMedia>;
+
 /**
- * The saved conclusion. `setupNeeded` is set by the host from the setup card answer, or from the
- * agent's submission when the recorded setup cannot be used and nothing has run.
+ * The saved conclusion. `setupNeeded` is set by the host in a Test monitor when nothing tests the
+ * Service, or from the agent's submission. A blocked run has no conclusion, so it is never saved.
  */
-const savedConclusion = testRunConclusion.extend({ setupNeeded: text.optional() });
+const savedConclusion = testRunConclusion.omit({ blocked: true }).extend({
+  /** Runs saved before the origin was recorded have none. */
+  script: executedScript.partial({ origin: true }).optional(),
+  setupNeeded: text.optional(),
+  /** The Run's own copies of `media`. Absent until they are made, null when there are none. */
+  keptMedia: keptMedia.nullable().optional(),
+});
 
 const checklistEntry = z.strictObject({ id: text, text });
 const progressSchema = z.strictObject({
@@ -105,30 +154,42 @@ export type FinishedTestRun = TestRunProgress & { conclusion: z.infer<typeof sav
 
 export const hasExecuted = ({ outcome }: z.infer<typeof testCheckResult>) => outcome !== 'NOT_RUN';
 
-/** Setup needed means nothing ran: a run with an executed check is a real pass or fail. */
-function assertSetupNeededAllowed(run: TestRunProgress, failureReason: string | null): void {
+/** Setup needed and blocked mean nothing ran: an executed check makes a real pass or fail. */
+function assertNothingRan(
+  run: TestRunProgress,
+  field: 'setupNeeded' | 'blocked',
+  failureReason: string | null,
+): void {
   if (failureReason !== null) {
     throw new Error(
-      'Submit either setupNeeded or failureReason, not both: setupNeeded when the recorded test setup cannot be used and nothing ran, failureReason when the run itself failed.',
+      `Submit either ${field} or failureReason, not both: ${field} when nothing ran, failureReason when the run itself failed.`,
     );
   }
   const executed = run.results.find(hasExecuted);
   if (executed) {
     throw new Error(
-      `setupNeeded is only for a run where nothing ran, but ${executed.checkId} was recorded as ${executed.outcome}. Submit failureReason instead.`,
+      `${field} is only for a run where nothing ran, but ${executed.checkId} was recorded as ${executed.outcome}. Submit failureReason instead.`,
     );
   }
 }
 
-/** A run that never started can still run once its setup is fixed. */
-const reopenBlocked = (run: TestRunProgress): TestRunProgress =>
-  run.conclusion?.setupNeeded
-    ? {
-        ...run,
-        results: run.results.filter(({ outcome }) => outcome !== 'NOT_RUN'),
-        conclusion: null,
-      }
-    : run;
+const NOTHING_RAN =
+  'No check ran, so there is no pass or fail. When no Service tests the one this Test checks, or the testing Service has no test runner set up, submit setupNeeded naming the Service and which of the two is missing. When anything else stopped the run, submit blocked with the reason and the exact step the person can take.';
+
+/** Clears what a run that never started recorded, so it can still run. */
+const withoutUnexecuted = (run: TestRunProgress): TestRunProgress => ({
+  ...run,
+  results: run.results.filter(hasExecuted),
+  conclusion: null,
+});
+
+/** A run recorded as Setup needed can still run once its setup is fixed. */
+const reopenSetupNeeded = (run: TestRunProgress): TestRunProgress =>
+  run.conclusion?.setupNeeded ? withoutUnexecuted(run) : run;
+
+/** Whether the run has neither executed a check nor reached a pass or a fail. */
+export const canStillStart = ({ results, conclusion }: TestRunProgress): boolean =>
+  !results.some(hasExecuted) && (conclusion === null || conclusion.setupNeeded !== undefined);
 
 const normalizeWhitespace = (value: string) => value.trim().replace(/\s+/gu, ' ');
 
@@ -168,7 +229,7 @@ export class TestRunProgressStore {
 
   async register(runId: string, steps: string[]): Promise<TestRunProgress> {
     return this.update(runId, (current) => {
-      const run = reopenBlocked(this.requireCaptured(current));
+      const run = reopenSetupNeeded(this.requireCaptured(current));
       if (!run.test.steps.trim() || !run.test.expectedOutcome.trim()) {
         throw new Error('The Test must have written steps and an expected outcome.');
       }
@@ -199,7 +260,7 @@ export class TestRunProgressStore {
 
   async record(runId: string, result: z.infer<typeof testCheckResult>): Promise<TestRunProgress> {
     return this.update(runId, (current) => {
-      const run = reopenBlocked(this.requireCaptured(current));
+      const run = reopenSetupNeeded(this.requireCaptured(current));
       if (!run.checklist.some(({ id }) => id === result.checkId)) {
         throw new Error(
           `Unknown Test check ${result.checkId}. Use the IDs from the registered checklist.`,
@@ -209,10 +270,12 @@ export class TestRunProgressStore {
       if (previous?.outcome === result.outcome && previous.detail === result.detail) {
         return run;
       }
-      if (previous || run.conclusion) {
+      // A check that did not run can still run once the person clears what blocked it.
+      if ((previous && hasExecuted(previous)) || run.conclusion) {
         throw new Error(`The result for ${result.checkId} is already fixed for this run.`);
       }
-      return { ...run, results: [...run.results, result] };
+      const others = run.results.filter(({ checkId }) => checkId !== result.checkId);
+      return { ...run, results: [...others, result] };
     });
   }
 
@@ -220,27 +283,55 @@ export class TestRunProgressStore {
     runId: string,
     conclusion: z.infer<typeof testRunConclusion>,
   ): Promise<FinishedTestRun> {
-    const { setupNeeded, ...rest } = conclusion;
-    let saved = setupNeeded ? { ...rest, setupNeeded } : rest;
+    const { setupNeeded, blocked: _blocked, ...rest } = conclusion;
+    const saved = setupNeeded ? { ...rest, setupNeeded } : rest;
     const run = await this.update(runId, (current) => {
       const captured = this.requireCaptured(current);
       if (captured.conclusion && !(setupNeeded && captured.conclusion.setupNeeded)) {
         return captured;
       }
       if (setupNeeded) {
-        assertSetupNeededAllowed(captured, rest.failureReason);
+        assertNothingRan(captured, 'setupNeeded', rest.failureReason);
       } else if (!captured.results.some(hasExecuted)) {
-        // Nothing ran, so this is a blocked start, however it was submitted: never a pass or a fail.
-        if (!rest.failureReason) {
-          throw new Error(
-            'No check ran, so there is no pass or fail. Submit setupNeeded with the specific safe cause that stopped the run.',
-          );
-        }
-        saved = { ...rest, failureReason: null, setupNeeded: rest.failureReason };
+        throw new Error(NOTHING_RAN);
       }
       return { ...captured, conclusion: saved };
     });
     return { ...run, conclusion: run.conclusion ?? saved };
+  }
+
+  /** Saves the Run's copies of the media beside its result, so a resubmission reuses them. */
+  async saveKeptMedia(runId: string, media: TestReportMedia | null): Promise<void> {
+    await this.update(runId, (current) => {
+      const captured = this.requireCaptured(current);
+      if (!captured.conclusion) {
+        throw new Error('Test media can only be kept once the run has a result.');
+      }
+      return { ...captured, conclusion: { ...captured.conclusion, keptMedia: media } };
+    });
+  }
+
+  /**
+   * Checks that a run may be reported as blocked and leaves it without a conclusion, so a real
+   * result can follow once the person has taken their step.
+   */
+  async block(
+    runId: string,
+    { failureReason, setupNeeded }: z.infer<typeof testRunConclusion>,
+  ): Promise<TestRunProgress> {
+    return this.update(runId, (current) => {
+      const captured = this.requireCaptured(current);
+      if (setupNeeded) {
+        throw new Error(
+          'Submit either blocked or setupNeeded, not both: setupNeeded only when the testing Service or its test runner is missing.',
+        );
+      }
+      assertNothingRan(captured, 'blocked', failureReason);
+      if (captured.conclusion && !captured.conclusion.setupNeeded) {
+        throw new Error('This run already has a final result.');
+      }
+      return reopenSetupNeeded(captured);
+    });
   }
 
   /**
@@ -269,10 +360,10 @@ export class TestRunProgressStore {
     });
   }
 
-  /** Readies a blocked run to run again with the person's corrected setup. */
+  /** Readies a run that never started to run again with the person's current setup. */
   async retryBlocked(runId: string, guidance: string | null): Promise<TestRunProgress> {
     return this.update(runId, (current) => {
-      const run = reopenBlocked(this.requireCaptured(current));
+      const run = withoutUnexecuted(this.requireCaptured(current));
       return { ...run, test: { ...run.test, guidance } };
     });
   }

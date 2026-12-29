@@ -38,7 +38,7 @@ import type {
   RepositoryPlacementReviewPayload,
   RepositoryPlacementReviewSubmission,
 } from "../../../api";
-import { WorkflowReviewAction } from "../../../api";
+import { type MessageStatus, WorkflowReviewAction } from "../../../api";
 import type { BuildUserMessageDataInput } from "../../AgentSession/runtime/hooks/directTriggerInput";
 import type { ConversationMessage } from "../../../types/conversation";
 import type { UIAction } from "../../../types/userTracking";
@@ -153,6 +153,7 @@ export type FieldComponentContext = {
   planId?: string;
   stepId?: string;
   messageCreatedAt?: string;
+  messageStatus?: MessageStatus;
   messageData?: SystemMessageData;
   parentMessageData?: SystemMessageData;
   /** True when this message is the last one in the conversation timeline. */

@@ -1,3 +1,8 @@
+import {
+  NotProjectChange,
+  ProjectChange,
+  fromBody,
+} from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -45,6 +50,7 @@ export class QueueController {
     return this.jobEnqueuer.getQueueStats(organizationId);
   }
 
+  @ProjectChange({ in: [fromBody('project', 'projectId')] })
   @Post('artifacts/generate')
   @ApiOperation({ summary: 'Queue an artifact generation job' })
   @ApiResponse({ status: 201, description: 'Job queued successfully' })
@@ -62,6 +68,7 @@ export class QueueController {
     return this.jobEnqueuer.queueArtifactGeneration(data, context);
   }
 
+  @NotProjectChange('checkedInHandler')
   @Post(':queueName/jobs/:jobId/retry')
   @ApiOperation({ summary: 'Retry a failed job' })
   @ApiResponse({ status: 200, description: 'Job retry initiated' })

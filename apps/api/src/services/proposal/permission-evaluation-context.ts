@@ -1,3 +1,4 @@
+import { activeMembersAllowing } from 'src/auth/services/project-access.service';
 import { BadRequestException } from '@nestjs/common';
 import type { AnyTransactionClient } from 'src/prisma/prisma.service';
 import type { OrganizationId, ProjectId } from 'src/types';
@@ -8,6 +9,7 @@ import {
   resolveEntityContext,
 } from './entity-context-resolver';
 import type { EntityContext, ProposalContext } from './permission-evaluation';
+import { proposalChangesTestsNotWanted } from './proposal-tests-not-wanted';
 
 export type ProposalSourceContext = {
   source: 'user' | 'agent';
@@ -24,15 +26,7 @@ export async function resolvePermissionEvaluationContext(
   workItemTypeRegistry?: WorkItemTypeRegistryService,
 ): Promise<{ entity: EntityContext; proposal: ProposalContext }> {
   const eligibleMembers = await tx.projectMember.findMany({
-    where: {
-      projectId,
-      user: {
-        isActive: true,
-        memberships: {
-          some: { organizationId, isActive: true },
-        },
-      },
-    },
+    where: activeMembersAllowing('approveProposals', organizationId, projectId),
     select: { userId: true },
   });
 
@@ -89,6 +83,9 @@ export async function resolvePermissionEvaluationContextWithEligibleMembers(
           : entityInput.action,
       eligibleProjectMemberIds,
       changedFields: await deriveChangedFields(tx, entityInput, context),
+      changesTestsNotWanted:
+        proposalInput.source === 'agent' &&
+        (await proposalChangesTestsNotWanted(tx, entityInput)),
     },
   };
 }

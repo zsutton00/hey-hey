@@ -1,3 +1,4 @@
+import { useApolloClient } from "@apollo/client/react";
 import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -5,14 +6,17 @@ import {
   AgentSessionConfigEntityConversationV1VersionEnum,
   AgentSessionType,
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   EntityType,
   MessageType,
   WorkflowName,
   type AgentSessionConfigEntityConversationV1,
   type RunCreatePayloadEntityConversation,
   type RunCreatePayloadExternalRecordAgent,
+  type StartRunSourceCard,
+  type TestProposalSourceCard,
 } from "../../api";
+import { refreshConversation } from "../../data/graphql/conversationCache";
+import { useProposalStartUpdates } from "../../data/hooks/useProposalStart";
 import { useCreateAgentSession } from "../../data/hooks/useCreateAgentSession";
 import { useCreateAgentSessionConversation } from "../../data/hooks/useCreateAgentSessionConversation";
 import { toOpenApiProjectId } from "../../clients/contractIdentifierAdapters";
@@ -41,8 +45,7 @@ import {
 
 // Defaults used when the caller omits model / reasoningEffort.
 const DEFAULT_MODEL = "claude-opus-4-7";
-const DEFAULT_REASONING_EFFORT =
-  ConversationStartRunRequestDtoReasoningEffortEnum.Medium;
+const DEFAULT_REASONING_EFFORT = "medium";
 
 export interface UseEntityConversationLauncherInput {
   organizationId: string;
@@ -64,19 +67,21 @@ export interface EntityConversationLaunchError {
 
 export interface EntityConversationLaunchInput extends GraphConversationLaunchInput {
   context: LineageContext;
-  /**
-   * Called with the created Agent Session id once the start succeeded, before
-   * navigation. A failed or cancelled start never calls it.
-   */
-  onLaunched?: (agentSessionId: string) => void;
+  /** The card the session is started from, which then shows it. */
+  sourceCard?: Exclude<StartRunSourceCard, TestProposalSourceCard>;
 }
 
 export const useEntityConversationLauncher = ({
   organizationId,
   projectId,
 }: UseEntityConversationLauncherInput): UseEntityConversationLauncherResult => {
+  const apolloClient = useApolloClient();
   const navigate = useNavigate();
   const pathService = usePathService();
+  const proposalStart = useProposalStartUpdates(
+    organizationId,
+    "PROPOSAL_SESSION",
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<EntityConversationLaunchError | null>(
     null,
@@ -115,7 +120,7 @@ export const useEntityConversationLauncher = ({
       disableCodexSystemPrompt,
       sessionMethod,
       projectModeSelection,
-      onLaunched,
+      sourceCard,
     }: EntityConversationLaunchInput): Promise<boolean> => {
       setIsLoading(true);
       setError(null);
@@ -299,8 +304,7 @@ export const useEntityConversationLauncher = ({
                       : agentSessionConfig,
                   }),
               reasoningEffort:
-                (reasoningEffort as ConversationStartRunRequestDtoReasoningEffortEnum | null) ??
-                DEFAULT_REASONING_EFFORT,
+                (reasoningEffort as string | null) ?? DEFAULT_REASONING_EFFORT,
               // TODO phase 4: thread provider into buildRunContext once non-Claude support lands
               provider: provider as ConversationStartRunRequestDtoProviderEnum,
               ...(skillSelection ? { skillSelection } : {}),
@@ -322,6 +326,7 @@ export const useEntityConversationLauncher = ({
                     ...worktreeFor(servicePlaceChoices),
                   }
                 : {}),
+              ...(sourceCard ? { sourceCard } : {}),
               initialMessage: { role: MessageType.User },
             },
           });
@@ -330,6 +335,9 @@ export const useEntityConversationLauncher = ({
           startRunResult.state !== "succeeded" &&
           startRunResult.state !== "accepted"
         ) {
+          if (sourceCard?.kind === "PROPOSAL_SESSION") {
+            void proposalStart.refresh(sourceCard.proposalId);
+          }
           setError({
             code:
               startRunResult.state === "cancelled"
@@ -343,7 +351,11 @@ export const useEntityConversationLauncher = ({
           return false;
         }
 
-        onLaunched?.(session.id);
+        if (sourceCard?.kind === "PROPOSAL_SESSION") {
+          await proposalStart.markStarted(sourceCard.proposalId, session.id);
+        } else if (sourceCard) {
+          void refreshConversation(apolloClient, sourceCard.conversationId);
+        }
 
         navigate(
           pathService.entityConversation({
@@ -356,6 +368,9 @@ export const useEntityConversationLauncher = ({
         );
         return true;
       } catch (err) {
+        if (sourceCard?.kind === "PROPOSAL_SESSION") {
+          void proposalStart.refresh(sourceCard.proposalId);
+        }
         setError({
           code: null,
           message: getErrorMessage(err, "Failed to start entity conversation."),
@@ -366,11 +381,13 @@ export const useEntityConversationLauncher = ({
       }
     },
     [
+      apolloClient,
       interactionAccessResolver,
       navigate,
       organizationId,
       pathService,
       projectId,
+      proposalStart,
     ],
   );
 

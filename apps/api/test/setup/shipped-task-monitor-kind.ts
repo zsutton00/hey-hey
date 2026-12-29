@@ -5,6 +5,8 @@ const FLYWAY_DIR = resolve(__dirname, '../../db/flyway');
 const TEST_KIND_MIGRATION = 'V2026.11.29.204257__publish_test_monitor_kind.sql';
 const TEST_SETUP_NEEDED_MIGRATION =
   'V2026.12.13.072231__declare_test_monitor_setup_needed_verdict.sql';
+const TEST_NOT_RUN_MIGRATION =
+  'V2026.12.27.193000__declare_test_monitor_not_run_verdict.sql';
 
 function dollarQuotedJson(file: string, tag: string): unknown {
   const sql = readFileSync(resolve(FLYWAY_DIR, file), 'utf8');
@@ -26,7 +28,10 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
   const kind = dollarQuotedJson(
     'V2026.11.13.064226__publish_task_monitor_task_kind.sql',
     'kind',
-  ) as { allowedRuntimeProviders: string[] };
+  ) as {
+    allowedLaunchMethods: string[];
+    allowedRuntimeProviders: string[];
+  };
   const policies = dollarQuotedJson(
     'V2026.11.15.224545__publish_task_monitor_kind_policies.sql',
     'policies',
@@ -39,6 +44,10 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
     ...policies,
     ...kind,
     allowedNodeRoles: ['work-item'],
+    // A later migration removes Plan and publishes no literal of its own.
+    allowedLaunchMethods: kind.allowedLaunchMethods.filter(
+      (method) => method !== 'plan',
+    ),
     allowedRuntimeProviders: [
       ...kind.allowedRuntimeProviders,
       ...(dollarQuotedJson(
@@ -61,14 +70,18 @@ export function shippedTaskMonitorKind(): Record<string, unknown> {
 /** The `test` monitor kind the shipped migrations publish beside Task. */
 export function shippedTestMonitorKind(): Record<string, unknown> {
   const kind = dollarQuotedJson(TEST_KIND_MIGRATION, 'kind') as {
-    display: { verdicts: unknown[] };
+    display: { verdicts: Array<{ verdict: string }> };
   };
+  const notRun = dollarQuotedJson(TEST_NOT_RUN_MIGRATION, 'verdict');
   return {
     ...kind,
     display: {
       ...kind.display,
       verdicts: [
-        ...kind.display.verdicts,
+        // The migration lists Not run just before Blocked.
+        ...kind.display.verdicts.flatMap((declared) =>
+          declared.verdict === 'BLOCKED' ? [notRun, declared] : [declared],
+        ),
         dollarQuotedJson(TEST_SETUP_NEEDED_MIGRATION, 'verdict'),
       ],
     },

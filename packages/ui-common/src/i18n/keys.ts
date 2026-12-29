@@ -724,6 +724,7 @@ export const KEYS = {
     failed: "conversation.failed" as const,
     completed: "conversation.completed" as const,
     systemMessageFailed: "conversation.systemMessageFailed" as const,
+    newMessages: "conversation.newMessages" as const,
     tabs: {
       active: "conversation.tabs.active" as const,
       history: "conversation.tabs.history" as const,

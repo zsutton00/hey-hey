@@ -21,6 +21,7 @@ import { useConversationMessages } from "../../../data/hooks/useConversationMess
 import { useSubmitTaskMonitorCommand } from "../../../data/hooks/useSubmitTaskMonitorCommand";
 import { MarkdownRenderer } from "../../shared/MarkdownRenderer";
 import { useConversationContext } from "./ConversationContext";
+import { useProjectAccess } from "../../ProjectAccess";
 
 type InterventionCardData = Pick<
   TaskMonitorInterventionSystemMessageData,
@@ -182,6 +183,7 @@ const OwnedIntervention = ({
   taskMonitorId: string;
   refetchMessages: ReturnType<typeof useConversationMessages>["refetch"];
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { activeConversation, project } = useConversationContext();
   const state = useProjectWorkItemExecutionState(
     project.organizationId,
@@ -432,7 +434,8 @@ const OwnedIntervention = ({
           </SolidAlert>
         ) : null}
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          {actionable &&
+          {startAgentSessions &&
+            actionable &&
             choices.map((choice) => {
               const presentation = getChoicePresentation(choice);
               const isRetry = pendingRequest?.command.resolution === choice;

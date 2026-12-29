@@ -839,6 +839,32 @@ describe('entity.sections as readable markdown', () => {
     expect(rendered).not.toMatch(/[{"]/u);
   });
 
+  it('tells agents which requirement does not want Tests, with who, when and why', () => {
+    const choice = {
+      reason: 'Checked by the yearly audit.',
+      recordedAt: '2026-12-19T09:30:00.000Z',
+      recordedBy: 'Ana',
+    };
+    const record = { designedBy: [], fulfilledBy: [], contracts: [] };
+    const marked = JSON.stringify({
+      records: [
+        { ...record, id: 'r1', statement: 'Events are kept.', testsNotWanted: choice },
+        { ...record, id: 'r2', statement: 'Events are listed.' },
+      ],
+    });
+
+    const lines = render(featureWith([{ key: 'requirements', order: 0, markdown: marked }])).split(
+      '\n',
+    );
+
+    const markedLine = lines.find((line) => line.includes('Events are kept.'));
+    expect(markedLine).toContain('Tests not wanted');
+    expect(markedLine).toContain('2026-12-19');
+    expect(markedLine).toContain(choice.recordedBy);
+    expect(markedLine).toContain(choice.reason);
+    expect(lines).toContain('- Events are listed.');
+  });
+
   it('falls back to raw text for a malformed requirements section only', () => {
     const rendered = render(
       featureWith([

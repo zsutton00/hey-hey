@@ -17,6 +17,7 @@ import { CodingPlanDiscrepancyField } from "../CodingPlanDiscrepancyField";
 import { submitPromptForRun } from "../../../AgentSession/runtime/hooks/usePromptRunSubmission";
 import { LocalPromptType } from "../../../../api";
 import { useCodingPlanConversation } from "../useCodingPlanConversation";
+import { savedPlanFindings } from "../../../../test/codingPlanFindingFixtures";
 import { renderHook, act } from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
@@ -453,7 +454,53 @@ describe("conversational planning controls", () => {
     expect(screen.queryByTestId("coding-plan-discrepancies")).toBeNull();
   });
 
-  it("shows Project context separately from severity, with direction and follow-through", () => {
+  it("shows only the findings of a saved plan that the user has not answered", () => {
+    const { open, accepted, answeredAsBehaviorChange, behaviorChange } =
+      savedPlanFindings;
+    const withdrawn = {
+      ...open,
+      disposition: "withdrawn",
+      discrepancyText: "This concern was mistaken.",
+    };
+    const config = {
+      field: "plan",
+      type: "coding_plan_version",
+      payload: {
+        ...planning,
+        discrepancies: [
+          open,
+          accepted,
+          answeredAsBehaviorChange,
+          behaviorChange,
+          withdrawn,
+        ],
+      },
+    };
+    const { rerender } = render(
+      <CodingPlanApprovalField config={config} context={context} />,
+    );
+
+    expect(screen.getAllByTestId("coding-plan-discrepancy")).toHaveLength(2);
+    expect(screen.getByText(open.discrepancyText)).toBeVisible();
+    expect(screen.getByText(behaviorChange.discrepancyText)).toBeVisible();
+    expect(screen.queryByText("Open")).toBeNull();
+
+    rerender(
+      <CodingPlanApprovalField
+        config={{
+          ...config,
+          payload: {
+            ...planning,
+            discrepancies: [accepted, answeredAsBehaviorChange, withdrawn],
+          },
+        }}
+        context={context}
+      />,
+    );
+    expect(screen.queryByTestId("coding-plan-discrepancies")).toBeNull();
+  });
+
+  it("shows Project context separately from severity, without direction or follow-through", () => {
     render(
       <CodingPlanDiscrepancyField
         config={{
@@ -483,13 +530,11 @@ describe("conversational planning controls", () => {
     expect(
       screen.getByRole("img", { name: "Medium severity" }),
     ).toHaveAttribute("data-testid", "WarningIcon");
-    expect(screen.getByText("Open")).toBeVisible();
     expect(
-      screen.getByText("Proceed, we will fix it afterwards."),
-    ).toBeVisible();
-    expect(
-      screen.getByText("Verify the requirement is reconciled."),
-    ).toBeVisible();
+      screen.queryByText(
+        /^Open$|Proceed, we will fix it|Verify the requirement is reconciled/,
+      ),
+    ).toBeNull();
   });
 
   it.each(["changes_existing_behavior", "repair_planned"] as const)(

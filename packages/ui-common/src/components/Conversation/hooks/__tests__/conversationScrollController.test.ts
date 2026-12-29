@@ -1,12 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  navigateToConversationTarget,
-  revealLatestConversationContent,
-  waitForConversationTarget,
-} from "../conversationScrollController";
+import { navigateToConversationTarget } from "../conversationScrollController";
 
 describe("explicit conversation moves", () => {
-  it("moves only the declared owner and accounts for its border", () => {
+  it("moves only the declared owner below its border and pinned bars", () => {
     const outer = document.createElement("div");
     const owner = document.createElement("div");
     const target = document.createElement("div");
@@ -31,44 +27,18 @@ describe("explicit conversation moves", () => {
       top: 348,
       behavior: "smooth",
     });
-    revealLatestConversationContent(owner);
+    navigateToConversationTarget(owner, target, {
+      coveredTop: 48,
+      offset: 20,
+      behavior: "instant",
+    });
     expect(owner.scrollTo).toHaveBeenLastCalledWith({
-      top: 1800,
+      top: 320,
       behavior: "instant",
     });
     expect(outerScroll).not.toHaveBeenCalled();
     expect(owner.style.overflowAnchor).toBe("");
     navigateToConversationTarget(owner, outer);
     expect(owner.scrollTo).toHaveBeenCalledTimes(2);
-  });
-
-  it("waits for one mount and stops observing after the explicit move", async () => {
-    const owner = document.createElement("div");
-    const mounted = vi.fn();
-    const stop = waitForConversationTarget(
-      owner,
-      () => owner.querySelector("article"),
-      mounted
-    );
-    owner.append(document.createElement("article"));
-    await Promise.resolve();
-    expect(mounted).toHaveBeenCalledOnce();
-    owner.append(document.createElement("p"));
-    await Promise.resolve();
-    expect(mounted).toHaveBeenCalledOnce();
-    stop();
-  });
-
-  it("cancels a delayed move on cleanup", async () => {
-    const owner = document.createElement("div");
-    const mounted = vi.fn();
-    waitForConversationTarget(
-      owner,
-      () => owner.querySelector("article"),
-      mounted
-    )();
-    owner.append(document.createElement("article"));
-    await Promise.resolve();
-    expect(mounted).not.toHaveBeenCalled();
   });
 });

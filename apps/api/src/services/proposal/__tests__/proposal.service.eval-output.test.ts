@@ -121,7 +121,10 @@ describe('ProposalService eval target output', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ProposalService,
-        ProjectAccessService,
+        {
+          provide: ProjectAccessService,
+          useValue: { assertProjectRole: jest.fn() },
+        },
         {
           provide: ProjectApprovalPolicyService,
           useValue: createTestProjectApprovalPolicyService(),

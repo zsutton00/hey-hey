@@ -298,6 +298,48 @@ describe("TaskUpdateRenderer visual section review", () => {
     );
   });
 
+  it("says a proposed replacement image was resized", () => {
+    render(
+      <MemoryRouter>
+        <TaskUpdateRenderer
+          proposal={{
+            ...proposal,
+            updates: {
+              sections: [
+                {
+                  key: "screenshot",
+                  content: {
+                    mimeType: "image/webp",
+                    data: "A".repeat(1_120_000),
+                    resizedFrom: { mimeType: "image/png", bytes: 2_100_000 },
+                  },
+                },
+              ],
+            },
+          }}
+          existing={existing}
+          status={{ state: "pending" }}
+          onApply={() => {}}
+          workItemTypeDefinition={{
+            ...definition,
+            sections: [
+              {
+                key: "screenshot",
+                label: "Screenshot",
+                kind: "json",
+                schemaRef: "#/components/schemas/ImageSectionContent",
+              },
+            ],
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("image-section-resized")).toHaveTextContent(
+      "Resized from 2.1 MB PNG to 840 KB WebP",
+    );
+  });
+
   it("shows each proposed visual section as one full-width After preview", () => {
     renderProposal();
 

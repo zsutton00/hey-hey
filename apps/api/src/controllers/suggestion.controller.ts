@@ -1,3 +1,8 @@
+import {
+  ProjectChange,
+  type ProjectRefSource,
+  fromBody,
+} from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -51,6 +56,14 @@ import { createSuggestedTaskWorkflow } from '../workflows/create-suggested-task.
 import { CreateSuggestedTaskWorkflowInput } from '../workflows/create-suggested-task.types';
 import { createSuggestedDesignDocWorkflow } from '../workflows/create-suggested-design-doc.workflow';
 import { CreateSuggestedDesignDocWorkflowInput } from '../workflows/create-suggested-design-doc.types';
+
+/** An earlier decision stays with the conversation it was recorded for. */
+const recordedSuggestion: ProjectRefSource = (request, resources) => {
+  const { organizationId, type, suggestionId } = request.params;
+  return organizationId && type && suggestionId
+    ? resources.suggestionSources(organizationId, type, suggestionId)
+    : [];
+};
 
 @ApiTags('Suggestions')
 @ApiBearerAuth()
@@ -122,6 +135,13 @@ export class SuggestionController {
     };
   }
 
+  @ProjectChange({
+    in: [
+      fromBody('conversation', 'sourceConversationId'),
+      fromBody('message', 'sourceMessageId'),
+      recordedSuggestion,
+    ],
+  })
   @Post(':type/:suggestionId')
   @ApiOperation({
     summary: 'Record an accept/reject decision for a suggestion',
@@ -153,6 +173,12 @@ export class SuggestionController {
     return this.toResponseDto(result);
   }
 
+  @ProjectChange({
+    in: [
+      fromBody('project', 'projectId'),
+      fromBody('conversation', 'sourceConversationId'),
+    ],
+  })
   @Post('generate-task')
   @ApiOperation({
     summary: 'Generate a single task from a suggested action selection',
@@ -277,6 +303,12 @@ export class SuggestionController {
     return { workflowId };
   }
 
+  @ProjectChange({
+    in: [
+      fromBody('project', 'projectId'),
+      fromBody('conversation', 'sourceConversationId'),
+    ],
+  })
   @Post('generate-design-doc')
   @ApiOperation({
     summary: 'Generate a design doc from a suggested action selection',

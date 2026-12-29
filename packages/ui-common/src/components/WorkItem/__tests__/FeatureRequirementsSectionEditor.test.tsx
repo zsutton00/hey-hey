@@ -424,6 +424,46 @@ describe("FeatureRequirementsSectionEditor", () => {
     expect(latest()[0].fulfilledBy).toEqual([]);
   });
 
+  it("marks one requirement as not wanting Tests with an optional reason, keeps it through other edits, and undoes it", () => {
+    const { latest } = renderEditor([
+      record(uuid("1"), "One"),
+      record(uuid("2"), "Two"),
+    ]);
+    const row = () => screen.getAllByTestId("requirement-editor-row")[0];
+
+    fireEvent.click(
+      within(row()).getByTestId("requirement-tests-not-wanted-action"),
+    );
+    const reason = within(row()).getByTestId("requirement-tests-reason-input");
+    fireEvent.change(reason, { target: { value: " Checked by audit " } });
+    fireEvent.keyDown(reason, { key: "Enter" });
+
+    expect(latest()).toEqual([
+      {
+        ...record(uuid("1"), "One"),
+        testsNotWanted: { reason: "Checked by audit" },
+      },
+      record(uuid("2"), "Two"),
+    ]);
+
+    fireEvent.change(screen.getAllByTestId("requirement-statement-input")[0], {
+      target: { value: "One edited" },
+    });
+    expect(latest()[0].testsNotWanted).toEqual({ reason: "Checked by audit" });
+
+    fireEvent.click(within(row()).getByTestId("requirement-tests-wanted"));
+    expect(latest()[0]).toEqual(record(uuid("1"), "One edited"));
+
+    fireEvent.click(
+      within(row()).getByTestId("requirement-tests-not-wanted-action"),
+    );
+    fireEvent.keyDown(
+      within(row()).getByTestId("requirement-tests-reason-input"),
+      { key: "Enter" },
+    );
+    expect(latest()[0].testsNotWanted).toEqual({});
+  });
+
   it("fails closed on content that is not the canonical schema", () => {
     render(
       <ThemeProvider theme={createTheme()}>

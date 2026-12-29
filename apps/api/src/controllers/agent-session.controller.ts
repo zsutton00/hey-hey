@@ -1,3 +1,8 @@
+import {
+  NotProjectChange,
+  ProjectChange,
+  fromParam,
+} from '../auth/project-operation';
 import { assertDecisionServicePlaceChoices } from '../services/service-place-choices.validator';
 import { MessageService } from '../services/message.service';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
@@ -103,6 +108,7 @@ import {
 const VALID_WORKFLOW_TYPES = Object.values(WorkflowName) as string[];
 
 @ApiTags('AgentSessions')
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions',
 )
@@ -120,6 +126,7 @@ export class AgentSessionController {
     private readonly messageService: MessageService,
   ) {}
 
+  @NotProjectChange('read')
   @Post(':agentSessionId/cli-reads')
   @UseGuards(ControllerBindingOriginGuard)
   @HttpCode(HttpStatus.OK)
@@ -566,6 +573,10 @@ export class AgentSessionController {
     });
   }
 
+  @ProjectChange({
+    capability: 'runAgentSessions',
+    in: [fromParam('agentSession', 'agentSessionId')],
+  })
   @Patch(':agentSessionId')
   @ApiOperation({ summary: 'Update an agent session' })
   @ApiParam({ name: 'organizationId', description: 'Organization ID' })
@@ -734,6 +745,10 @@ export class AgentSessionController {
     }
   }
 
+  @ProjectChange({
+    capability: 'runAgentSessions',
+    in: [fromParam('agentSession', 'agentSessionId')],
+  })
   @Post(':agentSessionId/stop')
   @HttpCode(204)
   @ApiOperation({
@@ -1287,6 +1302,10 @@ export class AgentSessionController {
     return { restarted: true, conversationId: replacement.conversationId };
   }
 
+  @ProjectChange({
+    capability: 'runAgentSessions',
+    in: [fromParam('agentSession', 'agentSessionId')],
+  })
   @Delete(':agentSessionId')
   @HttpCode(204)
   @ApiOperation({ summary: 'Delete an agent session' })

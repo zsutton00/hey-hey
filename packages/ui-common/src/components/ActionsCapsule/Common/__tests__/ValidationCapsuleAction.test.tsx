@@ -1,5 +1,6 @@
 import React from "react";
 import { act, render } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ValidationCapsuleAction } from "../ValidationCapsuleAction";
@@ -7,15 +8,13 @@ import { ParentTaskValidationCapsuleAction } from "../ParentTaskValidationCapsul
 import { ActionsCapsuleProvider } from "../../ActionsCapsuleProvider";
 import { useActionsCapsule } from "../../ActionsCapsuleContext";
 
-const mockLaunch = vi.fn().mockResolvedValue({ id: "session-validation-1" });
-const useValidationLauncherMock = vi.fn(() => ({
-  launch: mockLaunch,
-  isPending: false,
-  error: null,
-}));
-
-vi.mock("../../../AgentSession/useValidationLauncher", () => ({
-  useValidationLauncher: (input: unknown) => useValidationLauncherMock(input),
+// Starting is covered by validationStart.integration.test.tsx; here, what is asked for.
+const startWindow = vi.fn();
+vi.mock("../../../AgentSession/StartValidationDialog", () => ({
+  StartValidationDialog: ({ target }: { target: unknown }) => {
+    startWindow(target);
+    return null;
+  },
 }));
 
 const useTaskHierarchyMock = vi.fn();
@@ -42,16 +41,19 @@ const ActionsHarness: React.FC<{
 };
 
 const renderWithProvider = (ui: React.ReactNode) =>
-  render(<ActionsCapsuleProvider>{ui}</ActionsCapsuleProvider>);
+  render(
+    <MemoryRouter>
+      <ActionsCapsuleProvider>{ui}</ActionsCapsuleProvider>
+    </MemoryRouter>,
+  );
 
 beforeEach(() => {
-  mockLaunch.mockClear();
-  useValidationLauncherMock.mockClear();
+  startWindow.mockClear();
   useTaskHierarchyMock.mockReset();
 });
 
 describe("ValidationCapsuleAction", () => {
-  it("registers a click-behavior action that launches with scope=task", async () => {
+  it("registers a click-behavior action that starts a validation with scope=task", async () => {
     const snapshots: RegisteredAction[][] = [];
     renderWithProvider(
       <>
@@ -62,7 +64,7 @@ describe("ValidationCapsuleAction", () => {
           projectId="proj-1"
         />
         <ActionsHarness onActions={(actions) => snapshots.push(actions)} />
-      </>
+      </>,
     );
 
     const latest = snapshots[snapshots.length - 1]!;
@@ -74,14 +76,13 @@ describe("ValidationCapsuleAction", () => {
       latest[0]!.onClick?.();
     });
 
-    expect(mockLaunch).toHaveBeenCalledTimes(1);
-    expect(mockLaunch).toHaveBeenCalledWith({
+    expect(startWindow).toHaveBeenCalledWith({
       scope: "task",
       entityId: "task-1",
     });
   });
 
-  it("registers a plan_stage entry that launches with the stage id as entityId", async () => {
+  it("registers a plan_stage entry that starts with the stage id as entityId", async () => {
     const snapshots: RegisteredAction[][] = [];
     renderWithProvider(
       <>
@@ -93,7 +94,7 @@ describe("ValidationCapsuleAction", () => {
           projectId="proj-1"
         />
         <ActionsHarness onActions={(actions) => snapshots.push(actions)} />
-      </>
+      </>,
     );
 
     const latest = snapshots[snapshots.length - 1]!;
@@ -104,7 +105,7 @@ describe("ValidationCapsuleAction", () => {
       latest[0]!.onClick?.();
     });
 
-    expect(mockLaunch).toHaveBeenCalledWith({
+    expect(startWindow).toHaveBeenCalledWith({
       scope: "plan_stage",
       entityId: "stage-9",
       planId: "plan-3",
@@ -122,7 +123,7 @@ describe("ValidationCapsuleAction", () => {
           projectId="proj-1"
         />
         <ActionsHarness onActions={(actions) => snapshots.push(actions)} />
-      </>
+      </>,
     );
 
     const latest = snapshots[snapshots.length - 1]!;
@@ -146,7 +147,7 @@ describe("ParentTaskValidationCapsuleAction", () => {
           projectId="proj-1"
         />
         <ActionsHarness onActions={(actions) => snapshots.push(actions)} />
-      </>
+      </>,
     );
 
     const latest = snapshots[snapshots.length - 1]!;
@@ -168,7 +169,7 @@ describe("ParentTaskValidationCapsuleAction", () => {
           projectId="proj-1"
         />
         <ActionsHarness onActions={(actions) => snapshots.push(actions)} />
-      </>
+      </>,
     );
 
     const latest = snapshots[snapshots.length - 1]!;
@@ -179,7 +180,7 @@ describe("ParentTaskValidationCapsuleAction", () => {
       latest[0]!.onClick?.();
     });
 
-    expect(mockLaunch).toHaveBeenCalledWith({
+    expect(startWindow).toHaveBeenCalledWith({
       scope: "parent_task",
       entityId: "parent-1",
       taskId: "parent-1",

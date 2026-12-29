@@ -7,7 +7,7 @@ import {
   type AgentSessionDto,
 } from "../../api";
 import { useActionsCapsule } from "../ActionsCapsule";
-import { useValidationLauncher } from "./useValidationLauncher";
+import { StartValidationDialog } from "./StartValidationDialog";
 
 interface CompleteSessionPanelProps {
   taskId: string;
@@ -41,13 +41,7 @@ export const CompleteSessionPanel = ({
   >(null);
   const [view, setView] = useState<PanelView>("status");
 
-  const launcher = useValidationLauncher({
-    organizationId: organizationId ?? "",
-    projectId: projectId ?? "",
-    ...(onValidationSessionCreated
-      ? { onSessionCreated: onValidationSessionCreated }
-      : {}),
-  });
+  const [startingValidation, setStartingValidation] = useState(false);
 
   const canOfferValidation = Boolean(organizationId && projectId);
   const isVerifying = currentStatus === WorkStatus.Verifying;
@@ -81,12 +75,8 @@ export const CompleteSessionPanel = ({
     }
   };
 
-  const handleStartValidation = async () => {
-    await launcher.launch({
-      scope: ValidationLaunchContextScopeEnum.Task,
-      entityId: taskId,
-      taskId,
-    });
+  const handleValidationStarted = async (session: AgentSessionDto) => {
+    onValidationSessionCreated?.(session);
     await finishAndCollapse();
   };
 
@@ -104,22 +94,35 @@ export const CompleteSessionPanel = ({
           <Button
             variant="contained"
             size="small"
-            disabled={launcher.isPending}
-            onClick={() => void handleStartValidation()}
+            onClick={() => setStartingValidation(true)}
             data-testid="complete-session-start-validation"
           >
-            {launcher.isPending ? "Starting..." : "Start validation"}
+            Start validation
           </Button>
           <Button
             variant="text"
             size="small"
-            disabled={launcher.isPending}
             onClick={() => void finishAndCollapse()}
             data-testid="complete-session-validation-done"
           >
             Done
           </Button>
         </Stack>
+        {startingValidation && organizationId && projectId ? (
+          <StartValidationDialog
+            organizationId={organizationId}
+            projectId={projectId}
+            target={{
+              scope: ValidationLaunchContextScopeEnum.Task,
+              entityId: taskId,
+              taskId,
+            }}
+            preferredMachineId={null}
+            session={null}
+            onStarted={(session) => void handleValidationStarted(session)}
+            onClose={() => setStartingValidation(false)}
+          />
+        ) : null}
       </Stack>
     );
   }

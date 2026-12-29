@@ -1,16 +1,23 @@
-import { BadRequestException } from '@nestjs/common';
+import { activeMembersAllowing } from 'src/auth/services/project-access.service';
+import { BadRequestException, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type {
   FutureRevisionBaseline,
   FutureRevisionContent,
   ProjectReadyFuture,
 } from '@hey-hey/contracts/api/models';
+import { EVENT_TYPES } from '../../core/events/types/event.types';
+import { taskStatusTransition } from '../tasks/task-status-transition';
 import type { WorkItemTypeRegistryService } from '../tasks/work-item-type-registry.service';
 import { deriveChangedFields } from './entity-context-resolver';
-import { futureCompletionEligibility } from './future-revision';
+import {
+  futureCompletionEligibility,
+  isFutureDependencyReady,
+} from './future-revision';
 import { evaluatePermissions } from './permission-evaluation';
 import type { ProjectApprovalPolicy } from './project-approval-policy.service';
 import { deriveProposalSourceContext } from './proposal-response-policy';
+import { proposalChangesTestsNotWanted } from './proposal-tests-not-wanted';
 
 const futureSelection = {
   id: true,
@@ -22,6 +29,54 @@ const futureSelection = {
   result: true,
   dependencies: { select: { targetEntityId: true } },
 } satisfies Prisma.ProposalFutureSelect;
+
+const logger = new Logger('ProjectReadyFutures');
+
+/** When each work item last moved from not ready to ready, per its recorded status history. */
+async function readLatestReadyTimes(
+  db: Prisma.TransactionClient,
+  taskTypes: ReadonlyMap<string, string>,
+) {
+  const readyTimes = new Map<string, Date>();
+  if (taskTypes.size === 0) {
+    return readyTimes;
+  }
+
+  const events = await db.outboxEvent.findMany({
+    where: {
+      aggregateId: { in: [...taskTypes.keys()] },
+      eventType: EVENT_TYPES.TASK.STATUS_CHANGED,
+    },
+    orderBy: { createdAt: 'asc' },
+    select: { aggregateId: true, createdAt: true, payload: true },
+  });
+
+  for (const event of events) {
+    const type = taskTypes.get(event.aggregateId);
+    if (!type) {
+      continue;
+    }
+
+    const transition = taskStatusTransition.safeParse(event.payload);
+    if (!transition.success) {
+      logger.warn('Unreadable task status transition', {
+        taskId: event.aggregateId,
+        issues: transition.error.issues,
+      });
+      continue;
+    }
+
+    const { previousStatus, newStatus } = transition.data;
+    if (
+      isFutureDependencyReady(type, newStatus) &&
+      !isFutureDependencyReady(type, previousStatus)
+    ) {
+      readyTimes.set(event.aggregateId, event.createdAt);
+    }
+  }
+
+  return readyTimes;
+}
 
 /** Selection needs no history, pending refinements, dependency titles or baseline reconciliation. */
 export async function readProjectReadyCandidates(
@@ -88,21 +143,23 @@ export async function readProjectReadyCandidates(
       select: { id: true, name: true, archivedAt: true },
     }),
     db.projectMember.findMany({
-      where: {
+      where: activeMembersAllowing(
+        'approveProposals',
+        organizationId,
         projectId,
-        user: {
-          isActive: true,
-          memberships: { some: { organizationId, isActive: true } },
-        },
-      },
+      ),
       select: { userId: true },
     }),
   ]);
   const eligibleMemberIds = members.map((m) => m.userId);
-  if (eligibleMemberIds.length === 0)
-    throw new BadRequestException(
-      'Permission evaluation requires at least one active project member',
-    );
+  // With nobody who may approve or apply, nothing is ready. Still readable.
+  if (eligibleMemberIds.length === 0) {
+    return {
+      candidates: [],
+      eligibleMemberIds,
+      unavailableCount: futures.length,
+    };
+  }
   const proposalById = new Map(proposals.map((p) => [p.id, p]));
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const docById = new Map(docs.map((d) => [d.id, d]));
@@ -110,7 +167,9 @@ export async function readProjectReadyCandidates(
     item: ProjectReadyFuture;
     baseline: FutureRevisionBaseline;
     result: FutureRevisionContent;
+    approvedAt: Date;
   }[] = [];
+  const dependencyTypes = new Map<string, string>();
   let unavailableCount = 0;
   for (const future of futures) {
     const proposal = proposalById.get(future.latestProposalId);
@@ -158,6 +217,10 @@ export async function readProjectReadyCandidates(
             ...deriveProposalSourceContext(proposal),
             action: 'UPDATE',
             eligibleProjectMemberIds: eligibleMemberIds,
+            changesTestsNotWanted: await proposalChangesTestsNotWanted(
+              db,
+              proposal,
+            ),
             changedFields: await deriveChangedFields(db, proposal, {
               ...scope,
               workItemTypeRegistry: registry,
@@ -175,7 +238,19 @@ export async function readProjectReadyCandidates(
           .map((r) => r.userId),
       ).size;
       if (approvals < required) continue;
+      const approvalTimes = proposal.approvalRecords
+        .filter((r) => r.type === 'APPROVAL')
+        .map((r) => r.createdAt)
+        .sort((left, right) => left.getTime() - right.getTime());
+      for (const { targetEntityId } of future.dependencies) {
+        const dependency = taskById.get(targetEntityId);
+        if (dependency) {
+          dependencyTypes.set(dependency.id, dependency.type);
+        }
+      }
       candidates.push({
+        // The approval that met the threshold; none is needed at zero.
+        approvedAt: approvalTimes[required - 1] ?? proposal.createdAt,
         baseline,
         result: future.result as unknown as FutureRevisionContent,
         item: {
@@ -204,5 +279,19 @@ export async function readProjectReadyCandidates(
       unavailableCount += 1;
     }
   }
+  const readyTimes = await readLatestReadyTimes(db, dependencyTypes);
+  const dependencyIdsByFuture = new Map(
+    futures.map((f) => [f.id, f.dependencies.map((d) => d.targetEntityId)]),
+  );
+  const becameReadyAt = ({ item, approvedAt }: (typeof candidates)[number]) =>
+    Math.max(
+      approvedAt.getTime(),
+      ...(dependencyIdsByFuture.get(item.futureId) ?? []).map(
+        (id) => readyTimes.get(id)?.getTime() ?? 0,
+      ),
+    );
+  // Newest first. The sort is stable, so ties keep the query's ID order.
+  candidates.sort((left, right) => becameReadyAt(right) - becameReadyAt(left));
+
   return { candidates, eligibleMemberIds, unavailableCount };
 }

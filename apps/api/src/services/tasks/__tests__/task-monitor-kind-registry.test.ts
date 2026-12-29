@@ -199,7 +199,7 @@ describe('effective monitor kind for the TASK_MONITOR type', () => {
         key: 'task',
         acceptance: { type: 'COMPLETE_ITEM' },
         allowedNodeTypes: workItemRoleTypeKeys(registry, CANONICAL_PROJECT),
-        allowedLaunchMethods: ['plan', 'open', 'quick'],
+        allowedLaunchMethods: ['open', 'quick'],
         allowedRuntimeProviders: shipped['allowedRuntimeProviders'],
         allowedReasoningEfforts: shipped['allowedReasoningEfforts'],
         start: { type: 'STATUS_TRANSITION', status: 'ACTIVE' },

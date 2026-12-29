@@ -3076,6 +3076,14 @@ WebSocketMachineChallengeResponse:
         authentication; a missing or invalid signature rejects the
         connection.
 
+SupportedExecutionStateDetail:
+  type: string
+  enum: ["TASK_MONITOR_USAGE_LIMIT_WAIT"]
+  description: >-
+    An optional detail of reported execution state added after the first release of its type.
+    TASK_MONITOR_USAGE_LIMIT_WAIT covers the Task Monitor usageLimitWait and the
+    USAGE_LIMIT_CONTINUATION action.
+
 WebSocketAuthenticatedSuccessResponse:
   type: object
   additionalProperties: false
@@ -3125,6 +3133,14 @@ WebSocketAuthenticatedSuccessResponse:
         type: string
         format: uuid
       description: Design doc IDs accepted for the connection
+    supportedExecutionStateDetails:
+      type: array
+      items:
+        $ref: "#/SupportedExecutionStateDetail"
+      description: >-
+        Optional execution-state details the platform accepts on this connection. Sent on machine
+        sign-in. A detail that is not listed, or a reply with no list, declares no support for it.
+        Later releases may add names, so readers ignore names they do not know. Grants no authority.
 
 WebSocketTerminalAuthenticationErrorResponse:
   type: object

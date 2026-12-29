@@ -7,7 +7,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentUncertaintySystemMessageData } from "../../../api";
 import { AgentUncertaintySystemMessageDataCategoryEnum } from "../../../api";
 import { createHeyTheme } from "../../../contexts/ThemeContext";
-import { UncertaintyItem } from "../UncertaintyItem";
+import {
+  UncertaintyItem,
+  UNCERTAINTY_CATEGORY_LABELS,
+} from "../UncertaintyItem";
 
 const themeWrapper = ({ children }: { children: React.ReactNode }) => (
   <ThemeProvider theme={createHeyTheme("light")}>{children}</ThemeProvider>
@@ -31,7 +34,7 @@ describe("UncertaintyItem", () => {
 
     expect(screen.getByText("Feature Sync")).toBeVisible();
     const discuss = screen.getByRole("button", {
-      name: "Discuss this uncertainty",
+      name: "Discuss this",
     });
     expect(screen.getAllByRole("button")).toEqual([discuss]);
     await userEvent.click(discuss);
@@ -138,7 +141,7 @@ describe("UncertaintyItem", () => {
   ];
 
   it.each(otherCategories)(
-    "frames %s uncertainties by severity with label, severity and category",
+    "shows %s uncertainties with a question mark, severity in its name, and category",
     (category) => {
       render(
         <UncertaintyItem
@@ -150,12 +153,13 @@ describe("UncertaintyItem", () => {
       );
 
       expect(screen.queryByText("Needs your answer")).not.toBeInTheDocument();
-      expect(screen.getByTestId("uncertainty")).toHaveAttribute(
-        "data-tone",
-        "medium",
-      );
-      expect(screen.getByText("Uncertainty")).toBeVisible();
-      expect(screen.getByText("medium severity")).toBeInTheDocument();
+      expect(
+        screen.getByText(UNCERTAINTY_CATEGORY_LABELS[category]),
+      ).toBeVisible();
+      expect(screen.queryByText(/uncertainty/i)).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("img", { name: "medium severity" }),
+      ).toHaveTextContent("?");
       expect(screen.queryByText("medium")).not.toBeInTheDocument();
       expect(screen.getByTestId("conversation-card-lead")).toHaveTextContent(
         "The available evidence is incomplete.",
@@ -166,7 +170,7 @@ describe("UncertaintyItem", () => {
   it("keeps the screen-reader severity label from taking up layout space", () => {
     render(
       <UncertaintyItem
-        category={AgentUncertaintySystemMessageDataCategoryEnum.Conflict}
+        category={AgentUncertaintySystemMessageDataCategoryEnum.FeatureSync}
         severity="low"
         statement="Two requirements disagree."
         testId="uncertainty"
@@ -181,13 +185,14 @@ describe("UncertaintyItem", () => {
     });
   });
 
-  it.each([
-    ["light", "high"],
-    ["dark", "high"],
-    ["light", "medium"],
-    ["dark", "low"],
-  ] as const)(
-    "colors the full border by severity in the %s theme (%s), never red",
+  it.each(
+    (["light", "dark"] as const).flatMap((mode) =>
+      (["low", "medium", "high"] as const).map(
+        (severity) => [mode, severity] as const,
+      ),
+    ),
+  )(
+    "keeps the slate frame and colors only the icon in the %s theme (%s)",
     (mode, severity) => {
       const theme = createHeyTheme(mode);
       baseRender(
@@ -201,13 +206,17 @@ describe("UncertaintyItem", () => {
         </ThemeProvider>,
       );
 
-      const tone = theme.palette.conversationCard.severities[severity];
       expect(screen.getByTestId("uncertainty")).toHaveStyle({
         borderStyle: "solid",
         borderWidth: "2px",
-        borderColor: tone.main,
+        borderColor: "#6F86A8",
       });
-      expect(screen.getByText("Conflict")).toBeVisible();
+      expect(
+        screen.getByRole("img", { name: `${severity} severity` }),
+      ).toHaveStyle({
+        backgroundColor:
+          theme.palette.conversationCard.severities[severity].main,
+      });
     },
   );
 
@@ -242,7 +251,7 @@ describe("UncertaintyItem", () => {
       );
 
       const control = screen.getByRole("button", {
-        name: "Discuss this uncertainty",
+        name: "Discuss this",
       });
       expect(control).toHaveTextContent("");
 

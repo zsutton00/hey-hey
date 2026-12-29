@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { EntityType, Prisma } from '@prisma/client';
 import {
   AgentSessionCurrentState,
   CommitLeftUncommittedItem,
+  CommitRefusedCommand,
   ProjectChangeCommitEntityRef,
   ProjectChangeCommitRequest,
   ProjectChangeCommitRequestCommit,
@@ -15,10 +16,15 @@ import { z } from 'zod';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { OrganizationId, UserId } from 'src/types';
 import { AgentSessionCurrentStateReadService } from '../agent-session-current-state-read.service';
+import { EntityRegistryService } from '../entity-registry/entity-registry.service';
 import {
   changesCommitConfigSchema,
   leftUncommittedSchema,
+  refusedCommandsSchema,
 } from './changes-commit-config';
+
+/** Entity types that say who did a change, not what it was for; the Changes page never titles a record by them. */
+const NON_FOCAL_ENTITY_TYPES = new Set(['AGENT_SESSION', 'SERVICE']);
 
 /**
  * A request whose session never started on its machine within this window
@@ -42,11 +48,22 @@ type CommitRow = {
   hash: unknown;
 };
 
+const unlinkedSchema = z.object({
+  requestId: z.string(),
+  implementReportIds: z.array(z.string().uuid()),
+});
+
+type UnlinkedRow = {
+  reportId: string;
+  unlinked: unknown;
+};
+
 type NoticeRow = {
   requestId: string;
   status: string | null;
   reason: string | null;
   leftUncommitted: unknown;
+  refusedCommands: unknown;
 };
 
 type LoadedRequest = {
@@ -67,6 +84,7 @@ type Notice = {
   status: string | null;
   reason: string | null;
   leftUncommitted: CommitLeftUncommittedItem[];
+  refusedCommands: CommitRefusedCommand[] | undefined;
 };
 
 /**
@@ -82,6 +100,7 @@ export class ChangeCommitRequestService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly currentState: AgentSessionCurrentStateReadService,
+    private readonly entityRegistry: EntityRegistryService,
   ) {}
 
   async listRecent(
@@ -138,26 +157,42 @@ export class ChangeCommitRequestService {
     }
 
     const requestIds = loaded.map((item) => item.config.request.requestId);
-    const [commits, notices, serviceNames, states] = await Promise.all([
-      this.readCommits(organizationId, projectId, requestIds),
-      this.readNotices(projectId, loaded),
-      this.readServiceNames(organizationId, loaded),
-      this.currentState.readLoaded(
-        loaded.map(({ session }) => ({
-          agentSessionId: session.id,
-          organizationId: session.organizationId,
-          projectId: session.projectId,
-          updatedAt: session.updatedAt,
-        })),
-      ),
-    ]);
+    const [commits, unlinked, notices, serviceNames, states] =
+      await Promise.all([
+        this.readCommits(organizationId, projectId, requestIds),
+        this.readUnlinked(organizationId, projectId, requestIds),
+        this.readNotices(projectId, loaded),
+        this.readServiceNames(organizationId, loaded),
+        this.currentState.readLoaded(
+          loaded.map(({ session }) => ({
+            agentSessionId: session.id,
+            organizationId: session.organizationId,
+            projectId: session.projectId,
+            updatedAt: session.updatedAt,
+          })),
+        ),
+      ]);
     const titles = await this.readTitles(organizationId, projectId, commits);
+    const recordTitles = await this.readRecordTitles(
+      organizationId,
+      projectId,
+      [
+        ...[...notices.values()].flatMap((notice) =>
+          notice.leftUncommitted.flatMap(
+            (item) => item.implementReportId ?? [],
+          ),
+        ),
+        ...[...unlinked.values()].flatMap((ids) => [...ids]),
+      ],
+    );
 
     const requests = loaded.map(({ session, config }) => {
       const { request } = config;
       const notice = notices.get(request.requestId);
       const state = states.items.get(session.id);
       const status = this.statusOf(notice, state, session.createdAt);
+
+      const cleared = unlinked.get(request.requestId) ?? new Set<string>();
 
       return {
         requestId: request.requestId,
@@ -177,7 +212,28 @@ export class ChangeCommitRequestService {
         commits: (commits.get(request.requestId) ?? []).map((commit) =>
           this.toCommit(commit, titles),
         ),
-        leftUncommitted: notice?.leftUncommitted ?? [],
+        unlinkedRecords: [...cleared].map((implementReportId) => {
+          const title = recordTitles.get(implementReportId);
+          return title === undefined
+            ? { implementReportId }
+            : { implementReportId, title };
+        }),
+        leftUncommitted: (notice?.leftUncommitted ?? [])
+          .filter(
+            (item) =>
+              item.implementReportId === undefined ||
+              !cleared.has(item.implementReportId),
+          )
+          .map((item) => {
+            const title =
+              item.implementReportId === undefined
+                ? undefined
+                : recordTitles.get(item.implementReportId);
+            return title === undefined ? item : { ...item, title };
+          }),
+        ...(notice?.refusedCommands
+          ? { refusedCommands: notice.refusedCommands }
+          : {}),
       } satisfies ProjectChangeCommitRequest;
     });
     return { requests };
@@ -247,8 +303,55 @@ export class ChangeCommitRequestService {
         continue;
       }
       const commits = byRequest.get(row.requestId) ?? [];
-      commits.push({ reportId: row.reportId, ...hash.data });
       byRequest.set(row.requestId, commits);
+      // A commit is reported when made and again when its records are linked.
+      const reported = commits.find((commit) => commit.hash === hash.data.hash);
+      if (!reported) {
+        commits.push({ reportId: row.reportId, ...hash.data });
+        continue;
+      }
+      reported.implementReportIds = [
+        ...new Set([
+          ...(reported.implementReportIds ?? []),
+          ...(hash.data.implementReportIds ?? []),
+        ]),
+      ];
+    }
+    return byRequest;
+  }
+
+  /** The records each request marked committed without a link, by request id. */
+  private async readUnlinked(
+    organizationId: string,
+    projectId: string,
+    requestIds: string[],
+  ): Promise<Map<string, Set<string>>> {
+    const rows = await this.prisma.db.$queryRaw<UnlinkedRow[]>(Prisma.sql`
+      SELECT c.id AS "reportId", c.payload->'unlinked' AS unlinked
+      FROM reports c
+      WHERE c.organization_id = ${organizationId} AND c.project_id = ${projectId}
+        AND c.report_type = 'COMMIT'
+        AND c.payload->'unlinked'->>'requestId' IN (${Prisma.join(requestIds)})
+      ORDER BY c.created_at, c.id
+    `);
+
+    const byRequest = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const parsed = unlinkedSchema.safeParse(row.unlinked);
+      if (!parsed.success) {
+        this.logger.warn('changes_commit.unlinked_records_invalid', {
+          organizationId,
+          projectId,
+          reportId: row.reportId,
+          issues: parsed.error.issues.map(({ code, path }) => ({ code, path })),
+        });
+        continue;
+      }
+      const { requestId, implementReportIds } = parsed.data;
+      byRequest.set(
+        requestId,
+        new Set([...(byRequest.get(requestId) ?? []), ...implementReportIds]),
+      );
     }
     return byRequest;
   }
@@ -270,7 +373,8 @@ export class ChangeCommitRequestService {
         m.data->'commitOutcome'->>'requestId' AS "requestId",
         m.data->'commitOutcome'->>'status' AS status,
         m.data->>'response' AS reason,
-        m.data->'commitOutcome'->'leftUncommitted' AS "leftUncommitted"
+        m.data->'commitOutcome'->'leftUncommitted' AS "leftUncommitted",
+        m.data->'commitOutcome'->'refusedCommands' AS "refusedCommands"
       FROM messages m
       WHERE m.conversation_id IN (${Prisma.join(conversationIds)})
         AND m.project_id = ${projectId}
@@ -285,6 +389,7 @@ export class ChangeCommitRequestService {
         status: row.status,
         reason: row.reason,
         leftUncommitted: this.readLeftUncommitted(row),
+        refusedCommands: this.readRefusedCommands(row),
       });
     }
     return notices;
@@ -303,6 +408,91 @@ export class ChangeCommitRequestService {
       return [];
     }
     return parsed.data;
+  }
+
+  private readRefusedCommands(
+    row: NoticeRow,
+  ): CommitRefusedCommand[] | undefined {
+    if (row.refusedCommands === null) {
+      return undefined;
+    }
+    const parsed = refusedCommandsSchema.safeParse(row.refusedCommands);
+    if (!parsed.success) {
+      this.logger.warn('changes_commit.refused_commands_invalid', {
+        requestId: row.requestId,
+        issues: parsed.error.issues.map(({ code, path }) => ({ code, path })),
+      });
+      return undefined;
+    }
+    return parsed.data;
+  }
+
+  /**
+   * The title the Changes page shows for each listed record: the
+   * name of its task, or of its first other non-session, non-Service entity.
+   * A record whose title cannot be read is left out and the cause logged.
+   */
+  private async readRecordTitles(
+    organizationId: string,
+    projectId: string,
+    recordIds: string[],
+  ): Promise<Map<string, string>> {
+    const reportIds = [...new Set(recordIds)];
+    if (reportIds.length === 0) {
+      return new Map();
+    }
+    try {
+      const links = await this.prisma.db.reportEntity.findMany({
+        where: {
+          reportId: { in: reportIds },
+          report: { organizationId, projectId },
+        },
+        select: { reportId: true, entityType: true, entityId: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      });
+      const focalByReport = new Map<
+        string,
+        { entityType: EntityType; entityId: string }
+      >();
+      for (const reportId of reportIds) {
+        const own = links.filter((link) => link.reportId === reportId);
+        const focal =
+          own.find((link) => link.entityType === 'TASK') ??
+          own.find((link) => !NON_FOCAL_ENTITY_TYPES.has(link.entityType));
+        if (focal) {
+          focalByReport.set(reportId, focal);
+        }
+      }
+      const resolved = await this.entityRegistry.getEntitiesByIds({
+        organizationId: organizationId as OrganizationId,
+        entities: [...focalByReport.values()].map(
+          ({ entityId, entityType }) => ({ entityId, entityType }),
+        ),
+      });
+      const names = new Map(
+        resolved.flatMap((entity) =>
+          entity.entityName
+            ? [[entity.entityId, entity.entityName] as const]
+            : [],
+        ),
+      );
+      const titles = new Map<string, string>();
+      for (const [reportId, focal] of focalByReport) {
+        const name = names.get(focal.entityId);
+        if (name) {
+          titles.set(reportId, name);
+        }
+      }
+      return titles;
+    } catch (error) {
+      this.logger.warn('changes_commit.record_titles_unreadable', {
+        organizationId,
+        projectId,
+        recordCount: reportIds.length,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return new Map();
+    }
   }
 
   private async readServiceNames(

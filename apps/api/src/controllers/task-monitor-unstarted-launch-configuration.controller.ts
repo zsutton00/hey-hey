@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -23,6 +24,7 @@ import { OrganizationId, ProjectId, TaskId } from '../types';
 
 @ApiTags('tasks')
 @ApiBearerAuth()
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/work-items/:monitorId/unstarted-launch-configuration',
 )

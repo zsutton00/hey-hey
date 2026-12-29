@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type {
+  SupportedExecutionStateDetail,
   WorkItemExecutionState,
   WorkItemExecutionStateBatchItemDto,
   WorkItemExecutionStateObservation,
@@ -26,6 +27,17 @@ export type { WorkItemExecutionStateChange } from './work-item-execution-state.d
 export type WorkItemExecutionStateRejection = NonNullable<
   WorkItemExecutionStateObservationReceipt['code']
 >;
+
+/** Optional state details this release accepts, listed to each CLI as it signs in. */
+export const SUPPORTED_EXECUTION_STATE_DETAILS = [
+  'TASK_MONITOR_USAGE_LIMIT_WAIT',
+] as const satisfies readonly `${SupportedExecutionStateDetail}`[];
+
+type Reporter = {
+  userId: UserId;
+  machineId: MachineId;
+  connectionId: string;
+};
 
 type ReportedWorkItem = {
   id: string;
@@ -57,7 +69,10 @@ const UTC_NOW = Prisma.sql`timezone('utc', now())`;
  * reports only: higher replaces, equal is a duplicate, lower is stale. A
  * different machine never competes on revision; it replaces the row only when
  * the type's owner rule confirms the takeover, and then starts its own
- * sequence. `revision` is assigned here, increases on every accepted change
+ * sequence. The one exception to equal-is-duplicate: a report over the owner's
+ * current connection whose content differs replaces the payload, because a CLI
+ * sends more detail at the same revision once the platform supports it.
+ * `revision` is assigned here, increases on every accepted change
  * (state, owner or freshness), and is what consumers order deliveries by.
  *
  * Ownership. Every report, the first included, must be authorized by the
@@ -101,7 +116,7 @@ export class WorkItemExecutionStateService {
    * storage fails, which the caller reports as RECEIVE_FAILED.
    */
   async observe(
-    reporter: { userId: UserId; machineId: MachineId },
+    reporter: Reporter,
     frame: unknown,
   ): Promise<WorkItemExecutionStateObservationReceipt> {
     const parsed = parseWorkItemExecutionStateObservation(frame);
@@ -125,13 +140,14 @@ export class WorkItemExecutionStateService {
     }
 
     return this.prisma.$transaction((tx) =>
-      this.retain(tx, observation, reporterCheck.workItem),
+      this.retain(tx, reporter, observation, reporterCheck.workItem),
     );
   }
 
   /** The serialized part: owner decision, write and notification together. */
   private async retain(
     tx: Prisma.TransactionClient,
+    reporter: Reporter,
     observation: WorkItemExecutionStateObservation,
     workItem: ReportedWorkItem,
   ): Promise<WorkItemExecutionStateObservationReceipt> {
@@ -153,12 +169,9 @@ export class WorkItemExecutionStateService {
       stored && stored.ownerMachineId !== observation.machineId
         ? stored.ownerMachineId
         : null;
-    const written = await this.writeAccepted(
-      tx,
-      observation,
-      workItem,
-      takeoverFrom,
-    );
+    const written =
+      (await this.writeAccepted(tx, observation, workItem, takeoverFrom)) ??
+      (await this.replaceFromCurrentConnection(tx, reporter, observation));
     if (!written) {
       return this.classifyUnwritten(tx, observation);
     }
@@ -374,6 +387,88 @@ export class WorkItemExecutionStateService {
     );
 
     return rows[0];
+  }
+
+  /**
+   * The owner's latest revision again, with different content, over its
+   * current connection. A report from an earlier connection, or one whose
+   * connection cannot be confirmed, leaves the retained payload alone.
+   * Returns nothing when the report changes nothing.
+   */
+  private async replaceFromCurrentConnection(
+    tx: Prisma.TransactionClient,
+    reporter: Reporter,
+    observation: WorkItemExecutionStateObservation,
+  ): Promise<StoredExecutionState | undefined> {
+    const payload = JSON.stringify(observation.state);
+    const sameRevision = Prisma.sql`
+      work_item_id = ${observation.workItemId}
+      AND owner_machine_id = ${observation.machineId}
+      AND source_revision = ${observation.sourceRevision}::bigint
+      AND payload <> ${payload}::jsonb
+    `;
+    const differing = await tx.$queryRaw<unknown[]>(
+      Prisma.sql`SELECT 1 FROM work_item_execution_states WHERE ${sameRevision}`,
+    );
+    if (
+      differing.length === 0 ||
+      !(await this.isCurrentConnection(reporter, observation))
+    ) {
+      return undefined;
+    }
+
+    const rows = await tx.$queryRaw<StoredExecutionState[]>(
+      Prisma.sql`
+        UPDATE work_item_execution_states
+        SET payload = ${payload}::jsonb,
+            owner_connected = TRUE,
+            freshness_changed_at = CASE
+              WHEN owner_connected THEN freshness_changed_at
+              ELSE ${UTC_NOW}
+            END,
+            revision = revision + 1,
+            accepted_at = ${UTC_NOW},
+            updated_at = ${UTC_NOW}
+        WHERE ${sameRevision}
+        RETURNING ${STORED_COLUMNS}
+      `,
+    );
+
+    return rows[0];
+  }
+
+  private async isCurrentConnection(
+    reporter: Reporter,
+    observation: WorkItemExecutionStateObservation,
+  ): Promise<boolean> {
+    const context = {
+      workItemId: observation.workItemId,
+      machineId: reporter.machineId,
+      socketId: reporter.connectionId,
+      sourceRevision: observation.sourceRevision,
+    };
+
+    try {
+      const current = await this.machinePresence.getCurrentConnection(
+        reporter.machineId,
+      );
+      if (current === reporter.connectionId) {
+        return true;
+      }
+
+      this.logger.warn('[execution-state] changed report not applied', {
+        ...context,
+        code: current ? 'NOT_CURRENT_CONNECTION' : 'CURRENT_CONNECTION_UNKNOWN',
+      });
+    } catch (error) {
+      this.logger.warn('[execution-state] changed report not applied', {
+        ...context,
+        code: 'CURRENT_CONNECTION_UNREADABLE',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    return false;
   }
 
   /** Nothing was written: say why from the row that won. */

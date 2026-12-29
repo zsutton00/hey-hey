@@ -1,6 +1,5 @@
 import {
   ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
   type WorkItemTypeMonitorKind,
 } from "../../api";
 import {
@@ -54,6 +53,20 @@ export const CODING_SETUP_SURFACE_ID = "coding-setup";
 export const TASK_MONITOR_SETUP_SURFACE_ID = "task-monitor-setup";
 
 /**
+ * Stable memory id for what the Task Monitor itself runs on. Written when the
+ * user changes the monitor's "Runs on" picker; read only when a new monitor is
+ * first composed.
+ */
+export const TASK_MONITOR_COORDINATOR_SURFACE_ID = "task-monitor-coordinator";
+
+/**
+ * Stable memory id for what a Task Monitor's required Review runs on. Written
+ * when the user changes the "Reviewer runs on" picker; read only to fill a
+ * monitor's Review runtime that has never been saved.
+ */
+export const TASK_MONITOR_REVIEW_SURFACE_ID = "task-monitor-review";
+
+/**
  * Stable per-surface id for code-review followup actions. FollowupActionModal
  * writes the review sub-agent choice here so Review remembers its own triple.
  */
@@ -70,6 +83,9 @@ export const REVIEW_FINDING_SURFACE_ID = "review-finding";
 
 /** Stable memory id for the Quick session started from Task Monitor follow-ups. */
 export const FOLLOW_UP_SESSION_SURFACE_ID = "follow-up-session";
+
+/** Stable memory id for the runtime last chosen to run a validation. */
+export const VALIDATION_SURFACE_ID = "validation-session";
 
 /** Stable memory id for generic entity-conversation route setup. */
 export const ENTITY_CONVERSATION_SURFACE_ID = "entity-conversation";
@@ -103,7 +119,7 @@ export const getGoalConversationSurfaceId = (goalId: string): string =>
 export interface SurfaceSelection {
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   fastMode?: boolean;
 }
 
@@ -170,8 +186,8 @@ const isKnownProvider = (
   );
 
 const selectDefaultReasoningEffort = (
-  efforts: readonly ConversationStartRunRequestDtoReasoningEffortEnum[],
-): ConversationStartRunRequestDtoReasoningEffortEnum | null =>
+  efforts: readonly string[],
+): string | null =>
   efforts.includes("medium") ? "medium" : (efforts[0] ?? null);
 
 const buildProviderDefaultSurfaceSelection = (

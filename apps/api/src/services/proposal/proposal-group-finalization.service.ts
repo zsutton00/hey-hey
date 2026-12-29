@@ -1,3 +1,4 @@
+import { ProjectAccessService } from 'src/auth/services/project-access.service';
 import { lockReconciliationReplacement } from './proposal-reconciliation-group.service';
 import {
   BadRequestException,
@@ -33,6 +34,7 @@ import {
   type ProposalGroupWithSnapshot,
 } from './proposal-group.service';
 import { resolvePermissionEvaluationContext } from './permission-evaluation-context';
+import { proposalChangesTestsNotWanted } from './proposal-tests-not-wanted';
 import { evaluatePermissions } from './permission-evaluation';
 import { deriveChangedFields } from './entity-context-resolver';
 import { ProposalGroupLifecycleEventService } from './proposal-group-lifecycle-event.service';
@@ -63,6 +65,7 @@ export class ProposalGroupFinalizationService {
     private readonly proposalGroupService: ProposalGroupService,
     private readonly moduleRef: ModuleRef,
     private readonly projectApprovalPolicyService: ProjectApprovalPolicyService,
+    private readonly projectAccess: ProjectAccessService,
     @Optional()
     private readonly lifecycleEvents?: ProposalGroupLifecycleEventService,
     @Optional()
@@ -88,6 +91,11 @@ export class ProposalGroupFinalizationService {
     requestor: AuthenticatedUser,
     dto: FinalizeProposalGroupRequest,
   ): Promise<ProposalGroupFinalizationResult> {
+    await this.projectAccess.assertProjectRole(
+      projectId,
+      requestor.userId,
+      'proposeChanges',
+    );
     this.logger.log('Finalizing hidden proposal group', {
       organizationId,
       projectId,
@@ -771,6 +779,9 @@ export class ProposalGroupFinalizationService {
           projectId,
           workItemTypeRegistry: this.workItemTypeRegistry,
         }),
+        changesTestsNotWanted:
+          sourceContext.source === 'agent' &&
+          (await proposalChangesTestsNotWanted(tx, memberInput)),
       },
     };
   }

@@ -251,6 +251,8 @@ export const narrowReportPayload = <T extends ReportDto>(
     case ReportType.EvalHumanReview:
     case ReportType.ProjectReport:
     case ReportType.InlineVisual:
+    case ReportType.RequirementTests:
+    case ReportType.ValidationProgress:
       return report.payload as NarrowedReportPayload<T["reportType"]>;
     default: {
       throw new Error("Unhandled report type");

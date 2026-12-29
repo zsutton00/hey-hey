@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -45,6 +46,7 @@ import type { StampedCreateProposalDto } from '../services/proposal/proposal.typ
 @ApiTags('Proposals')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ capability: 'proposeChanges' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/proposal-groups',
 )
@@ -58,11 +60,17 @@ export class ProposalGroupAuthoringController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Start proposal-group authoring' })
   async start(
+    @CurrentUser() user: AuthenticatedUser,
     @CurrentOrganization() organizationId: OrganizationId,
     @Param('projectId') projectId: ProjectId,
     @Body() dto: StartProposalGroupRequest = {},
   ): Promise<ProposalGroupAuthoringSnapshot> {
-    return this.authoringService.start(organizationId, projectId, dto);
+    return this.authoringService.start(
+      organizationId,
+      projectId,
+      user.userId,
+      dto,
+    );
   }
 
   @Post(':groupId/members')
@@ -129,6 +137,7 @@ export class ProposalGroupAuthoringController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Remove a proposal-group member' })
   async removeMember(
+    @CurrentUser() user: AuthenticatedUser,
     @CurrentOrganization() organizationId: OrganizationId,
     @Param('projectId') projectId: ProjectId,
     @Param('groupId', ParseUUIDPipe) groupId: string,
@@ -140,6 +149,7 @@ export class ProposalGroupAuthoringController {
       projectId,
       groupId,
       memberId,
+      user.userId,
       dto,
     );
   }
@@ -149,6 +159,7 @@ export class ProposalGroupAuthoringController {
     summary: "Replace a proposal-group member's prerequisites",
   })
   async replacePrerequisites(
+    @CurrentUser() user: AuthenticatedUser,
     @CurrentOrganization() organizationId: OrganizationId,
     @Param('projectId') projectId: ProjectId,
     @Param('groupId', ParseUUIDPipe) groupId: string,
@@ -160,6 +171,7 @@ export class ProposalGroupAuthoringController {
       projectId,
       groupId,
       memberId,
+      user.userId,
       dto,
     );
   }

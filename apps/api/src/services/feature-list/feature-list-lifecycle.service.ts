@@ -130,6 +130,7 @@ export class FeatureListLifecycleService {
     const group = await this.proposalGroupAuthoring.start(
       organizationId,
       projectId,
+      userId,
       { originatingConversationId: conversationId },
     );
     const topLevelDtos = featureData.topLevels.map((topLevel) =>
@@ -216,6 +217,7 @@ export class FeatureListLifecycleService {
           projectId,
           group.groupId,
           childMember.memberId,
+          userId,
           {
             expectedRevision: snapshot.currentRevision,
             prerequisiteMemberIds: [rootMember.memberId],
@@ -538,6 +540,7 @@ export class FeatureListLifecycleService {
         context.core.projectId,
         state.proposalGroupId,
         state.pendingHolder.proposalGroupMemberId,
+        context.core.user.id,
         { expectedRevision: revision },
       );
       revision = snapshot.currentRevision;
@@ -1059,6 +1062,7 @@ export class FeatureListLifecycleService {
         context.core.projectId,
         state.proposalGroupId,
         root.proposalGroupMemberId,
+        context.core.user.id,
         {
           expectedRevision: revision,
           prerequisiteMemberIds:

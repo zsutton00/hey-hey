@@ -19,10 +19,7 @@ import type {
   TaskMonitorLaunchMethod,
 } from "../../api";
 import { usePreviewHost } from "../../contexts/PreviewHostContext";
-import type {
-  ConversationStartRunRequestDtoReasoningEffortEnum,
-  ConversationStartRunRequestDtoProviderEnum,
-} from "../../api";
+import type { ConversationStartRunRequestDtoProviderEnum } from "../../api";
 import { createOpenItemEntity } from "../../types/openItems";
 import { taskMonitorLaunchMethodOptions } from "../TaskMonitor/TaskMonitorLaunchMethodOptions";
 import { RuntimeModelSelector } from "../AgentSession/RuntimeModelSelector";
@@ -51,10 +48,7 @@ interface PlanStageTaskMonitorExecutionVisualizationBaseProps {
       provider: ConversationStartRunRequestDtoProviderEnum,
     ) => void;
     onChangeModel: (taskId: string, model: string) => void;
-    onChangeReasoningEffort: (
-      taskId: string,
-      effort: ConversationStartRunRequestDtoReasoningEffortEnum | null,
-    ) => void;
+    onChangeReasoningEffort: (taskId: string, effort: string | null) => void;
     onChangeFastMode: (taskId: string, fastMode: boolean) => void;
   };
 }

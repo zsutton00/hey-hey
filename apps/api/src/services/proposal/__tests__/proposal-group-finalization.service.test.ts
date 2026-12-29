@@ -243,6 +243,7 @@ function createFixture(options?: {
     groupService as never,
     moduleRef as never,
     projectApprovalPolicyService as never,
+    { assertProjectRole: jest.fn() } as never,
     undefined,
     options?.workItemTypeRegistry as never,
     options?.workItemChangeSetProjector as never,
@@ -653,6 +654,70 @@ describe('ProposalGroupFinalizationService', () => {
           call.data.requiredApprovals,
       ),
     ).toEqual([3, 3]);
+  });
+
+  it("holds an agent's Service testing choice for a person when it edits an item the group creates", async () => {
+    const fixture = createFixture({
+      projectApprovalPolicyService: {
+        resolve: jest.fn().mockResolvedValue({
+          requiredApprovals: 1,
+          rules: [],
+          fallback: {
+            requiresProposal: true,
+            threshold: { policy: 'IMMEDIATE' },
+            allowsProposerApproval: true,
+          },
+        } satisfies ProjectApprovalPolicy),
+      },
+    });
+    const create = fixture.group.members[0]!;
+    Object.assign(create.proposal, {
+      targetEntityType: 'TASK',
+      updates: { name: 'Checkout', type: 'STANDARD' },
+      requestorContext: { source: 'agent', toolName: 'create_work_item' },
+    });
+    const edit = structuredClone(create);
+    Object.assign(edit, {
+      id: SECOND_MEMBER_ID,
+      proposalId: SECOND_PROPOSAL_ID,
+      memberOrder: 1,
+      reservedTargetEntityId: null,
+    });
+    Object.assign(edit.proposal, {
+      id: SECOND_PROPOSAL_ID,
+      action: 'UPDATE',
+      updates: {
+        root: { refType: 'existing', id: RESERVED_ID },
+        operations: [
+          {
+            op: 'service.testing.update',
+            serviceId: TRACKING_SOURCE_ID,
+            testing: { choice: 'not_wanted', reason: 'Experimental' },
+          },
+        ],
+      },
+    });
+    fixture.group.members.push(edit);
+
+    const result = await fixture.service.finalize(
+      ORGANIZATION_ID,
+      PROJECT_ID,
+      GROUP_ID,
+      requestor,
+      { expectedRevision: 3 },
+    );
+
+    expect(result.outcome).toBe('FINALIZED');
+    expect(
+      fixture.tx.proposalGroupMember.update.mock.calls.map(
+        ([call]: [
+          { where: { id: string }; data: { requiredApprovals: number } },
+        ]) => [call.where.id, call.data.requiredApprovals],
+      ),
+    ).toEqual([
+      [MEMBER_ID, 0],
+      [SECOND_MEMBER_ID, 1],
+    ]);
   });
 
   it('freezes every member without minting or assigning a carrier', async () => {

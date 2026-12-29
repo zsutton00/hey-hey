@@ -45,6 +45,7 @@ import { deriveDiagramSteps } from "../shared/diagramSteps/deriveDiagramSteps";
 import {
   getMemberDecision,
   MemberDecisionControls,
+  MemberNextStep,
   MemberState,
 } from "./ProposalGroupMemberReview";
 
@@ -76,6 +77,7 @@ const ScreenControls: React.FC<
       spacing={0.75}
     >
       <MemberState member={member} members={group.members} />
+      <MemberNextStep member={member} />
       <MemberDecisionControls
         member={member}
         decision={getMemberDecision(proposal, user?.id)}

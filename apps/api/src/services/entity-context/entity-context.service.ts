@@ -105,6 +105,10 @@ import {
 } from './relationship-mapping';
 import { isPlanStageWorkType } from '../tasks/work-item-type-keys';
 import { projectContextProposalSummaries } from './proposal-history-projection';
+import {
+  withAgentSectionText,
+  withoutImageData,
+} from '../tasks/agent-section-text';
 
 export type {
   AvailableMcpToolDto,
@@ -573,6 +577,11 @@ export class EntityContextService {
             creatingProposal,
           )
         : rawProposals;
+    // Proposal values reach agents as previews and diffs, so images become the
+    // same note the item body shows.
+    const agentSafeUpdates = <T extends { updates: unknown }>(
+      proposal: T,
+    ): T['updates'] => withoutImageData(proposal.updates);
     const projectPolicies = includeProposals
       ? await resolveProjectApprovalPolicies(
           this.projectApprovalPolicyService,
@@ -609,15 +618,20 @@ export class EntityContextService {
         mappedProposals === undefined
           ? undefined
           : proposalDetail === 'full'
-            ? mappedProposals
+            ? mappedProposals.map((proposal) =>
+                Object.assign({}, proposal, {
+                  updates: agentSafeUpdates(proposal),
+                }),
+              )
             : projectContextProposalSummaries(
                 mappedProposals,
                 comparisonProposals.map((proposal) => ({
                   id: proposal.id,
-                  updates: proposal.updates,
+                  updates: agentSafeUpdates(proposal),
                   createdAt: proposal.createdAt.toISOString(),
                   targetEntityId: proposal.targetEntityId,
                 })),
+                agentSafeUpdates,
               ),
       availableMcpTools: includeMcpTools
         ? this.getToolsForEntityType(entityType)
@@ -982,8 +996,13 @@ export class EntityContextService {
         projectId,
       ) || task.type === WORK_ITEM_TYPE_KEYS.Goal;
 
+    const sectionDefinitions =
+      this.workItemTypeRegistry.getRulesForProject(task.type, projectId)
+        ?.sectionDefinitions ?? [];
     const content: EntityContentDto = {
-      sections: formatSections(task.sections ?? []),
+      sections: formatSections(
+        withAgentSectionText(task.sections ?? [], sectionDefinitions),
+      ),
     };
     if (task.type === WORK_ITEM_TYPE_KEYS.Feature) {
       const requirementsContent = task.sections?.find(

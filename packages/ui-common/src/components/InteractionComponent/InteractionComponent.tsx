@@ -1,6 +1,7 @@
 import { useModalState } from "../Modals/useModalState";
 import { useModal } from "../../contexts/ModalContext";
 import { FunctionalDialog as Dialog } from "../Modals/FunctionalDialog";
+import { useProjectAccess } from "../ProjectAccess";
 import { draggedEntities } from "../../types/dragAndDrop";
 import ClearIcon from "@mui/icons-material/Clear";
 import DeleteSweepOutlinedIcon from "@mui/icons-material/DeleteSweepOutlined";
@@ -721,6 +722,7 @@ function buildOpenItemPrimaryMenuItems(
   openItemActions: OpenItemActions,
   groupItems: readonly EntityMenuItem[],
   hasPreview: boolean,
+  canRenameSession: boolean,
 ): EntityMenuItem[] {
   const removesFromGroup = groupItems.some(
     (item) => item.action === REMOVE_FROM_OPEN_ITEM_GROUP_ACTION,
@@ -733,7 +735,7 @@ function buildOpenItemPrimaryMenuItems(
     ...(openItemActions.unpin.hasTargets
       ? [OPEN_ITEM_PIN_MENU_ITEMS.unpin]
       : []),
-    ...(openItemActions.rename
+    ...(canRenameSession && openItemActions.rename
       ? [
           {
             action: "rename_open_session",
@@ -871,7 +873,7 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
   indicatorOffsetY,
   indicatorPlacement,
   draggable = true,
-  showIndicator = true,
+  showIndicator: showIndicatorRequested = true,
   surfaceLayout = "block",
   idScope,
   onContextMenuOpen,
@@ -882,6 +884,7 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
   // The in-component dispatch map is now the single routing path for
   // known MCP tool names; unknown names log a warning and no-op.
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const resolvedConfig = resolveEntityTypeConfig(entityType, entityTypeConfig);
   const canonicalEntityType =
     resolvedConfig?.lineageFieldMapping.entityType.toUpperCase() ?? entityType;
@@ -936,14 +939,17 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
   });
 
   const isGoalHost =
+    changeContent &&
     canonicalEntityType === TargetEntityType.Task &&
     entitySubtype === "GOAL" &&
     !!(organizationId && projectId);
   const isTaskEntity =
+    changeContent &&
     canonicalEntityType === TargetEntityType.Task &&
     entitySubtype !== "GOAL" &&
     !!(organizationId && projectId);
   const isFeatureHost =
+    changeContent &&
     canonicalEntityType === TargetEntityType.Task &&
     entitySubtype === "FEATURE" &&
     !!(organizationId && projectId);
@@ -953,7 +959,8 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
       : canonicalEntityType === TargetEntityType.DesignDoc
         ? TargetEntityType.DesignDoc
         : null;
-  const canHostDesignDoc = designDocHostType !== null && !!organizationId;
+  const canHostDesignDoc =
+    changeContent && designDocHostType !== null && !!organizationId;
 
   const modal = useModal();
   const [viewHistoryOpen, setViewHistoryOpen] = useState(false);
@@ -1009,7 +1016,7 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
 
   const fetchedTools = entityContext.data?.availableMcpTools;
   const mcpMenuItems = useMemo(() => {
-    if (!hasProposalSupport) return undefined;
+    if (!hasProposalSupport || !changeContent) return undefined;
     const tools = fetchedTools ?? availableTools;
     if (!tools?.length) return undefined;
     const eligibleTools = tools.flatMap((tool) => {
@@ -1025,6 +1032,7 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
     entitySubtype,
     goalTrackingEligibility.isAllowed,
     hasProposalSupport,
+    changeContent,
   ]);
   const menuContributions = useMemo(() => {
     const primary: MenuContribution[] = [
@@ -1079,6 +1087,7 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
         entityType,
         contributionContext,
         entityTypeConfig,
+        { offerDiscuss: startAgentSessions },
       ),
       secondary,
       asynchronous,
@@ -1092,6 +1101,7 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
     disablePreview,
     hasPreviewCapability,
     mcpMenuItems,
+    startAgentSessions,
   ]);
   const hasContextMenu = hasProposalSupport || menuContributions.length > 0;
 
@@ -1289,8 +1299,11 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
     [actionHandlers],
   );
 
+  const offeredInlineActions = inlineActions.filter(({ action }) =>
+    action === "discuss" ? startAgentSessions : changeContent,
+  );
   const inlineActionRow =
-    inlineActions.length > 0 ? (
+    offeredInlineActions.length > 0 ? (
       <Box
         data-testid="interaction-inline-actions"
         role="group"
@@ -1303,7 +1316,7 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
           width: "100%",
         }}
       >
-        {inlineActions.map((action: InlineInteractionAction) => {
+        {offeredInlineActions.map((action: InlineInteractionAction) => {
           const { icon, iconStyle, label, testId } = action;
           const ActionIcon = icon;
           const testIdValue =
@@ -1378,6 +1391,8 @@ const InteractionComponentCore: React.FC<InteractionComponentProps> = ({
     [closeMenu, actionHandlers],
   );
 
+  // The sparkle advertises AI actions, so it goes when none are offered.
+  const showIndicator = showIndicatorRequested && startAgentSessions;
   const { activeCorner: detectedCorner, probeRefs } = useIndicatorCorner(
     hasProposalSupport && showIndicator && !indicatorPlacement,
   );
@@ -1910,6 +1925,7 @@ export const OpenItemInteractionComponent: React.FC<
   projectId,
   ...surfaceProps
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const resolvedConfig = resolveEntityTypeConfig(surfaceProps.entityType);
   const canonicalEntityType =
     resolvedConfig?.lineageFieldMapping.entityType.toUpperCase() ??
@@ -1967,8 +1983,14 @@ export const OpenItemInteractionComponent: React.FC<
         openItemActions,
         openItemGroupMenuItems,
         previewCapability?.kind === "supported",
+        startAgentSessions,
       ),
-    [openItemActions, openItemGroupMenuItems, previewCapability?.kind],
+    [
+      openItemActions,
+      openItemGroupMenuItems,
+      previewCapability?.kind,
+      startAgentSessions,
+    ],
   );
   const openItemMenuItems = useMemo(
     () => buildOpenItemMenuItems(openItemActions, selectionMode),
@@ -2003,6 +2025,8 @@ export const OpenItemInteractionComponent: React.FC<
         buildDefaultMenuContributions(
           surfaceProps.entityType,
           contributionContext,
+          undefined,
+          { offerDiscuss: startAgentSessions },
         ),
         [
           {
@@ -2026,6 +2050,7 @@ export const OpenItemInteractionComponent: React.FC<
       openItemMenuItems,
       openItemPrimaryMenuItems,
       openItemRemovalMenuItems,
+      startAgentSessions,
       surfaceProps.entityType,
     ],
   );

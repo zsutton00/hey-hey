@@ -56,7 +56,12 @@ export function CommitLeftUncommittedList({
                 fontWeight={600}
                 sx={isFile ? { fontFamily: "monospace" } : undefined}
               >
-                {isFile ? item.path : t("changes.commitAgent.left.recordName")}
+                {isFile
+                  ? item.path
+                  : (item.title ??
+                    t("changes.commitAgent.left.recordUntitled", {
+                      id: item.implementReportId?.slice(0, 8) ?? "",
+                    }))}
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 {item.reason}

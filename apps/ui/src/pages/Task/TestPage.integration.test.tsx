@@ -43,7 +43,21 @@ const mocks = vi.hoisted(() => ({
   suiteRuns: vi.fn(),
   statusChange: vi.fn(),
   readServiceNeeds: vi.fn(),
+  servicePlaces: vi.fn(),
   monitorType: vi.fn(),
+}));
+
+const machine = vi.hoisted(() => ({
+  selectedMachine: {
+    machineId: "local-cli",
+    bindings: [
+      { serviceId: "docs" },
+      { serviceId: "web" },
+      { serviceId: "e2e" },
+    ],
+  },
+  executionReadyMachines: [{ machineId: "local-cli" }],
+  isReady: true,
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -140,18 +154,7 @@ vi.mock("@hey-hey/ui-common/components", async (importOriginal) => ({
     </>
   ),
   useLaunchAgentSession: mocks.launcher,
-  useMachineResolution: () => ({
-    selectedMachine: {
-      machineId: "local-cli",
-      bindings: [
-        { serviceId: "docs" },
-        { serviceId: "web" },
-        { serviceId: "e2e" },
-      ],
-    },
-    executionReadyMachines: [{ machineId: "local-cli" }],
-    isReady: true,
-  }),
+  useMachineResolution: () => machine,
   useItemMonitorKinds: () => [{ key: "TEST" }],
   useMonitorStart: mocks.monitorStart,
   useSuiteTestResult: mocks.suiteResult,
@@ -179,6 +182,97 @@ vi.mock("@hey-hey/ui-common/data", () => ({
   useWorkItems: mocks.workItems,
   useWorkItemTypeByKey: mocks.monitorType,
 }));
+
+// The Run dialog lives in the shared package and reads these from their own modules.
+vi.mock(
+  "../../../../../packages/ui-common/src/components/AgentSession/operations/useLaunchAgentSession",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useLaunchAgentSession: mocks.launcher,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/components/AgentSession/runtime/coding/useMachineResolution",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useMachineResolution: () => machine,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useReportHistory",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useReportHistory: mocks.history,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useReports",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useReports: mocks.latestReports,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useAgentSessionCurrentState",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useAgentSessionCurrentState: () => ({
+      currentState: AgentSessionCurrentState.Idle,
+      revision: 0,
+    }),
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useTestRunFreshness",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useConfirmTestFreshness: () => vi.fn(),
+    useLeafTestFreshness: mocks.leafFreshness,
+    useTestRunFreshness: () => mocks.freshness,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useTestRunServiceNeeds",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useTestRunServiceNeedsReader: () => mocks.readServiceNeeds,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useServices",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useServices: () => ({
+      services: [
+        { id: "docs", name: "Docs" },
+        { id: "web", name: "Storefront" },
+        { id: "e2e", name: "Storefront tests" },
+      ],
+      isLoading: false,
+    }),
+  }),
+);
+// What the chosen machine reports about each Service's folders.
+vi.mock(
+  "../../../../../packages/ui-common/src/components/AgentSession/runtime/hooks/useServicePlaces",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useServicePlaces: mocks.servicePlaces,
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/components/AgentSession/runtime/hooks/useServicePlacesMachine",
+  () => ({
+    useServicePlacesMachine: () => ({ machinesQuery: {}, machine: null }),
+  }),
+);
+vi.mock(
+  "../../../../../packages/ui-common/src/data/hooks/useWorkItemTypes",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useWorkItemTypeByKey: mocks.monitorType,
+  }),
+);
 
 vi.mock("@hey-hey/ui-common/context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@hey-hey/ui-common/context")>()),
@@ -301,6 +395,46 @@ const choose = async (
   await userEvent.click(
     await screen.findByTestId(`${RUNTIME}-${field}-option-${option}`),
   );
+};
+
+/** Clicks Run once the dialog knows where the Test can work. */
+const clickRun = async () => {
+  await waitFor(() =>
+    expect(screen.getByTestId("test-run-start")).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByTestId("test-run-start"));
+};
+
+/** Picks a branch in the dialog's Branch or worktree field. */
+const choosePlace = async (branch: string) => {
+  const field = await screen.findByTestId("work-in");
+  await userEvent.click(within(field).getByRole("combobox"));
+  await userEvent.click(
+    await screen.findByRole("option", { name: new RegExp(branch) }),
+  );
+};
+
+/** What the run was launched with, and the start request it sends. */
+const launched = () => {
+  const [request, binding] = mocks.launch.mock.calls[0] as [
+    { prompt: string },
+    AgentSessionLaunchBinding,
+  ];
+  const [current] = mocks.launcher.mock.calls.at(-1) as [
+    AgentSessionLaunchBinding,
+  ];
+  return {
+    binding,
+    start: current.start.payload(request.prompt, "conversation"),
+  };
+};
+
+const mainFolder = (serviceId: string) => ({ serviceId, kind: "MAIN_FOLDER" });
+const checkoutWorktree = {
+  serviceId: "e2e",
+  kind: "WORKTREE",
+  branch: "tests/checkout",
+  newBranch: false,
 };
 
 /** The runtime the run was launched with. */
@@ -483,6 +617,31 @@ describe("Test and suite pages", () => {
       underTest: ["web"],
       testerIds: ["e2e"],
     });
+    mocks.servicePlaces.mockImplementation(
+      ({ serviceIds }: { serviceIds: string[] }) => ({
+        status: "ready",
+        byServiceId: Object.fromEntries(
+          serviceIds.map((serviceId) => [
+            serviceId,
+            {
+              status: "ready",
+              mainFolder: { path: `/code/${serviceId}`, branch: "main" },
+              worktrees: [
+                {
+                  path: `/code/${serviceId}/.worktrees/checkout`,
+                  branch: "tests/checkout",
+                },
+              ],
+              recentBranches: [],
+              branchMatches: [],
+              branchMatchesTruncated: false,
+            },
+          ]),
+        ),
+        searching: false,
+        searchError: null,
+      }),
+    );
     mocks.leafFreshness.mockReturnValue({
       data: {
         revision: "v1",
@@ -590,7 +749,7 @@ describe("Test and suite pages", () => {
         target: { value: "Use the staging app." },
       },
     );
-    fireEvent.click(within(dialog).getByTestId("test-run-start"));
+    await clickRun();
 
     await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
     const [request] = mocks.launch.mock.calls[0];
@@ -621,6 +780,46 @@ describe("Test and suite pages", () => {
     );
   });
 
+  it("leaves the choice between two bound testers to the agent", async () => {
+    // Both testers are bound on this machine; the Test fits only one of them.
+    mocks.readServiceNeeds.mockResolvedValue({
+      underTest: ["web"],
+      testerIds: ["e2e", "docs"],
+    });
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    await screen.findByTestId(`${RUNTIME}-catalog-ready`);
+    await clickRun();
+
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    const launched = mocks.launch.mock
+      .calls[0]?.[1] as AgentSessionLaunchBinding;
+    expect(launched.session).toMatchObject({
+      serviceIds: ["web"],
+      launchServiceId: "web",
+    });
+  });
+
+  it("runs the leaf with no Service when none is known for it", async () => {
+    mocks.readServiceNeeds.mockResolvedValue({ underTest: [], testerIds: [] });
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    await screen.findByTestId(`${RUNTIME}-catalog-ready`);
+    await clickRun();
+
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    const launched = mocks.launch.mock
+      .calls[0]?.[1] as AgentSessionLaunchBinding;
+    expect(launched.session.serviceIds).toBeUndefined();
+    expect(launched.session.launchServiceId).toBeUndefined();
+  });
+
   it("checks a behind Test in the Run dialog and runs anyway with the reviewed comparison", async () => {
     const behind = {
       revision: "v2",
@@ -649,7 +848,7 @@ describe("Test and suite pages", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "testPage.run" }),
     );
-    fireEvent.click(screen.getByTestId("test-run-start"));
+    await clickRun();
     expect(
       await screen.findByTestId("test-run-freshness-check"),
     ).toHaveTextContent("testRun.changedItem");
@@ -674,7 +873,7 @@ describe("Test and suite pages", () => {
     await choose("provider", "codex");
     await choose("model", "gpt-6-luna");
     await choose("effort", "high");
-    fireEvent.click(screen.getByTestId("test-run-start"));
+    await clickRun();
 
     await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
     expect(launchedRuntime()).toMatchObject({
@@ -690,7 +889,7 @@ describe("Test and suite pages", () => {
     ["test-run-anyway", undefined],
     ["test-run-regenerate", "REGENERATE"],
   ])(
-    "keeps the picked runtime and guidance through the check before running (%s)",
+    "keeps the picked runtime, place and guidance through the check before running (%s)",
     async (button, scriptAction) => {
       const behind = {
         revision: "v2",
@@ -710,11 +909,12 @@ describe("Test and suite pages", () => {
       await choose("provider", "codex");
       await choose("model", "gpt-6-sol");
       await choose("effort", "low");
+      await choosePlace("tests/checkout");
       fireEvent.change(
         screen.getByTestId("test-run-guidance").querySelector("textarea")!,
         { target: { value: "Use the staging app." } },
       );
-      fireEvent.click(screen.getByTestId("test-run-start"));
+      await clickRun();
       await screen.findByTestId("test-run-freshness-check");
       expect(mocks.launch).not.toHaveBeenCalled();
 
@@ -725,6 +925,10 @@ describe("Test and suite pages", () => {
         model: "gpt-6-sol",
         reasoningEffort: "low",
       });
+      expect(launched().binding.places?.servicePlaceChoices).toEqual([
+        checkoutWorktree,
+        mainFolder("web"),
+      ]);
       const [request] = mocks.launch.mock.calls[0];
       expect(request.prompt).toBe("Use the staging app.");
       const [binding] = mocks.launcher.mock.calls.at(-1) as [
@@ -741,6 +945,162 @@ describe("Test and suite pages", () => {
       });
     },
   );
+
+  it("runs where the testing repository's main folder is unless the person picks another place", async () => {
+    view(workItem({ isTestSuite: false }));
+    const openRun = async () =>
+      fireEvent.click(
+        await screen.findByRole("button", { name: "testPage.run" }),
+      );
+
+    await openRun();
+    const place = await screen.findByTestId("services-work-in");
+    // Only the repository that holds the tests asks; the one it reads does not.
+    expect(place).toHaveTextContent("Storefront tests");
+    expect(within(place).getAllByTestId("work-in")).toHaveLength(1);
+    expect(within(place).getByRole("combobox")).toHaveValue(
+      "main · main folder",
+    );
+
+    // An unaccepted new worktree name holds the run.
+    await userEvent.click(
+      within(place).getByRole("button", { name: /New worktree/ }),
+    );
+    expect(screen.getByTestId("test-run-start")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("work-in-new-cancel"));
+
+    // A place picked in an opening that was cancelled is not carried over.
+    await choosePlace("tests/checkout");
+    fireEvent.click(screen.getByRole("button", { name: "testPage.cancel" }));
+    await openRun();
+    await clickRun();
+
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    const servicePlaceChoices = [mainFolder("e2e"), mainFolder("web")];
+    const { binding } = launched();
+    expect(binding.places).toEqual({ servicePlaceChoices });
+    expect(binding.runtime.config).toMatchObject({ servicePlaceChoices });
+  });
+
+  it("holds Run while the testing repository's places cannot be read", async () => {
+    mocks.servicePlaces.mockReturnValue({
+      status: "unavailable",
+      message: "The machine did not answer.",
+    });
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    expect(
+      await screen.findByTestId("services-work-in-unavailable"),
+    ).toBeVisible();
+    await screen.findByTestId(`${RUNTIME}-catalog-ready`);
+    expect(screen.getByTestId("test-run-start")).toBeDisabled();
+  });
+
+  it.each([
+    ["the script banner", "test-script-banner-regenerate", "OLDER"],
+    ["the Script section", "test-script-regenerate", "CURRENT"],
+  ])(
+    "regenerates from %s only once Run is clicked, in the place chosen",
+    async (_from, button, scriptState) => {
+      const comparison = {
+        revision: "v3",
+        changedItems: [],
+        scriptState,
+        scriptVersion: "2026-11-01T00:00:00.000Z",
+        scriptPath: "tests/checkout.spec.ts",
+        scriptCommit: "4f2a91c",
+      };
+      mocks.leafFreshness.mockReturnValue({
+        data: comparison,
+        refetch: vi.fn(),
+      });
+      mocks.freshness.mockResolvedValue(comparison);
+      view(workItem({ isTestSuite: false }));
+
+      fireEvent.click(screen.getByTestId(button));
+      await choosePlace("tests/checkout");
+      expect(mocks.launch).not.toHaveBeenCalled();
+
+      await clickRun();
+      await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+      expect(screen.queryByTestId("test-run-freshness-check")).toBeNull();
+      const { binding, start } = launched();
+      expect(binding.places?.servicePlaceChoices).toContainEqual(
+        checkoutWorktree,
+      );
+      expect(start).toMatchObject({
+        testRun: {
+          scriptAction: "REGENERATE",
+          acceptedFreshnessRevision: "v3",
+        },
+      });
+    },
+  );
+
+  it("does not regenerate from the ordinary Run after Regenerate script was cancelled", async () => {
+    const comparison = {
+      revision: "v3",
+      changedItems: [],
+      scriptState: "CURRENT",
+      scriptVersion: "2026-11-01T00:00:00.000Z",
+      scriptPath: "tests/checkout.spec.ts",
+    };
+    mocks.leafFreshness.mockReturnValue({ data: comparison, refetch: vi.fn() });
+    mocks.freshness.mockResolvedValue(comparison);
+    view(workItem({ isTestSuite: false }));
+
+    expect(screen.getByTestId("test-script-section")).toHaveTextContent(
+      "testRun.scriptNotSaved",
+    );
+    fireEvent.click(screen.getByTestId("test-script-regenerate"));
+    await screen.findByTestId("work-in");
+    fireEvent.click(screen.getByRole("button", { name: "testPage.cancel" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "testPage.run" }),
+    );
+    await clickRun();
+
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    expect(launched().start).toEqual({
+      promptType: "test_runner",
+      testRun: { targetItemId: "checkout" },
+    });
+  });
+
+  it("asks only about what the Test checks when regenerating a script that is also behind", async () => {
+    const comparison = {
+      revision: "v4",
+      changedItems: [
+        {
+          label: "Checkout mockup",
+          item: { itemId: "mockup", part: "CONTENT" },
+        },
+      ],
+      scriptState: "OLDER",
+      scriptVersion: "2026-11-01T00:00:00.000Z",
+      scriptPath: "tests/checkout.spec.ts",
+      scriptCommit: "4f2a91c",
+    };
+    mocks.leafFreshness.mockReturnValue({ data: comparison, refetch: vi.fn() });
+    mocks.freshness.mockResolvedValue(comparison);
+    view(workItem({ isTestSuite: false }));
+
+    fireEvent.click(screen.getByTestId("test-script-banner-regenerate"));
+    await clickRun();
+    const check = await screen.findByTestId("test-run-freshness-check");
+    expect(check).toHaveTextContent("testRun.changedItem");
+    expect(check).not.toHaveTextContent("testRun.scriptOlder");
+    expect(screen.queryByTestId("test-run-anyway")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("test-run-regenerate"));
+    await waitFor(() => expect(mocks.launch).toHaveBeenCalledTimes(1));
+    expect(launched().start).toMatchObject({
+      testRun: { scriptAction: "REGENERATE", acceptedFreshnessRevision: "v4" },
+    });
+  });
 
   it("offers only the providers the project's Test monitor kind allows", async () => {
     mocks.monitorType.mockReturnValue(testMonitorKind(["claude", "codex"]));

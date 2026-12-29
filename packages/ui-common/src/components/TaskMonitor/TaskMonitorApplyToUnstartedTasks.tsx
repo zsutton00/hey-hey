@@ -1,6 +1,6 @@
 import { monitorNodeLaunchIssues } from "@hey-hey/contracts/monitor-kind-policy";
 import type { RuntimeSettingField } from "../AgentSession/ModelSelector";
-import { Alert, Box, Button, keyframes } from "@mui/material";
+import { Alert, Box } from "@mui/material";
 import isEqual from "lodash/isEqual.js";
 import { useState } from "react";
 import type {
@@ -10,19 +10,18 @@ import type {
 } from "../../api";
 import type { RuntimeModelCatalogSource } from "../AgentSession/useRuntimeModelCatalog";
 import { useRuntimeModelCatalog } from "../AgentSession/useRuntimeModelCatalog";
+import { SubmitButton } from "../SubmitButton";
 import { getErrorMessage } from "../../utils/errorUtils";
 import logger from "../../utils/logger";
 import { TaskMonitorLaunchConfigurationFields } from "./TaskMonitorLaunchConfigurationFields";
 import { launchConfigurationCatalogIssue } from "./taskMonitorLaunchCatalog";
 import { TaskMonitorSettingsSection } from "./TaskMonitorPreStartSettings";
-import { normalizeFastMode } from "./taskMonitorRuntimeSelection";
+import { TASK_MONITOR_SETUP_SURFACE_ID } from "../AgentSession/surfaceSelectionMemory";
+import {
+  normalizeFastMode,
+  rememberTaskMonitorRuntime,
+} from "./taskMonitorRuntimeSelection";
 import { monitorWords, type MonitorWords } from "./monitorKindDisplay";
-
-const applyPulse = keyframes`
-  0% { box-shadow: 0 0 0 0 rgba(237, 108, 2, 0.55); }
-  70% { box-shadow: 0 0 0 10px rgba(237, 108, 2, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(237, 108, 2, 0); }
-`;
 
 const countLabel = (count: number, words: MonitorWords): string =>
   count === 1 ? `1 ${words.item}` : `${count} ${words.items}`;
@@ -116,6 +115,8 @@ export function TaskMonitorApplyToUnstartedTasks({
     setIsApplying(true);
     try {
       const result = await onApply(configuration);
+      // The next new monitor's tasks start from what was just applied.
+      rememberTaskMonitorRuntime(TASK_MONITOR_SETUP_SURFACE_ID, configuration);
       setOutcome(resultMessage(result, words));
     } catch (applyError) {
       const message = getErrorMessage(
@@ -154,24 +155,16 @@ export function TaskMonitorApplyToUnstartedTasks({
             setOutcome(null);
           }}
         />
-        <Button
-          variant="contained"
-          size="small"
-          color={needsApply ? "warning" : "primary"}
-          sx={{
-            alignSelf: "flex-end",
-            ...(needsApply && {
-              animation: `${applyPulse} 1.8s ease-out infinite`,
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-            }),
-          }}
+        <SubmitButton
+          sx={{ alignSelf: "flex-end" }}
           data-testid="task-monitor-apply-unstarted-submit"
-          data-needs-apply={needsApply ? "true" : "false"}
-          disabled={!catalogReady || isApplying || !wouldChangeATask}
+          attention={needsApply}
+          loading={isApplying}
+          disabled={!catalogReady || !wouldChangeATask}
           onClick={() => void apply()}
         >
           Apply to {countLabel(unstartedConfigurations.length, words)}
-        </Button>
+        </SubmitButton>
         {error ? (
           <Alert
             severity="error"

@@ -117,6 +117,7 @@ describe('ProposalToolsProvider.deleteProposal', () => {
       PROPOSAL_ID,
       ORG_ID,
       PROJECT_ID,
+      'u1',
     );
   });
 

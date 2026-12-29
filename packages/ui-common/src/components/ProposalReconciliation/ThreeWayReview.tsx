@@ -27,6 +27,10 @@ import {
   type ReconciliationPresentation,
 } from "./reconciliationPresentation";
 import { ThreeWayRequirements } from "./ThreeWayRequirements";
+import {
+  sameCheckedItems,
+  TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
+} from "../../utils/testItem";
 import { ReconciliationValue } from "./ReconciliationValue";
 import { useWorkItemGraph } from "../../data/hooks/useWorkItemGraph";
 import { WorkflowGraphSurface } from "../shared/WorkflowMentionInlineRenderer";
@@ -146,6 +150,11 @@ export function ThreeWayReview({
             const validRequirements =
               requirements?.every((value) => value.status !== "invalid") &&
               states.every(Boolean);
+            const changeOf = (value: unknown) =>
+              section?.schemaRef === TEST_REQUIREMENT_CITATIONS_SCHEMA_REF &&
+              sameCheckedItems(values[0], value)
+                ? "Unchanged"
+                : branchChange(values[0], value);
             const overlapping = state.overlaps.some(
               (overlap) =>
                 overlap.path === path || overlap.path.startsWith(`${path}.`),
@@ -210,7 +219,7 @@ export function ThreeWayReview({
                         {index === 0
                           ? "Original"
                           : projection.original
-                            ? branchChange(values[0], value)
+                            ? changeOf(value)
                             : "Change comparison unavailable"}
                       </Typography>
                       {!states[index] ? (
@@ -273,6 +282,10 @@ export function ThreeWayReview({
                           branch={index > 0 && !!projection.original}
                           section={section}
                           typeKey={definition?.key}
+                          mentionConfig={{
+                            organizationId: proposal.organizationId,
+                            projectId: proposal.projectId,
+                          }}
                         />
                       )}
                     </Box>

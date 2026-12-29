@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   Body,
@@ -37,6 +38,7 @@ import {
 } from '../services/agent-interaction/agent-interaction-boundary.schema';
 
 @UseGuards(OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-interactions',
 )
@@ -83,6 +85,7 @@ export class AgentInteractionReadController {
 
 @Public()
 @UseGuards(MachineCredentialGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/subagent-dispatches',
 )
@@ -154,6 +157,7 @@ export class SubagentDispatchController {
 
 @Public()
 @UseGuards(MachineCredentialGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller('api/v1/subagent-dispatches')
 export class SubagentDispatchScopesController {
   public constructor(
@@ -167,6 +171,7 @@ export class SubagentDispatchScopesController {
 }
 
 @UseGuards(OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId/subagent-interactions',
 )
@@ -197,6 +202,7 @@ export class SubagentInteractionController {
 }
 
 @UseGuards(OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId/session-message-interactions',
 )
@@ -225,6 +231,7 @@ export class SessionMessageInteractionController {
 
 @Public()
 @UseGuards(MachineCredentialGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller('api/v1/session-message-targets')
 export class SessionMessageTargetController {
   public constructor(
@@ -239,6 +246,7 @@ export class SessionMessageTargetController {
 
 @Public()
 @UseGuards(MachineCredentialGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-interactions',
 )
@@ -288,6 +296,7 @@ export class AgentInteractionController {
 
 @Public()
 @UseGuards(MachineCredentialGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions/:agentSessionId/turn-admissions',
 )

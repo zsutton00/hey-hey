@@ -1,6 +1,5 @@
 import type {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   ServiceRepoBinding,
 } from "../../../api";
 import type {
@@ -9,7 +8,7 @@ import type {
 } from "../../../agents/prompts.js";
 
 export type AgentProvider = ConversationStartRunRequestDtoProviderEnum;
-export type ReasoningEffort = ConversationStartRunRequestDtoReasoningEffortEnum;
+export type ReasoningEffort = string;
 export type RepoBinding = ServiceRepoBinding;
 
 export interface PendingTaskContext {
@@ -34,10 +33,7 @@ export type StartupPlan = StartupPlanResponse;
 export type StartupPlanDecision = "approve" | "improve";
 
 export type PermissionDecision =
-  | "approve"
-  | "always_approve"
-  | "deny"
-  | "whitelist";
+  "approve" | "always_approve" | "deny" | "whitelist";
 
 export interface StartupPlanSubmission {
   decision: StartupPlanDecision;

@@ -31,6 +31,7 @@ ExtendedUIFieldType:
       agent-request-review-file-scope,
       agent_question,
       requirement_test_setup,
+      tests_card,
       agent-reply-textarea,
       repository_feature_enrichment_reply,
       task_stub,

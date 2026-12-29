@@ -11,6 +11,7 @@ import { offeredDesktopUpdate, stageWindowsInstaller } from '../src/desktop-upda
 import {
   publishGitHubRelease,
   publishRelease,
+  requireUnusedGitHubVersion,
   writeReleaseMetadata,
 } from '../scripts/windows-channel.mjs';
 
@@ -379,4 +380,52 @@ test('a first GitHub publish never asks for a download address before its file e
   await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, { ...hub, fetch: fetcher });
 
   assert.deepEqual(early, []);
+});
+
+test('a new candidate needs a version no Windows release has used', async (t) => {
+  const root = await workspace(t);
+  const hub = github();
+  await requireUnusedGitHubVersion('1.4.0', REPO, hub);
+  await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, hub);
+  await publishGitHubRelease(await candidate(root, '1.6.0'), REPO, hub);
+
+  const before = hub.calls.length;
+  await assert.rejects(requireUnusedGitHubVersion('1.6.0', REPO, hub), {
+    code: 'RELEASE_CONFLICT',
+    message: /1\.6\.0 .*windows-v1\.6\.0.*newer than 1\.6\.0/,
+  });
+  await assert.rejects(requireUnusedGitHubVersion('1.4.0', REPO, hub), {
+    code: 'RELEASE_CONFLICT',
+    message: /1\.4\.0 .*windows-v1\.4\.0.*newer than 1\.6\.0/,
+  });
+  await assert.rejects(requireUnusedGitHubVersion('1.5.0', REPO, hub), {
+    code: 'RELEASE_DOWNGRADE',
+    message: /1\.5\.0 .*newer than 1\.6\.0/,
+  });
+  await requireUnusedGitHubVersion('1.6.1', REPO, hub);
+  assert.ok(hub.calls.slice(before).every((c) => c[1] === 'view' || c[1] === 'list'));
+});
+
+test('a version whose promotion stopped partway is used, and its own candidate still completes', async (t) => {
+  const root = await workspace(t);
+  const hub = github();
+  await publishGitHubRelease(await candidate(root, '1.4.0'), REPO, hub);
+  const pointer = latest(hub).get('releases.json')!;
+  const signed = await candidate(root, '1.5.0');
+  await publishGitHubRelease(signed, REPO, hub);
+  latest(hub).set('releases.json', pointer);
+
+  await assert.rejects(requireUnusedGitHubVersion('1.5.0', REPO, hub), {
+    code: 'RELEASE_CONFLICT',
+  });
+  // Files left in windows-latest still conflict after the version's own release is deleted.
+  const versionRelease = hub.releases.get('windows-v1.5.0')!;
+  hub.releases.delete('windows-v1.5.0');
+  await assert.rejects(requireUnusedGitHubVersion('1.5.0', REPO, hub), {
+    code: 'RELEASE_CONFLICT',
+  });
+  hub.releases.set('windows-v1.5.0', versionRelease);
+
+  assert.equal(await publishGitHubRelease(signed, REPO, hub), '1.5.0');
+  assert.equal(JSON.parse(latest(hub).get('releases.json')!.toString()).currentRelease, '1.5.0');
 });

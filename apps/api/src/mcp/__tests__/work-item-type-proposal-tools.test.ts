@@ -23,8 +23,6 @@ import type { WorkItemTypeRegistryService } from '../../services/tasks/work-item
 import { WorkItemTypeEffectiveSource } from '@hey-hey/contracts/api/models';
 import { WorkItemTypeLifecycleStatus } from '@hey-hey/contracts/api/models';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import type { ConfigService } from '@nestjs/config';
-import { AdminGuard } from '../../auth/guards/admin.guard';
 
 const ORG_ID = '00000000-0000-4000-8000-000000000001';
 const PROJECT_ID = '00000000-0000-4000-8000-000000000002';
@@ -32,7 +30,6 @@ const PROPOSAL_ID = '00000000-0000-4000-8000-000000000020';
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000030';
 const MESSAGE_ID = '00000000-0000-4000-8000-000000000031';
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
-const PLATFORM_ADMIN_USER_ID = '00000000-0000-4000-8000-000000000050';
 
 function makeUser() {
   return {
@@ -88,13 +85,8 @@ function createProvider(
   const proposalService = {
     create: proposalCreate,
   } as unknown as ProposalService;
-  const adminGuard = new AdminGuard({
-    get: (key: string) =>
-      key === 'ADMIN_USER_IDS' ? PLATFORM_ADMIN_USER_ID : undefined,
-  } as unknown as ConfigService);
   const provider = new WorkItemTypeProposalToolsProvider(
     proposalService,
-    adminGuard,
     opts.workItemTypeRegistry,
   );
   return { provider, proposalCreate };
@@ -213,59 +205,53 @@ function makeRegistryDefinition(overrides: Record<string, any> = {}) {
 }
 
 describe.each(['create', 'edit'] as const)(
-  'image beta on MCP type %s',
+  'image sections on MCP type %s',
   (action) => {
-    it.each([
-      ['u1', false],
-      [PLATFORM_ADMIN_USER_ID, true],
-    ] as const)(
-      'checks authenticated user %s (allowed=%s)',
-      async (userId, allowed) => {
-        const { provider, proposalCreate } = createProvider({
-          proposalCreate: jest.fn().mockResolvedValue(makeProposal()),
-          workItemTypeRegistry: {
-            getDefinition: jest.fn().mockReturnValue(makeRegistryDefinition()),
-          } as unknown as WorkItemTypeRegistryService,
-        });
-        const definition = {
-          ...AXIS_COMPLETE_DEFINITION,
-          sections: [
-            {
-              key: 'picture',
-              label: 'Picture',
-              kind: 'json' as const,
-              schemaRef: '#/components/schemas/ImageSectionContent',
-            },
-          ],
-        };
-        const request = makeRequest();
-        request.user.userId = userId;
-        const result =
-          action === 'create'
-            ? await provider.createWorkItemType(definition, {} as any, request)
-            : await provider.editWorkItemType(
-                { typeKey: definition.key, definition },
-                {} as any,
-                request,
-              );
+    it('turns a non-admin image-section declaration into an ordinary proposal', async () => {
+      const { provider, proposalCreate } = createProvider({
+        proposalCreate: jest.fn().mockResolvedValue(makeProposal()),
+        workItemTypeRegistry: {
+          getDefinition: jest.fn().mockReturnValue(makeRegistryDefinition()),
+        } as unknown as WorkItemTypeRegistryService,
+      });
+      const definition = {
+        ...AXIS_COMPLETE_DEFINITION,
+        sections: [
+          {
+            key: 'picture',
+            label: 'Picture',
+            kind: 'json' as const,
+            schemaRef: '#/components/schemas/ImageSectionContent',
+          },
+        ],
+      };
 
-        if (allowed) {
-          expect((result as any).isError).toBeUndefined();
-          expect(proposalCreate).toHaveBeenCalledTimes(1);
-        } else {
-          expect(result).toMatchObject({
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: 'Image sections are restricted to platform admins.',
-              },
-            ],
-          });
-          expect(proposalCreate).not.toHaveBeenCalled();
-        }
-      },
-    );
+      const result =
+        action === 'create'
+          ? await provider.createWorkItemType(
+              definition,
+              {} as any,
+              makeRequest(),
+            )
+          : await provider.editWorkItemType(
+              { typeKey: definition.key, definition },
+              {} as any,
+              makeRequest(),
+            );
+
+      expect((result as any).isError).toBeUndefined();
+      expect(proposalCreate).toHaveBeenCalledTimes(1);
+      const [, , , dto] = proposalCreate.mock.calls[0];
+      expect(dto.updates.sections ?? dto.updates.definition?.sections).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            key: 'picture',
+            kind: 'json',
+            schemaRef: '#/components/schemas/ImageSectionContent',
+          }),
+        ]),
+      );
+    });
   },
 );
 

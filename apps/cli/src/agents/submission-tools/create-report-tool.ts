@@ -1,6 +1,11 @@
 import { RequirementTestSetupChoice } from '@hey-hey/contracts/api/models';
-import type { FinishedTestRun, TestRunProgress } from '../test-runner/test-run-progress';
-import { buildTestRunReports } from '../test-runner/test-runner-result';
+import type {
+  FinishedTestRun,
+  TestRunBlocker,
+  TestRunProgress,
+} from '../test-runner/test-run-progress';
+import { buildNotRunResult, buildTestRunReports } from '../test-runner/test-runner-result';
+import { TestRunMedia } from '../test-runner/test-run-media';
 import { readTestRun, testRunProgress } from '../test-runner/test-runner.handler';
 import { hasExecuted, testRunConclusion } from '../test-runner/test-run-progress';
 import type { Turn } from '../../turn/turn';
@@ -218,6 +223,10 @@ const withRunAgent = (args: Record<string, unknown>, run: Run): Record<string, u
   };
 };
 
+const textResult = (text: string): Pick<CreateReportProxyResult, 'content'> => ({
+  content: [{ type: 'text', text }],
+});
+
 export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
   public readonly kind = 'pass_through' as const;
   public readonly name = CREATE_REPORT_TOOL_NAME;
@@ -242,6 +251,10 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     private readonly logger: ServerLogger = NOOP_LOGGER,
     private readonly evidenceLedgers: ProjectReportEvidenceLedgers = projectReportEvidenceLedgers,
     private readonly usageSnapshotter = new ReportUsageSnapshotter(undefined, undefined, logger),
+    private readonly testRunMedia = new TestRunMedia(
+      { loadCurrentMachineId: async () => null },
+      logger,
+    ),
   ) {
     this.now = now;
   }
@@ -371,7 +384,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
               code: 'schemaVersion',
               reason: `schemaVersion ${String(args['schemaVersion'])} is not the version Review writes`,
               correction:
-                'Set schemaVersion to 4 with the assessment, findings and questions payload, including assessment.featureRequirements (empty when no requirement names the task) and rating each finding by behaviorMismatch, frequency and productImpact, then submit again.',
+                'Set schemaVersion to 4 with the assessment, findings and questions payload, including assessment.featureRequirements (empty when the work delivers no requirement) and rating each finding by behaviorMismatch, frequency and productImpact, then submit again.',
             },
           ],
         });
@@ -474,7 +487,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     run: Run,
     turn: Turn,
     args: Record<string, unknown>,
-  ): Promise<CreateReportProxyResult> {
+  ): Promise<Pick<CreateReportProxyResult, 'content'>> {
     try {
       if (args['reportType'] !== ReportType.TestReport) {
         throw new Error(
@@ -486,7 +499,6 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       if (!saved.inFlight) {
         const conclusion = testRunConclusion.parse(args['payload']);
         await this.checkTestSetup(run, runId, progress, conclusion);
-        this.testSubmissions.set(turn, saved);
         const entities = [
           {
             entityType: ReportRelatedEntityType.Task,
@@ -500,7 +512,9 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
           },
         ];
         const persist = (
-          payload: ReturnType<typeof buildTestRunReports>['report' | 'verdict'],
+          payload:
+            | ReturnType<typeof buildTestRunReports>['report' | 'verdict']
+            | ReturnType<typeof buildNotRunResult>,
           audience: ReportAudience,
         ) =>
           this.persist(
@@ -518,10 +532,37 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
             { isProjectReportRun: false },
           );
 
+        if (conclusion.blocked) {
+          const { blocked } = conclusion;
+          // Never remembered as this turn's submission, so a real result can still follow.
+          const stopped = await testRunProgress.block(runId, conclusion);
+          this.logger.warn('test_runner.report.blocked', {
+            runId: run.runId,
+            testId: progress.test.testId,
+            taskMonitorId: run.taskMonitorId,
+            reason: blocked.reason,
+          });
+          if (run.taskMonitorId) {
+            await persist(
+              buildNotRunResult(progress.test.testId, blocked),
+              ReportAudience.WorkflowOnly,
+            );
+          }
+          return textResult(await this.describeBlockedRun(run, stopped, blocked, conclusion.setup));
+        }
+
+        this.testSubmissions.set(turn, saved);
         saved.inFlight = (async () => {
-          const result = await testRunProgress.finish(runId, conclusion);
+          const { result, problems } = await this.keepTestMedia(
+            runId,
+            await testRunProgress.finish(runId, conclusion),
+          );
           const { report, verdict } = buildTestRunReports(result);
-          saved.testReport ??= await persist(report, ReportAudience.ProjectVisible);
+          if (!saved.testReport) {
+            const persisted = await persist(report, ReportAudience.ProjectVisible);
+            const notes = problems.length > 0 ? textResult(problems.join('\n')).content : [];
+            saved.testReport = { ...persisted, content: [...persisted.content, ...notes] };
+          }
           await persist(verdict, ReportAudience.WorkflowOnly);
           await this.concludeTestSetup(run, result, report);
           return saved.testReport;
@@ -545,6 +586,62 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     }
   }
 
+  /** Copies the run's video and screenshots into its Run once, before its report references them. */
+  private async keepTestMedia(
+    runId: string,
+    result: FinishedTestRun,
+  ): Promise<{ result: FinishedTestRun; problems: string[] }> {
+    const { media: paths, keptMedia, setupNeeded } = result.conclusion;
+    if (!paths || setupNeeded || keptMedia !== undefined) {
+      return { result, problems: [] };
+    }
+
+    const { media, problems } = await this.testRunMedia.keep(runId, paths);
+    await testRunProgress.saveKeptMedia(runId, media);
+    return {
+      result: { ...result, conclusion: { ...result.conclusion, keptMedia: media } },
+      problems,
+    };
+  }
+
+  /** Shows a blocked setup run on its card, and says what the agent does next. */
+  private async describeBlockedRun(
+    run: Run,
+    { setupRequestId, test }: TestRunProgress,
+    blocked: TestRunBlocker,
+    setup: ReturnType<typeof testRunConclusion.parse>['setup'],
+  ): Promise<string> {
+    if (run.taskMonitorId) {
+      return "The Test monitor lists this Test as not run, with the reason and the person's step. The Test keeps its previous result. Finish now, unless the person is already working on this with you: then give them the step and continue from what they report.";
+    }
+
+    const shown =
+      setupRequestId !== undefined &&
+      (await run
+        .showBlockedTestSetup(setupRequestId, {
+          outcome: 'NOT_RUN',
+          testName: test.name,
+          testId: test.testId,
+          ...(test.guidance ? { guidance: test.guidance } : {}),
+          detail: blocked.reason,
+          step: blocked.step,
+          ...(setup ? { command: setup.command } : {}),
+          ...(setup?.testingServiceId ? { testingServiceId: setup.testingServiceId } : {}),
+          ...(setup?.description ? { description: setup.description } : {}),
+        })
+        .catch((error: unknown) => {
+          this.logger.error('test_runner.setup_card.blocked_run_failed', {
+            runId: run.runId,
+            requestId: setupRequestId,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return false;
+        }));
+    return shown
+      ? "The card shows what blocks the run and the person's step. It is your whole reply: end your turn now and write nothing. Continue with the same testing Service when they answer or report back."
+      : 'No result was saved, so the Test keeps its previous one. In your reply, tell the person what blocks the run, what you already did and the exact step or command. Then end your turn and continue from what they report.';
+  }
+
   /** Refuses a result while the setup card still waits, or one that cannot prove the setup. */
   private async checkTestSetup(
     run: Run,
@@ -553,7 +650,12 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     conclusion: ReturnType<typeof testRunConclusion.parse>,
   ): Promise<void> {
     const setup = run.requirementTestSetup;
-    if (!setupRequestId || !setup || fixed?.setupNeeded) {
+    if (conclusion.blocked && fixed?.setupNeeded && run.taskMonitorId) {
+      throw new Error(
+        "This run is recorded as Setup needed. If that result isn't saved yet, submit it with failureReason null, an empty evidence array and no blocked. If it is saved, tell the person their step in your reply instead.",
+      );
+    }
+    if (!setupRequestId || !setup || (fixed?.setupNeeded && !conclusion.blocked)) {
       return;
     }
     const state = await setup.state(setupRequestId);
@@ -580,6 +682,9 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       throw new Error(
         'Setup was skipped, so nothing can run. Submit setupNeeded naming the Service nothing tests.',
       );
+    }
+    if (conclusion.blocked) {
+      return;
     }
     const selection = await setup.selection(setupRequestId);
     const proof = conclusion.setup;

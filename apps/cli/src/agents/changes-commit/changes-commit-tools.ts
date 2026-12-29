@@ -1,3 +1,4 @@
+import type { CommitLeftUncommittedItem } from '@hey-hey/contracts/api/models';
 import { z } from 'zod';
 
 import { readCheckedOutPlace } from '../../git/worktree';
@@ -7,6 +8,11 @@ import {
   type PassThroughSubmissionToolDeclaration,
   type SubmissionToolExecuteContext,
 } from '../submission-tools/types';
+import {
+  findRecordBlocker,
+  readPendingChanges,
+  type PendingChanges,
+} from './changes-commit-clearing';
 import { ChangesCommitGitError, isAncestor, readCommitFacts, readHead } from './changes-commit-git';
 import type { ChangesCommitRequestState, ChangesCommitStateStore } from './changes-commit-state';
 
@@ -53,21 +59,15 @@ const requireState = (
   return state;
 };
 
-const summaryFor = (
-  origin: 'created' | 'existing',
-  hash: string,
-  subject: string,
-  count: number,
-) =>
-  origin === 'existing'
-    ? `Linked ${String(count)} change record${count === 1 ? '' : 's'} to existing commit ${hash.slice(0, 12)}: ${subject}`
-    : `Committed ${hash.slice(0, 12)}: ${subject}`;
+const summaryFor = (origin: 'created' | 'existing', hash: string, subject: string) =>
+  `${origin === 'existing' ? 'Found existing commit' : 'Committed'} ${hash.slice(0, 12)}: ${subject}`;
 
 /**
  * `record_commit`: called once per commit the agent made, or once per existing
  * commit it links records to. The machine reads the commit from git and checks
  * it against the run before anything is written, then emits one COMMIT report
- * carrying the request id.
+ * carrying the request id. Record links wait for the git check at finish, so a
+ * request that stops early still keeps its commits and leaves records open.
  */
 export const createRecordCommitTool = (
   store: ChangesCommitStateStore,
@@ -79,7 +79,8 @@ export const createRecordCommitTool = (
     'Record one commit for this request. Call it once for each commit you made (existing: false), and once for each ' +
     'commit already in the branch history that holds the work of uncommitted change records (existing: true). ' +
     'implementReportIds are the change record ids the commit includes. The machine verifies the commit with git ' +
-    'and links only records of this checkout; it tells you which ids it dropped.',
+    'and tells you which ids are not records of this checkout. Records are linked when you finish the request, ' +
+    'and only those whose files have no pending changes.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -150,7 +151,7 @@ export const createRecordCommitTool = (
           : 'Pass existing: true to link records to it.',
       );
     }
-    if (state.recordedHashes.has(facts.hash)) {
+    if (state.recordedCommits.has(facts.hash)) {
       throw correctable(
         'hash',
         `${facts.hash} was already recorded for this request.`,
@@ -182,28 +183,27 @@ export const createRecordCommitTool = (
       droppedImplementReportIds: dropped,
     });
 
+    const entry = {
+      service: state.serviceId,
+      hash: facts.hash,
+      branch,
+      implementReportIds: linked,
+      requestId: state.requestId,
+      origin,
+      subject: facts.subject,
+      taskIds: facts.taskIds,
+      agentSessionIds: facts.agentSessionIds,
+    };
     await commitReportTool.execute({
       runId: ctx.runId,
       run,
       args: {
-        summary: summaryFor(origin, facts.hash, facts.subject, linked.length),
+        summary: summaryFor(origin, facts.hash, facts.subject),
         files: facts.files,
-        hashes: [
-          {
-            service: state.serviceId,
-            hash: facts.hash,
-            branch,
-            implementReportIds: linked,
-            requestId: state.requestId,
-            origin,
-            subject: facts.subject,
-            taskIds: facts.taskIds,
-            agentSessionIds: facts.agentSessionIds,
-          },
-        ],
+        hashes: [{ ...entry, implementReportIds: [] }],
       },
     });
-    state.recordedHashes.add(facts.hash);
+    state.recordedCommits.set(facts.hash, { files: facts.files, subject: facts.subject, entry });
 
     const droppedNote =
       dropped.length > 0
@@ -213,23 +213,134 @@ export const createRecordCommitTool = (
       content: [
         {
           type: 'text',
-          text: `Recorded ${facts.hash.slice(0, 12)} on ${branch}; linked ${String(linked.length)} change record(s).${droppedNote}`,
+          text: `Recorded ${facts.hash.slice(0, 12)} on ${branch}; ${String(linked.length)} change record(s) will be linked at finish if nothing is pending on them.${droppedNote}`,
         },
       ],
     };
   },
 });
 
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/**
+ * Decides from git which still-uncommitted records have nothing pending: those
+ * the agent placed in a commit are linked to it, the rest are marked committed
+ * without a link. Returns what is left uncommitted: the agent's list plus every
+ * record kept here.
+ */
+const settleRecords = async (
+  state: ChangesCommitRequestState,
+  ctx: SubmissionToolExecuteContext,
+  run: NonNullable<SubmissionToolExecuteContext['run']>,
+  commitReportTool: CommitReportTool,
+  reported: CommitLeftUncommittedItem[],
+): Promise<CommitLeftUncommittedItem[]> => {
+  const uncommitted = await state.readUncommittedRecords();
+  const commits = [...state.recordedCommits.values()];
+  const candidateIds = new Set(commits.flatMap(({ entry }) => entry.implementReportIds));
+
+  let pending: PendingChanges | undefined;
+  let statusFailure = '';
+  try {
+    pending = await readPendingChanges(state.repoRoot);
+  } catch (error) {
+    statusFailure = errorMessage(error);
+    state.logger.warn('local.changes_commit.clearing.status_failed', {
+      runId: ctx.runId,
+      requestId: state.requestId,
+      error: statusFailure,
+    });
+  }
+
+  // A retry after a lost response no longer lists what the first attempt did save.
+  const stillUncommitted = new Set(uncommitted.map((record) => record.id));
+  const cleared = new Set([...state.clearedRecordIds].filter((id) => !stillUncommitted.has(id)));
+  const reportedRecordIds = new Set(reported.flatMap((item) => item.implementReportId ?? []));
+  const replacedReasons = new Map<string, string>();
+  const added: CommitLeftUncommittedItem[] = [];
+  const keptRecordIds = new Set<string>();
+
+  for (const record of uncommitted) {
+    const blocker = pending
+      ? findRecordBlocker(record, state.repoRoot, pending)
+      : { reason: statusFailure, stillPending: false };
+    if (!blocker) {
+      if (!candidateIds.has(record.id)) {
+        cleared.add(record.id);
+      }
+      continue;
+    }
+    keptRecordIds.add(record.id);
+    const reason = blocker.reason.slice(0, 500);
+    state.logger.info('local.changes_commit.clearing.record_kept', {
+      runId: ctx.runId,
+      requestId: state.requestId,
+      implementReportId: record.id,
+      reason,
+    });
+    if (!reportedRecordIds.has(record.id)) {
+      added.push({ kind: 'record', implementReportId: record.id, reason });
+    } else if (!blocker.stillPending) {
+      replacedReasons.set(record.id, reason);
+    }
+  }
+
+  for (const { files, subject, entry } of commits) {
+    const eligible = entry.implementReportIds.filter((id) => !keptRecordIds.has(id));
+    if (eligible.length === 0) {
+      continue;
+    }
+    await commitReportTool.execute({
+      runId: ctx.runId,
+      run,
+      args: {
+        summary: `Linked ${String(eligible.length)} change record(s) to commit ${entry.hash.slice(0, 12)}: ${subject}`,
+        files,
+        hashes: [{ ...entry, implementReportIds: eligible }],
+      },
+    });
+  }
+
+  state.clearedRecordIds = cleared;
+  if (cleared.size > 0) {
+    await commitReportTool.execute({
+      runId: ctx.runId,
+      run,
+      args: {
+        summary: `Marked ${String(cleared.size)} change record(s) with nothing left to commit as committed without a commit link.`,
+        files: [],
+        hashes: [],
+        unlinked: {
+          service: state.serviceId,
+          requestId: state.requestId,
+          implementReportIds: [...cleared].sort(),
+        },
+      },
+    });
+  }
+
+  const left = reported
+    .filter((item) => !item.implementReportId || !cleared.has(item.implementReportId))
+    .map((item) => {
+      const reason = replacedReasons.get(item.implementReportId ?? '');
+      return reason ? { ...item, reason } : item;
+    });
+  return [...left, ...added];
+};
+
 /** `finish_commit_request`: the one required closing call, listing what was left uncommitted. */
 export const createFinishCommitRequestTool = (
   store: ChangesCommitStateStore,
+  commitReportTool: CommitReportTool,
 ): PassThroughSubmissionToolDeclaration => ({
   kind: 'pass_through',
   name: 'finish_commit_request',
   description:
     'Finish this commit request. Call it exactly once, after every record_commit call, listing each change record ' +
     'you could not place and each changed file you left uncommitted, with a short reason. Pass an empty list when ' +
-    'nothing was left.',
+    'nothing was left. The machine then checks git: records whose files have no pending changes are linked to the ' +
+    'commit you recorded them in, or marked committed without a commit link, so link each record you can first.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -251,8 +362,12 @@ export const createFinishCommitRequestTool = (
       },
     },
   },
-  execute: (ctx) => {
+  execute: async (ctx) => {
     const state = requireState(store, ctx);
+    const run = ctx.run;
+    if (!run) {
+      throw new Error('finish_commit_request requires its Run.');
+    }
     if (state.leftUncommitted !== null) {
       throw correctable(
         'leftUncommitted',
@@ -268,13 +383,38 @@ export const createFinishCommitRequestTool = (
         'Give each item a kind; a record needs implementReportId and a file needs path; every item needs a reason.',
       );
     }
-    state.leftUncommitted = parsed.data.leftUncommitted;
+    try {
+      state.leftUncommitted = await settleRecords(
+        state,
+        ctx,
+        run,
+        commitReportTool,
+        parsed.data.leftUncommitted,
+      );
+    } catch (error) {
+      const cause = errorMessage(error);
+      state.logger.error('local.changes_commit.clearing.failed', {
+        runId: ctx.runId,
+        requestId: state.requestId,
+        error: cause,
+      });
+      throw correctable(
+        'leftUncommitted',
+        `The uncommitted change records could not be updated: ${cause}`,
+        'Call finish_commit_request again.',
+      );
+    }
     state.logger.info('local.changes_commit.finished', {
       runId: ctx.runId,
       requestId: state.requestId,
-      recordedCommitCount: state.recordedHashes.size,
+      recordedCommitCount: state.recordedCommits.size,
       leftUncommittedCount: state.leftUncommitted.length,
+      clearedRecordCount: state.clearedRecordIds.size,
     });
-    return { content: [{ type: 'text', text: 'Commit request finished.' }] };
+    const clearedNote =
+      state.clearedRecordIds.size > 0
+        ? ` ${String(state.clearedRecordIds.size)} change record(s) had no pending changes and were marked committed without a commit link.`
+        : '';
+    return { content: [{ type: 'text', text: `Commit request finished.${clearedNote}` }] };
   },
 });

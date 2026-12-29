@@ -542,10 +542,8 @@ export const UpdateProposal: React.FC<UpdateProposalProps> = ({
               />
             );
           } else {
-            rendered = (
-              <Alert severity="warning">
-                This proposal targets an unsupported item type.
-              </Alert>
+            rendered = renderUnavailable(
+              "This proposal targets an unsupported item type.",
             );
           }
         }
@@ -599,6 +597,22 @@ export const UpdateProposal: React.FC<UpdateProposalProps> = ({
               (entityData?.type === "task" || entityData?.type === "designDoc")
             }
             proposal={original}
+            rejectControl={
+              original.status === ProposalStatus.Approved ? null : (
+                <ProposalStateIndicator
+                  status={status}
+                  action={original.action}
+                  canApprove={false}
+                  onApply={() => handleApply(original.id)}
+                  onReject={
+                    onReject
+                      ? (reason: string) => handleReject(original.id, reason)
+                      : undefined
+                  }
+                  disabled={disabled}
+                />
+              )
+            }
             onApply={(request) =>
               isUpdateWorkItemTypeUpdates(proposal)
                 ? handleWorkItemTypeApply(proposal, request)

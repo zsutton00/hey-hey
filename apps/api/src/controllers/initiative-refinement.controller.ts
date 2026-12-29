@@ -1,3 +1,4 @@
+import { ProjectChange, fromParam } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -948,6 +949,7 @@ export class InitiativeRefinementController {
   /**
    * Deepen initiative by conversation and initiative ID
    */
+  @ProjectChange({ in: [fromParam('initiative', 'initiativeId')] })
   @Post('conversations/:conversationId/initiatives/:initiativeId/deepen')
   async deepenInitiativeByConversation(
     @Param('organizationId') organizationId: OrganizationId,
@@ -1080,6 +1082,7 @@ export class InitiativeRefinementController {
   /**
    * Finalize initiative by conversation and initiative ID
    */
+  @ProjectChange({ in: [fromParam('initiative', 'initiativeId')] })
   @Post('conversations/:conversationId/initiatives/:initiativeId/finalize')
   async finalizeInitiativeByConversation(
     @Param('organizationId') organizationId: OrganizationId,

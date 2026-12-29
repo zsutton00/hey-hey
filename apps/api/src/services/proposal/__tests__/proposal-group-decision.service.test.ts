@@ -1018,9 +1018,13 @@ describe('ProposalGroupDecisionService', () => {
     });
 
     it('reports a denied type member as FAILED in approve-all', async () => {
-      const assertProjectRole = jest
-        .fn()
-        .mockRejectedValue(new ForbiddenException('Insufficient permissions'));
+      const assertProjectRole = jest.fn(
+        async (_projectId: string, _userId: string, capability: string) => {
+          if (capability === 'manageWorkItemTypes') {
+            throw new ForbiddenException('Insufficient permissions');
+          }
+        },
+      );
       const { service, tx } = setup('WORK_ITEM_TYPE', assertProjectRole);
 
       const { results } = await service.approveAll({

@@ -28,7 +28,7 @@ WorkTrackerImportRequest:
       minLength: 1
     reasoningEffort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     fastMode:
       type: boolean
     connectionConfirmed:
@@ -108,7 +108,7 @@ WorkTrackerImportConfiguration:
       minLength: 1
     reasoningEffort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     fastMode:
       type: boolean
   description: User-accepted source and runtime choices for one work-tracker import.

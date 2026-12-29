@@ -23,8 +23,10 @@ import type {
   MachineId,
   OrganizationId,
   ProjectId,
+  ProposalId,
   UserId,
 } from '../../../types';
+import { SuggestionDecisionService } from '../../suggestion-decision.service';
 import { AgentOperationDispatchService } from '../../../core/websockets/agent-operation-dispatch.service';
 import type { TriggerEmitter } from '../../../core/websockets/trigger-emitter.service';
 import { prismaMessageResultToMessageRecordDto } from '../../../mappers/message.mapper';
@@ -412,6 +414,113 @@ describeDatabase('Agent operation submission PostgreSQL invariants', () => {
     });
     expect(triggerMessage).toMatchObject({ type: 'SYSTEM' });
   });
+
+  it.each([
+    ['TEST_PROPOSAL_RUN', 'test_proposal_run', 'refuses', false],
+    ['TEST_PROPOSAL_RUN', 'test_proposal_run', 'accepts', true],
+    ['PROPOSAL_SESSION', 'proposal_session', 'refuses', false],
+    ['PROPOSAL_SESSION', 'proposal_session', 'accepts', true],
+  ] as const)(
+    'keeps a %s (%s) from other readers until the machine %s it',
+    async (kind, decisionType, _outcome, isAccepted) => {
+      const fixture = await createFixture(prisma);
+      created.fixtureIds.push(fixture);
+      created.authorizationIds.push(fixture.authorizationId);
+      const operationId = randomUUID();
+      created.operationIds.push(operationId);
+      const decisions = new SuggestionDecisionService(prisma);
+      const organizationId = fixture.organizationId as OrganizationId;
+      const proposalId = randomUUID() as ProposalId;
+      const readRun = async () =>
+        (await decisions.getDecision(organizationId, decisionType, proposalId))
+          .metadata;
+
+      // What accepting the start leaves behind while dispatch is still pending.
+      const trigger = await prisma.db.message.create({
+        data: {
+          projectId: fixture.projectId,
+          conversationId: fixture.conversationId,
+          type: 'SYSTEM',
+          status: 'open',
+          userId: 'system',
+          data: {
+            type: 'AGENT',
+            triggersAgent: { promptType: 'start_run' },
+          },
+        },
+      });
+      const binding = {
+        authorizationId: fixture.authorizationId,
+        authorizationKind: 'BOUNDED_GRANT' as const,
+        grantId: fixture.grantId,
+        triggerMessageId: trigger.id,
+      };
+      await prisma.db.$transaction(async (tx) => {
+        await tx.agentOperation.create({
+          data: {
+            ...binding,
+            operationId,
+            organizationId,
+            projectId: fixture.projectId,
+            userId: fixture.userId,
+            agentSessionId: fixture.sessionId,
+            conversationId: fixture.conversationId,
+            kind: AgentOperationKind.START_RUN,
+            state: 'DISPATCH_PENDING',
+            fingerprint: '1'.repeat(64),
+          },
+        });
+        await tx.agentOperationDispatch.create({
+          data: { ...binding, operationId, machineId: fixture.machineId },
+        });
+        await decisions.recordStartedSessionInTx(tx, {
+          organizationId,
+          decidedBy: fixture.userId as UserId,
+          agentSessionId: fixture.sessionId as AgentSessionId,
+          card: { kind, proposalId },
+        });
+      });
+
+      let readWhileDispatching: unknown;
+      const dispatchService = new AgentOperationDispatchService(
+        prisma,
+        {
+          emitConversationTriggerWithAck: async () => {
+            readWhileDispatching = await readRun();
+            return isAccepted
+              ? {
+                  acknowledged: true,
+                  machineId: fixture.machineId,
+                  acknowledgement: {
+                    status: 'ACCEPTED',
+                    operationId,
+                    operationFingerprint: '1'.repeat(64),
+                    replayed: false,
+                    inputDisposition: 'IMMEDIATE',
+                  },
+                }
+              : { acknowledged: false, reason: 'cli_rejected' };
+          },
+        } as unknown as TriggerEmitter,
+        {
+          recordDeliveryAttempt: jest.fn(),
+          recordDispatchQueueWait: jest.fn(),
+          recordDispatchCommitToAck: jest.fn(),
+          recordTerminalOutcome: jest.fn(),
+          recordExpiredClaimRecovery: jest.fn(),
+          normalizeDeliveryReason: jest.fn((reason?: string) => reason),
+        } as never,
+        messageServiceStub,
+      );
+
+      await dispatchService.nudgeForOperation(operationId);
+
+      expect(readWhileDispatching).toBeNull();
+      expect(await readRun()).toEqual(
+        isAccepted ? { kind, agentSessionId: fixture.sessionId } : null,
+      );
+    },
+  );
 
   describe('follow-up response disposition', () => {
     type Acknowledgement =

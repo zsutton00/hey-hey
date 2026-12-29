@@ -26,6 +26,7 @@ import type {
   RepositoryPlacementCandidateRoot,
   RepositoryPlacementCompletionTarget,
 } from "../../../api";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export type CompleteOnboardingProps = FieldComponentProps<boolean>;
 
@@ -43,7 +44,7 @@ interface RepositoryPlacementAssignment {
 }
 
 const isExistingProjectImportCompletion = (
-  payload: unknown
+  payload: unknown,
 ): payload is ExistingProjectImportCompletionPayload =>
   typeof payload === "object" &&
   payload !== null &&
@@ -263,8 +264,9 @@ const ImportedFeatureCompletion: React.FC<ImportedFeatureCompletionProps> = ({
   disabled,
   isSubmitted,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const placementByRoot = new Map(
-    payload.placements.map((placement) => [placement.rootKey, placement])
+    payload.placements.map((placement) => [placement.rootKey, placement]),
   );
 
   if (isSubmitted && value) {
@@ -348,16 +350,18 @@ const ImportedFeatureCompletion: React.FC<ImportedFeatureCompletionProps> = ({
             </Stack>
           </Box>
           <Box display="flex" justifyContent="center">
-            <Button
-              data-testid="finish-import-button"
-              variant="contained"
-              size="large"
-              disabled={disabled}
-              startIcon={<CheckIcon />}
-              onClick={() => onChange?.(true)}
-            >
-              Complete Import
-            </Button>
+            {startAgentSessions && (
+              <Button
+                data-testid="finish-import-button"
+                variant="contained"
+                size="large"
+                disabled={disabled}
+                startIcon={<CheckIcon />}
+                onClick={() => onChange?.(true)}
+              >
+                Complete Import
+              </Button>
+            )}
           </Box>
         </Stack>
       </Paper>
@@ -391,7 +395,7 @@ const NewProjectCompletion: React.FC<CompleteOnboardingProps> = ({
 
   const { roots, isLoading: isTreeLoading } = useFeatureHierarchy(
     currentOrgId ?? "",
-    projectId ?? ""
+    projectId ?? "",
   );
 
   const handleCompleteOnboarding = async () => {
@@ -455,7 +459,7 @@ const NewProjectCompletion: React.FC<CompleteOnboardingProps> = ({
   }
 
   const tasksPlaceholder = t(
-    KEYS.completeOnboarding.featureTree.tasksPlaceholder
+    KEYS.completeOnboarding.featureTree.tasksPlaceholder,
   );
 
   return (
@@ -556,7 +560,7 @@ const NewProjectCompletion: React.FC<CompleteOnboardingProps> = ({
 };
 
 export const CompleteOnboarding: React.FC<CompleteOnboardingProps> = (
-  props
+  props,
 ) => {
   const payload = props.config.payload as unknown;
   if (isExistingProjectImportCompletion(payload)) {

@@ -67,9 +67,10 @@ ImageSectionContent:
   additionalProperties: false
   description: >
     Inline image stored in a schema-backed JSON section. The server checks that
-    `data` is valid base64, that the decoded bytes match `mimeType`, and that
-    they are at most 1,000,000 bytes. Images are stored exactly as supplied;
-    they are not compressed or resized. An absent section means no image.
+    `data` is valid base64, that the decoded bytes match `mimeType`, and, on
+    hosted Hey Hey only, that they are at most 1,000,000 bytes (a local install
+    accepts up to 50,000,000). Images are stored exactly as supplied; the server
+    does not compress or resize them. An absent section means no image.
   required:
     - mimeType
     - data
@@ -84,8 +85,53 @@ ImageSectionContent:
       type: string
       format: byte
       minLength: 1
-      maxLength: 1333336
-      description: Standard padded base64 encoding of the image bytes (at most 1,000,000 decoded bytes).
+      description: Standard padded base64 encoding of the image bytes.
+    resizedFrom:
+      type: object
+      additionalProperties: false
+      description: >
+        The supplied file's type and size when it was shrunk to fit. Kept on a
+        proposal so review can say the image was resized; never stored on the item.
+      required:
+        - mimeType
+        - bytes
+      properties:
+        mimeType:
+          type: string
+          enum:
+            - image/png
+            - image/jpeg
+            - image/webp
+        bytes:
+          type: integer
+          minimum: 1
+
+ImageSectionFileReference:
+  type: object
+  additionalProperties: false
+  description: >
+    What an agent sends as image section content. The CLI reads the named image
+    and replaces this with ImageSectionContent before the proposal leaves the
+    machine; the API never receives it.
+  required:
+    - imageFile
+  properties:
+    imageFile:
+      $ref: "#/ImageFileSource"
+
+ImageFileSource:
+  type: object
+  additionalProperties: false
+  description: Exactly one of an absolute file path or a file attached to the current Run.
+  minProperties: 1
+  maxProperties: 1
+  properties:
+    path:
+      type: string
+      minLength: 1
+    attachmentId:
+      type: string
+      format: uuid
 
 ProjectModeFiles:
   type: object
@@ -827,16 +873,7 @@ TaskMonitorLaunchMethod:
 
 TaskMonitorReasoningEffort:
   type: string
-  enum:
-    - none
-    - minimal
-    - low
-    - medium
-    - high
-    - xhigh
-    - max
-    - ultra
-    - default
+  minLength: 1
 
 TaskMonitorReviewMode:
   type: string
@@ -1006,12 +1043,14 @@ TaskMonitorNodeFailureOutcome:
   oneOf:
     - $ref: "#/TaskMonitorFailedNode"
     - $ref: "#/TaskMonitorSetupNeededNode"
+    - $ref: "#/TaskMonitorNotRunNode"
     - $ref: "#/TaskMonitorBlockedNode"
   discriminator:
     propertyName: status
     mapping:
       FAILED: "#/TaskMonitorFailedNode"
       SETUP_NEEDED: "#/TaskMonitorSetupNeededNode"
+      NOT_RUN: "#/TaskMonitorNotRunNode"
       BLOCKED: "#/TaskMonitorBlockedNode"
 
 TaskMonitorFailedNode:
@@ -1030,8 +1069,8 @@ TaskMonitorSetupNeededNode:
   type: object
   additionalProperties: false
   description: >
-    The node did not run because what it needs isn't set up. It is never done,
-    so nodes that depend on it are blocked.
+    The node did not run because the Service it checks has no working setup. It
+    is never done, so nodes that depend on it are blocked.
   required: [status, reason]
   properties:
     status:
@@ -1040,6 +1079,26 @@ TaskMonitorSetupNeededNode:
     reason:
       type: string
       minLength: 1
+
+TaskMonitorNotRunNode:
+  type: object
+  additionalProperties: false
+  description: >
+    Something other than missing setup stopped the node before it ran, so it has
+    no new result. It is never done, so nodes that depend on it are blocked.
+  required: [status, reason]
+  properties:
+    status:
+      type: string
+      enum: [NOT_RUN]
+    reason:
+      type: string
+      minLength: 1
+      description: What stopped the node.
+    step:
+      type: string
+      minLength: 1
+      description: The exact step or command the person can take so it can run.
 
 TaskMonitorBlockedNode:
   type: object
@@ -1056,8 +1115,8 @@ TaskMonitorBlockedNode:
       type: string
       format: uuid
       description: >
-        The prerequisite that failed or needs setup, reached through direct or
-        transitive dependencies.
+        The prerequisite that failed, needs setup or did not run, reached
+        through direct or transitive dependencies.
 
 TaskMonitorOperationEvidence:
   type: object

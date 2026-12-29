@@ -1875,6 +1875,29 @@ describe('session-runner-codex', () => {
     });
   });
 
+  it.each(['persistent', 'zzz-new'])(
+    'launches Codex with a catalog-reported effort the CLI has never listed: %s',
+    async (effort) => {
+      sdkStartSessionMock.mockImplementation(completedTurn('codex-thread-1'));
+      const runner = new CodexAgentSessionRunner({
+        localAgentEndpoint,
+        submissionToolRegistry,
+        runStore: makeRunStore(),
+        repoStore: makeRepoStore(),
+      });
+
+      await runner.runPrompt({
+        session: makeSession(),
+        prompt: 'Run with an unseen effort.',
+        model: 'gpt-6-astra',
+        reasoningEffort: effort,
+      });
+
+      const startConfig = sdkStartSessionMock.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(startConfig['effort']).toBe(effort);
+    },
+  );
+
   it('freshly resolves a pathless Skill selection before invoking Codex', async () => {
     const resolveSkill = vi.spyOn(CodexSkillCatalog.prototype, 'resolve').mockResolvedValue({
       type: 'skill',

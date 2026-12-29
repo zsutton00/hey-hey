@@ -3,6 +3,7 @@ import { useCallback, useMemo } from "react";
 import { CapsuleAction } from "../ActionsCapsule/CapsuleAction";
 import type { CapsuleActionUnavailableFeedback } from "../ActionsCapsule/types";
 import { useRunBrowserOpener } from "./runtime/hooks/useRunBrowserOpener";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface OpenBrowserCapsuleActionProps {
   /** The CLI Run the tab is opened for. */
@@ -20,6 +21,7 @@ export interface OpenBrowserCapsuleActionProps {
 export const OpenBrowserCapsuleAction: React.FC<
   OpenBrowserCapsuleActionProps
 > = ({ runId, sessionMachineId, order }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { localCli, opening, failure, blockedReason, open } =
     useRunBrowserOpener(runId, sessionMachineId);
   const handleOpen = useCallback(() => void open(), [open]);
@@ -39,21 +41,25 @@ export const OpenBrowserCapsuleAction: React.FC<
             isRetrying: false,
           }
         : failure
-        ? {
-            status: "unavailable",
-            presentationScope: "action",
-            reason: failure.reason,
-            errorCode: null,
-            retryable: true,
-            failureIdentity: {
-              reason: `open-browser:${String(failure.attempt)}`,
-            },
-            retry: handleOpen,
-            isRetrying: opening,
-          }
-        : undefined,
-    [blockedReason, failure, handleOpen, opening]
+          ? {
+              status: "unavailable",
+              presentationScope: "action",
+              reason: failure.reason,
+              errorCode: null,
+              retryable: true,
+              failureIdentity: {
+                reason: `open-browser:${String(failure.attempt)}`,
+              },
+              retry: handleOpen,
+              isRetrying: opening,
+            }
+          : undefined,
+    [blockedReason, failure, handleOpen, opening],
   );
+
+  if (!startAgentSessions) {
+    return null;
+  }
 
   return (
     <CapsuleAction

@@ -182,6 +182,7 @@ const entityColorMap: Record<string, EntityColors> = {
   decision: { background: "success.main", color: "success.contrastText" },
   eval: { background: "eval.main", color: "eval.contrastText" },
   eval_case: { background: "eval.main", color: "eval.contrastText" },
+  test: { background: "test.main", color: "test.contrastText" },
   workflow: { background: "plan.main", color: "plan.contrastText" },
   workflow_step: { background: "plan.main", color: "plan.contrastText" },
   diagram: { background: "plan.main", color: "plan.contrastText" },
@@ -253,6 +254,7 @@ const workItemTypeColors: Readonly<Record<string, EntityColors>> = {
   decision: workItemIconColors.decision,
   EVAL: entityColorMap.eval,
   EVAL_CASE: entityColorMap.eval_case,
+  TEST: entityColorMap.test,
 };
 
 const workItemTypeIcons: Readonly<Record<string, ComponentType<SvgIconProps>>> =

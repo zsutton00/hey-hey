@@ -16,6 +16,7 @@ import type { FilterConfig } from "@hey-hey/ui-common/components";
 import { TabContainer } from "./TabContainer";
 import { CardHeader } from "../CardHeader";
 import { CreateServiceModal } from "../CreateServiceModal";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface ServicesTabProps {
   organizationId: string;
@@ -30,6 +31,7 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
   enableFilters = false,
   emptyMessage = "No services found",
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const { services, isLoading } = useServices(organizationId, {
     projectId,
@@ -138,13 +140,15 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
         {/* Header */}
         <Box display="flex" justifyContent="space-between" alignItems="center">
           <CardHeader title="Services" />
-          <Button
-            variant="contained"
-            size="small"
-            onClick={() => setCreateOpen(true)}
-          >
-            {t("services.createService", "Create Service")}
-          </Button>
+          {changeContent && (
+            <Button
+              variant="contained"
+              size="small"
+              onClick={() => setCreateOpen(true)}
+            >
+              {t("services.createService", "Create Service")}
+            </Button>
+          )}
         </Box>
 
         <ModalWorkOwner.Provider value={createOpenOwnerKey}>

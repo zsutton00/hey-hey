@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { OpenItemsTriageItem, OpenItemsTriagePayload } from "../../../api";
 import type { TriageApplicationCoordinator } from "../../../data/triage/application";
 import { OpenItemsTriageSuggestionCard } from "./OpenItemsTriageSuggestionCard";
+import { useProjectAccess } from "../../ProjectAccess";
 const noSubscription = () => () => {};
 const idleSnapshot = () => 0;
 export interface OpenItemsTriageSuggestionsProps {
@@ -20,11 +21,12 @@ export function OpenItemsTriageSuggestions({
   triageItemHref,
   disabled,
 }: OpenItemsTriageSuggestionsProps) {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   useSyncExternalStore(
     triageApplication?.subscribe ?? noSubscription,
     triageApplication?.snapshot ?? idleSnapshot,
-    idleSnapshot
+    idleSnapshot,
   );
   const [selection, setSelection] = useState<Set<string> | null>(null);
   useEffect(() => {
@@ -32,7 +34,7 @@ export function OpenItemsTriageSuggestions({
   }, [scope]);
   useEffect(() => {
     payload.suggestions.forEach((suggestion) =>
-      triageApplication?.observe(scope, suggestion)
+      triageApplication?.observe(scope, suggestion),
     );
   }, [triageApplication, scope, payload]);
   const selected =
@@ -68,30 +70,32 @@ export function OpenItemsTriageSuggestions({
         />
       ))}
       <Stack direction="row" justifyContent="flex-end">
-        <Button
-          data-testid="triage-apply-all"
-          variant="contained"
-          size="small"
-          disabled={
-            unavailable ||
-            selected.size === 0 ||
-            payload.suggestions.some(
-              (suggestion) =>
-                triageApplication?.outcome(scope, suggestion).state ===
-                "pending"
-            )
-          }
-          onClick={() => {
-            void triageApplication?.applyAll(
-              scope,
-              payload.suggestions.filter((suggestion) =>
-                selected.has(suggestion.suggestionId)
+        {changeContent && (
+          <Button
+            data-testid="triage-apply-all"
+            variant="contained"
+            size="small"
+            disabled={
+              unavailable ||
+              selected.size === 0 ||
+              payload.suggestions.some(
+                (suggestion) =>
+                  triageApplication?.outcome(scope, suggestion).state ===
+                  "pending",
               )
-            );
-          }}
-        >
-          {t("triage.applyAll", "Apply all selected")}
-        </Button>
+            }
+            onClick={() => {
+              void triageApplication?.applyAll(
+                scope,
+                payload.suggestions.filter((suggestion) =>
+                  selected.has(suggestion.suggestionId),
+                ),
+              );
+            }}
+          >
+            {t("triage.applyAll", "Apply all selected")}
+          </Button>
+        )}
       </Stack>
       <Typography
         variant="body2"
@@ -100,7 +104,7 @@ export function OpenItemsTriageSuggestions({
       >
         {t(
           "triage.applyNote",
-          "Each suggestion is applied independently. Promotion asks you to confirm its name and optional date."
+          "Each suggestion is applied independently. Promotion asks you to confirm its name and optional date.",
         )}
       </Typography>
     </Stack>

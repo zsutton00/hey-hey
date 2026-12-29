@@ -16,6 +16,7 @@ import type {
   OpenItemsTriageSuggestion,
 } from "../../../api";
 import type { TriageOutcome } from "../../../data/triage/application";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export interface OpenItemsTriageSuggestionCardProps {
   suggestion: OpenItemsTriageSuggestion;
@@ -73,6 +74,7 @@ export function OpenItemsTriageSuggestionCard({
   onApply,
   itemHref,
 }: OpenItemsTriageSuggestionCardProps) {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const items =
     suggestion.kind === "promoteGroupToGoal"
@@ -91,15 +93,17 @@ export function OpenItemsTriageSuggestionCard({
     >
       <Stack spacing={1}>
         <Stack direction="row" alignItems="center" spacing={0}>
-          <Checkbox
-            size={"medium"}
-            checked={selected}
-            disabled={disabled || busy || outcome.state === "success"}
-            onChange={onSelect}
-            inputProps={{
-              "aria-label": t("triage.select", "Select suggestion"),
-            }}
-          />
+          {changeContent && (
+            <Checkbox
+              size={"medium"}
+              checked={selected}
+              disabled={disabled || busy || outcome.state === "success"}
+              onChange={onSelect}
+              inputProps={{
+                "aria-label": t("triage.select", "Select suggestion"),
+              }}
+            />
+          )}
           <Typography fontWeight={600}>
             {t(
               `triage.kind.${suggestion.kind}`,
@@ -200,19 +204,21 @@ export function OpenItemsTriageSuggestionCard({
           </Typography>
         ))}
         <Stack direction="row" justifyContent="flex-end">
-          <Button
-            data-testid="triage-apply"
-            variant="outlined"
-            size="small"
-            onClick={onApply}
-            disabled={disabled || busy || outcome.state === "success"}
-          >
-            {outcome.state === "failure"
-              ? t("triage.retry", "Retry unfinished work")
-              : suggestion.kind === "promoteGroupToGoal"
-                ? t("triage.applyWithConfirmation", "Apply…")
-                : t("triage.apply", "Apply")}
-          </Button>
+          {changeContent && (
+            <Button
+              data-testid="triage-apply"
+              variant="outlined"
+              size="small"
+              onClick={onApply}
+              disabled={disabled || busy || outcome.state === "success"}
+            >
+              {outcome.state === "failure"
+                ? t("triage.retry", "Retry unfinished work")
+                : suggestion.kind === "promoteGroupToGoal"
+                  ? t("triage.applyWithConfirmation", "Apply…")
+                  : t("triage.apply", "Apply")}
+            </Button>
+          )}
         </Stack>
       </Stack>
     </Paper>

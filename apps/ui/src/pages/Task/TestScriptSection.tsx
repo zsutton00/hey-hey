@@ -1,6 +1,7 @@
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import { useLeafTestRunContext } from "./LeafTestRunContext";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const formatVersion = (version: string): string => {
   const date = new Date(version);
@@ -9,6 +10,7 @@ const formatVersion = (version: string): string => {
 
 /** A leaf Test's script: where it lives, what it was made from, and Regenerate. */
 export function TestScriptSection() {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const run = useLeafTestRunContext();
   const freshness = run?.freshness;
@@ -29,7 +31,12 @@ export function TestScriptSection() {
   const rows = [
     { label: t("testPage.scriptFile"), value: freshness.scriptPath },
     { label: t("testPage.scriptMadeFrom"), value: madeFrom },
-    { label: t("testPage.scriptCommit"), value: freshness.scriptCommit },
+    {
+      label: t("testPage.scriptCommit"),
+      value:
+        freshness.scriptCommit ??
+        (freshness.scriptPath ? t("testRun.scriptNotSaved") : undefined),
+    },
   ];
 
   return (
@@ -78,15 +85,17 @@ export function TestScriptSection() {
               ) : null,
             )}
           </Box>
-          <Button
-            size="small"
-            variant="outlined"
-            data-testid="test-script-regenerate"
-            disabled={!run.canRun || run.launching}
-            onClick={() => run.handleRegenerate(freshness)}
-          >
-            {t("testPage.regenerate")}
-          </Button>
+          {startAgentSessions && (
+            <Button
+              size="small"
+              variant="outlined"
+              data-testid="test-script-regenerate"
+              disabled={!run.canOpen || run.launching}
+              onClick={run.handleRegenerate}
+            >
+              {t("testPage.regenerate")}
+            </Button>
+          )}
         </Stack>
       )}
     </Box>

@@ -2,6 +2,7 @@ import React, { useCallback, useMemo } from "react";
 import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
 import { useTheme } from "@mui/material";
 import { CapsuleAction } from "../CapsuleAction";
+import { useProjectAccess } from "../../ProjectAccess";
 import { useWorkItem } from "../../../data/hooks/useWorkItem";
 import { useModal } from "../../../contexts/ModalContext";
 import { EntityType, type TargetEntityType } from "../../../api";
@@ -30,6 +31,7 @@ export const DiscussCapsuleAction: React.FC<DiscussCapsuleActionProps> = ({
 }) => {
   const theme = useTheme();
   const modal = useModal();
+  const { startAgentSessions } = useProjectAccess();
   // Read already-loaded presentation for walkthrough targeting. The retained
   // owner independently loads authoritative context after opening.
   const { workItem } = useWorkItem(organizationId, "task", entityId, {
@@ -61,7 +63,10 @@ export const DiscussCapsuleAction: React.FC<DiscussCapsuleActionProps> = ({
     entityType,
     entityTitle,
   ]);
-  if (!enabled || !organizationId || !projectId) return null;
+  if (!enabled || !startAgentSessions || !organizationId || !projectId) {
+    return null;
+  }
+
   return (
     <CapsuleAction
       id="discuss"

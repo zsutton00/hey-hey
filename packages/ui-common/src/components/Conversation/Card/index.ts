@@ -7,6 +7,11 @@ export type {
   ConversationCardProps,
   ConversationCardToneSelector,
 } from "./ConversationCard";
+export {
+  ConversationCardChoiceOption,
+  conversationCardChoiceSurfaceSx,
+} from "./ConversationCardChoiceOption";
+export type { ConversationCardChoiceOptionProps } from "./ConversationCardChoiceOption";
 export { ConversationCardSection } from "./ConversationCardSection";
 export { ConversationCardRelatedRows } from "./ConversationCardRelatedRows";
 export type {

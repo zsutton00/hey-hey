@@ -34,6 +34,7 @@ import { KEYS } from "../../../i18n/keys";
 import { log } from "../../../utils/logger";
 import type { LogCategory } from "../../../utils/logger";
 import { WorkGenerationConversation } from "../../shared/WorkGenerationConversation";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const LOG_CATEGORY: LogCategory = "general";
 
@@ -56,6 +57,7 @@ export const TaskGenerationAssistant: React.FC<
   onConversationCreated,
   onError,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const userIdentity = useUserIdentity();
   const organizationId = userIdentity?.currentOrgId || "";
@@ -249,42 +251,46 @@ export const TaskGenerationAssistant: React.FC<
   return (
     <Box>
       {/* Start/Toggle Button */}
-      <Button
-        variant="outlined"
-        startIcon={<AssistantIcon />}
-        onClick={conversation ? handleToggleConversation : handleStartAssistant}
-        fullWidth
-        disabled={isLoading}
-        sx={{
-          mt: 2,
-          color: "heyhey.main",
-          borderColor: "heyhey.main",
-          "&:hover": {
-            borderColor: "heyhey.dark",
-            backgroundColor: "heyhey.light",
-          },
-        }}
-        data-testid="workitem-generation-assistant-button"
-      >
-        {isLoading ? (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <CircularProgress size={16} color="inherit" />
-            <span>
-              {createConversationMutation.isPending
-                ? "Starting..."
-                : "Waiting for workflow..."}
-            </span>
-          </Box>
-        ) : conversation ? (
-          showConversation ? (
-            "Hide Work Item Generation"
+      {(startAgentSessions || conversation) && (
+        <Button
+          variant="outlined"
+          startIcon={<AssistantIcon />}
+          onClick={
+            conversation ? handleToggleConversation : handleStartAssistant
+          }
+          fullWidth
+          disabled={isLoading}
+          sx={{
+            mt: 2,
+            color: "heyhey.main",
+            borderColor: "heyhey.main",
+            "&:hover": {
+              borderColor: "heyhey.dark",
+              backgroundColor: "heyhey.light",
+            },
+          }}
+          data-testid="workitem-generation-assistant-button"
+        >
+          {isLoading ? (
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <CircularProgress size={16} color="inherit" />
+              <span>
+                {createConversationMutation.isPending
+                  ? "Starting..."
+                  : "Waiting for workflow..."}
+              </span>
+            </Box>
+          ) : conversation ? (
+            showConversation ? (
+              "Hide Work Item Generation"
+            ) : (
+              "Show Work Item Generation"
+            )
           ) : (
-            "Show Work Item Generation"
-          )
-        ) : (
-          t(KEYS.tasks.assistant.button)
-        )}
-      </Button>
+            t(KEYS.tasks.assistant.button)
+          )}
+        </Button>
+      )}
 
       {/* Error display */}
       {error && (

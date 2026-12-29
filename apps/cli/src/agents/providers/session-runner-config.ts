@@ -23,11 +23,9 @@ const asVerbosity = (value: unknown): NormalizedAgentErrorVerbosity | undefined 
   return undefined;
 };
 
-const VALID_REASONING_EFFORTS = new Set<string>(['low', 'medium', 'high']);
-
 const asReasoningEffort = (value: unknown): LocalReasoningEffort | undefined => {
-  if (typeof value === 'string' && VALID_REASONING_EFFORTS.has(value)) {
-    return value as LocalReasoningEffort;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value;
   }
   return undefined;
 };

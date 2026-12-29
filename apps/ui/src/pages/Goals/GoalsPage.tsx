@@ -29,6 +29,7 @@ import {
   PageBreadcrumbs,
 } from "../../components/Layout";
 import { usePreviewPresentation } from "../../contexts/PreviewPresentationContext";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface GoalsPageProps {
   organizationId?: string;
@@ -41,6 +42,7 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
   projectId: projectIdProp,
   preview = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const { projectId: routeProjectId } = useParams<{ projectId: string }>();
   const { currentOrgId } = useUserIdentity() || {};
@@ -140,14 +142,16 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
             sx={{ mb: 1 }}
           >
             <DetailPageHeader title={t("goals.title", "Goals")} />
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => setCreateModalOpen(true)}
-              data-testid="create-goal-button"
-            >
-              {t("goals.createGoal", "Create Goal")}
-            </Button>
+            {changeContent && (
+              <Button
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={() => setCreateModalOpen(true)}
+                data-testid="create-goal-button"
+              >
+                {t("goals.createGoal", "Create Goal")}
+              </Button>
+            )}
           </Box>
         )}
 

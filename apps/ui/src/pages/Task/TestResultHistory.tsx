@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import type { ReportDto } from "@hey-hey/ui-common/api";
+import { CheckedByPerson } from "@hey-hey/ui-common/components";
 import { WebPathService } from "@hey-hey/ui-common/services";
 import { buildTestHistory } from "@hey-hey/ui-common/utils";
 import { useTranslation } from "react-i18next";
@@ -21,6 +22,7 @@ const historyOutcomeLabel = {
 } as const;
 
 interface TestResultHistoryProps {
+  organizationId: string;
   projectId: string;
   /** The Test's Test reports loaded so far, as listed by the API. */
   reports: readonly ReportDto[];
@@ -34,6 +36,7 @@ interface TestResultHistoryProps {
 
 /** A Test's past runs, newest first, each linking to its Test report. */
 export function TestResultHistory({
+  organizationId,
   projectId,
   reports,
   currentVersion,
@@ -60,6 +63,7 @@ export function TestResultHistory({
               data-testid="test-result-history-entry"
               data-report-id={entry.reportId}
               data-outcome={entry.outcome}
+              data-checked-by={entry.checkedByUserId ? "PERSON" : "AGENT"}
             >
               <Stack gap={0.25}>
                 <Stack direction="row" gap={1} alignItems="center">
@@ -80,6 +84,17 @@ export function TestResultHistory({
                     {t("testRun.openReport")}
                   </Link>
                 </Stack>
+                <Typography variant="body2" color="text.secondary">
+                  {entry.checkedByUserId ? (
+                    <CheckedByPerson
+                      organizationId={organizationId}
+                      userId={entry.checkedByUserId}
+                      at={entry.ranAt}
+                    />
+                  ) : (
+                    t("testRun.checkedByAgent")
+                  )}
+                </Typography>
                 <Typography variant="body2" color="text.secondary">
                   {entry.target
                     ? t("testRun.historyTarget", { target: entry.target })

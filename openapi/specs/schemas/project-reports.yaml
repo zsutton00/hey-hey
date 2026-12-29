@@ -101,7 +101,7 @@ ProjectReportLaunchConfig:
       minLength: 1
     effort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     fastMode:
       type: boolean
   description: >-

@@ -30,6 +30,7 @@ import {
 } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getWorkflowLabel } from "../../utils/conversationLabels";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface ActiveConversationProps {
   organizationId: string;
@@ -48,6 +49,7 @@ export const ActiveConversation: React.FC<ActiveConversationProps> = ({
   onDeleted,
   onPresentationLoaded,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [
     isDeleteDialogOpen,
     setIsDeleteDialogOpen,
@@ -180,14 +182,16 @@ export const ActiveConversation: React.FC<ActiveConversationProps> = ({
                 getWorkflowLabel(conversation.workflowName)}
             </Typography>
           )}
-          <Button
-            color="error"
-            variant="outlined"
-            onClick={handleOpenDeleteDialog}
-            disabled={!conversation || deleteConversation.isPending}
-          >
-            {deleteConversation.isPending ? "Deleting..." : "Delete"}
-          </Button>
+          {startAgentSessions && (
+            <Button
+              color="error"
+              variant="outlined"
+              onClick={handleOpenDeleteDialog}
+              disabled={!conversation || deleteConversation.isPending}
+            >
+              {deleteConversation.isPending ? "Deleting..." : "Delete"}
+            </Button>
+          )}
         </Stack>
       </Box>
 
@@ -237,7 +241,9 @@ export const ActiveConversation: React.FC<ActiveConversationProps> = ({
             scrollPolicy={DISABLED_CONVERSATION_SCROLL_POLICY}
             showNavigation={false}
             enableHistory={false}
-            onCreateNewConversation={handleCreateNewConversation}
+            onCreateNewConversation={
+              startAgentSessions ? handleCreateNewConversation : undefined
+            }
             onSubmitOnboardingReply={
               conversation.workflowName === "onboarding"
                 ? handleSubmitOnboardingReply

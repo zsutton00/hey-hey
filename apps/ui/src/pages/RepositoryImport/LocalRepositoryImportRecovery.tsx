@@ -5,6 +5,7 @@ import {
 import { useStartConversation } from "@hey-hey/ui-common/data";
 import { Alert, Button } from "@mui/material";
 import { useTranslation } from "react-i18next";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export function LocalRepositoryImportRecovery({
   conversation,
@@ -13,16 +14,18 @@ export function LocalRepositoryImportRecovery({
   conversation: ConversationResponseDto;
   onRecovered: () => Promise<unknown>;
 }) {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const { mutate, isPending, error } = useStartConversation({
     onSuccess: () => void onRecovered(),
   });
 
   if (
-    conversation.status !== ConversationStatus.Failed &&
-    conversation.status !== ConversationStatus.Recoverable &&
-    conversation.status !== ConversationStatus.Started &&
-    conversation.status !== ConversationStatus.NotStarted
+    !startAgentSessions ||
+    (conversation.status !== ConversationStatus.Failed &&
+      conversation.status !== ConversationStatus.Recoverable &&
+      conversation.status !== ConversationStatus.Started &&
+      conversation.status !== ConversationStatus.NotStarted)
   ) {
     return null;
   }

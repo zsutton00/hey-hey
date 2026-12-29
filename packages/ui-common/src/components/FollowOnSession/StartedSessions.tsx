@@ -37,7 +37,7 @@ export interface StartedSessionsProps {
   };
 }
 
-function StartedSessionMenuItem({
+export function StartedSessionMenuItem({
   organizationId,
   projectId,
   session: { agentSessionId, startedAt },

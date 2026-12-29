@@ -9,6 +9,7 @@ import { NestFactory, Reflector } from '@nestjs/core';
 import { readRestrictionMiddleware } from './read-restriction/read-restriction.middleware';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { useRequestBodyParsing } from './common/middleware/request-body-parsing';
 
 import { PrismaExceptionFilter } from './prisma-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
@@ -95,13 +96,8 @@ async function bootstrap() {
   // Every read below this point serves the restriction a trusted CLI Run attached to the request.
   app.use(readRestrictionMiddleware);
 
-  // Keep Nest's authoritative raw-body capture and ordinary URL-encoded
-  // parsing. The JSON limit fits a 1,000,000-byte image section once base64
-  // encoded (~1.34 MB) plus its task or proposal envelope.
-  app.useBodyParser('json', { limit: '2mb' });
-
-  // Parse URL-encoded bodies (OAuth form submissions)
-  app.useBodyParser('urlencoded', { extended: true });
+  // Keep Nest's authoritative raw-body capture and ordinary URL-encoded parsing.
+  useRequestBodyParsing(app);
 
   // Configure CORS with whitelist
   app.enableCors(CorsConfig.getCorsOptions());

@@ -23,6 +23,11 @@ import {
 } from '../agents/task-monitor/task-monitor-coordinator-recovery';
 import { currentJudgmentRequest } from '../agents/task-monitor/state-machine/current-judgment-request';
 import { legalTaskMonitorEvents } from '../agents/task-monitor/state-machine/legal-events';
+import {
+  applicableUsageLimitWait,
+  type UsageLimitWaitOwner,
+} from '../agents/task-monitor/usage-limit-wait-owner';
+import type { UsageLimitWaitRecord } from '../agents/task-monitor/usage-limit-wait-store';
 
 type Snapshot = MachineSnapshot<string, TaskMonitorMachineState, TaskMonitorMachineContext>;
 type LifecycleActions = TaskMonitorStateProjection['availableActions'];
@@ -42,7 +47,10 @@ const PENDING_JUDGMENT_GUIDANCE =
  * and permission answers are published as pending judgment, not as lifecycle actions. A retryable
  * launch continues through START; otherwise RESUME continues a paused or pausing monitor.
  */
-const admittedActions = (snapshot: Snapshot): LifecycleActions => {
+const admittedActions = (
+  snapshot: Snapshot,
+  usageLimitWait: UsageLimitWaitRecord | null,
+): LifecycleActions => {
   const admitted = new Set(
     legalTaskMonitorEvents(snapshot, null)
       .filter(({ actor }) => actor === 'user')
@@ -62,9 +70,31 @@ const admittedActions = (snapshot: Snapshot): LifecycleActions => {
     actions.push({ kind: 'RETRYABLE_RECOVERY', command: 'START' });
   } else if (admitted.has('RESUME')) {
     actions.push({ kind: 'PAUSED_CONTINUATION', command: 'RESUME' });
+  } else if (usageLimitWait !== null && running?.control === 'ACTIVE') {
+    // The wait owner answers Resume while waiting by continuing the session now.
+    actions.push({ kind: 'USAGE_LIMIT_CONTINUATION', command: 'RESUME' });
   }
 
   return actions;
+};
+
+/** The wait is its own outcome: it never sets failure, and a paused one names why it paused. */
+const usageLimitWaitProjection = (
+  wait: UsageLimitWaitRecord | null,
+): TaskMonitorStateProjection['usageLimitWait'] => {
+  if (wait === null) {
+    return undefined;
+  }
+
+  const common = {
+    provider: wait.provider,
+    taskId: wait.taskId,
+    agentSessionId: wait.agentSessionId,
+    stoppedAt: wait.stoppedAt,
+  };
+  return wait.status === 'WAITING' && wait.continueAt !== null
+    ? { status: 'WAITING', ...common, continueAt: wait.continueAt }
+    : { status: 'PAUSED_NO_RESET_TIME', ...common };
 };
 
 const recoveryGuidance = (
@@ -195,8 +225,12 @@ const pendingPermissionJudgment = (
   };
 };
 
-export const taskMonitorStateProjection = (snapshot: Snapshot): TaskMonitorStateProjection => {
+export const taskMonitorStateProjection = (
+  snapshot: Snapshot,
+  usageLimitRecord: UsageLimitWaitRecord | null = null,
+): TaskMonitorStateProjection => {
   const { state, context } = snapshot;
+  const usageLimitWait = applicableUsageLimitWait(snapshot, usageLimitRecord);
   const running = typeof state === 'object' ? state.RUNNING : null;
   const execution = running
     ? {
@@ -211,7 +245,8 @@ export const taskMonitorStateProjection = (snapshot: Snapshot): TaskMonitorState
         work: null,
         intervention: null,
       };
-  const availableActions = admittedActions(snapshot);
+  const availableActions = admittedActions(snapshot, usageLimitWait);
+  const waitProjection = usageLimitWaitProjection(usageLimitWait);
   const nodeActions: NonNullable<TaskMonitorStateProjection['nodeActions']> = [];
   const taskMonitorId = context.taskMonitorId;
   const committed = monitorMachine.resolveState({ value: state, context });
@@ -287,8 +322,19 @@ export const taskMonitorStateProjection = (snapshot: Snapshot): TaskMonitorState
     })),
     ...(failure ? { failure } : {}),
     ...(pendingJudgment ? { pendingJudgment } : {}),
+    ...(waitProjection ? { usageLimitWait: waitProjection } : {}),
   };
 };
+
+/** The projection without the usage-limit wait, for a platform that would reject the report. */
+const withoutUsageLimitWait = ({
+  usageLimitWait: _usageLimitWait,
+  availableActions,
+  ...projection
+}: TaskMonitorStateProjection): TaskMonitorStateProjection => ({
+  ...projection,
+  availableActions: availableActions.filter(({ kind }) => kind !== 'USAGE_LIMIT_CONTINUATION'),
+});
 
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
@@ -323,6 +369,7 @@ export class TaskMonitorStatePublication {
     private readonly websocket: PlatformWebSocketManager,
     private readonly keys: KeyPairStore,
     private readonly logger: ServerLogger,
+    private readonly usageLimitWaits: UsageLimitWaitOwner | null,
   ) {
     this.stopWatching = runtime.onTransitionCommitted(null, (snapshot) => {
       void this.publish(snapshot);
@@ -335,6 +382,8 @@ export class TaskMonitorStatePublication {
   }
 
   public async replay(): Promise<void> {
+    // A replay ahead of the saved waits would report a waiting monitor as not waiting.
+    await this.usageLimitWaits?.restored();
     const instances = await this.store.listInstances();
     this.logger.debug('task_monitor.state.replay.started', { instances: instances.length });
     await Promise.all(instances.map(({ snapshot }) => this.publish(snapshot)));
@@ -425,11 +474,15 @@ export class TaskMonitorStatePublication {
         });
         return 'SETTLED';
       }
+      // No await from here to the emit, so the form always matches the connection it goes on.
       observation = {
         workItemId: taskMonitorId,
         machineId,
         sourceRevision,
-        state: { type: 'TASK_MONITOR', projection: taskMonitorStateProjection(snapshot) },
+        state: {
+          type: 'TASK_MONITOR',
+          projection: this.supportedProjection(snapshot),
+        },
       };
     } catch (error) {
       this.logger.error('task_monitor.state.publication.failed', {
@@ -443,6 +496,29 @@ export class TaskMonitorStatePublication {
 
     const report = await this.websocket.reportWorkItemExecutionStateObservation(observation);
     return this.logReport(report, taskMonitorId, sourceRevision);
+  }
+
+  /** The committed projection, less any detail the connected platform does not list. */
+  private supportedProjection(snapshot: Snapshot): TaskMonitorStateProjection {
+    const taskMonitorId = snapshot.identity.instanceId;
+    const projection = taskMonitorStateProjection(
+      snapshot,
+      this.usageLimitWaits?.waitFor(taskMonitorId) ?? null,
+    );
+    if (
+      !projection.usageLimitWait ||
+      this.websocket.supportsExecutionStateDetail('TASK_MONITOR_USAGE_LIMIT_WAIT')
+    ) {
+      return projection;
+    }
+
+    this.logger.info('task_monitor.state.publication.detail_omitted', {
+      taskMonitorId,
+      sourceRevision: snapshot.revision,
+      detail: 'TASK_MONITOR_USAGE_LIMIT_WAIT',
+      reason: 'PLATFORM_DOES_NOT_LIST_IT',
+    });
+    return withoutUsageLimitWait(projection);
   }
 
   private logReport(

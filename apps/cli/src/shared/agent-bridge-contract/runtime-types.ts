@@ -2,7 +2,6 @@ import type { ServicePlaceChoice } from '@hey-hey/contracts/api/models';
 import type {
   AgentSessionConfig,
   AgentProviderId,
-  StartRunPromptPayloadReasoningEffortEnum,
   LocalAgentSearchEntityType,
   FeatureSyncDiscrepancy,
   PlanShapingFeatureSyncIteratePromptPayload,
@@ -75,7 +74,7 @@ export interface LocalCreateRunRequest {
   stagedBrowserTab: StagedBrowserTabReference | null;
   references?: RunReferences;
   model?: string;
-  reasoningEffort?: StartRunPromptPayloadReasoningEffortEnum;
+  reasoningEffort?: string;
   fastMode?: boolean;
   inert?: boolean;
   /** Only valid on an inert Run: limits what its `unified_search` can find about its own eval case. */

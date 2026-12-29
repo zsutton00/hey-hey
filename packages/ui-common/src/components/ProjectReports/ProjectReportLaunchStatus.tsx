@@ -13,6 +13,7 @@ import { MachinePicker } from "../AgentSession/MachinePicker";
 import type { MachineResolutionMode } from "../AgentSession/runtime/coding/useMachineResolution";
 import { getMachineExecutionLabel } from "../AgentSession/runtime/coding/machineExecutionReadiness";
 import type { ProjectReportLaunchStatusView } from "./projectReportRequestState";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ProjectReportMachineSectionProps {
   isReady: boolean;
@@ -122,79 +123,83 @@ export const ProjectReportLaunchStatus = ({
   retryError,
   onRetry,
   onOpenReport,
-}: ProjectReportLaunchStatusProps) => (
-  <Stack spacing={1} data-testid="project-report-launch-status">
-    <Box role="status" aria-live="polite">
-      {view === null ? (
-        <Stack direction="row" spacing={1} alignItems="center">
-          <CircularProgress size={16} />
-          <Typography variant="body2">Loading request status…</Typography>
-        </Stack>
-      ) : view.kind === "completed" ? (
-        <Alert
-          severity="success"
-          data-testid="project-report-status-completed"
-          action={
-            onOpenReport ? (
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => onOpenReport(view.reportId)}
-                data-testid="project-report-open-report"
-              >
-                Open report
-              </Button>
-            ) : undefined
-          }
-        >
-          Your report is ready.
-        </Alert>
-      ) : view.kind === "failed" ? (
-        <Alert
-          severity="error"
-          data-testid="project-report-status-failed"
-          action={
-            view.retryable && view.attemptId ? (
-              <Button
-                color="inherit"
-                size="small"
-                onClick={onRetry}
-                disabled={isRetrying}
-                data-testid="project-report-retry-generation"
-              >
-                {isRetrying ? "Retrying…" : "Retry"}
-              </Button>
-            ) : undefined
-          }
-        >
-          {view.message ?? "Report generation failed."}{" "}
-          {view.retryable
-            ? "Retry uses the same submitted question and scope."
-            : "This failure cannot be retried."}
-        </Alert>
-      ) : (
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          data-testid={`project-report-status-${view.kind}`}
-        >
-          {view.kind === "completedWithoutReport" ? null : (
+}: ProjectReportLaunchStatusProps) => {
+  const { startAgentSessions } = useProjectAccess();
+
+  return (
+    <Stack spacing={1} data-testid="project-report-launch-status">
+      <Box role="status" aria-live="polite">
+        {view === null ? (
+          <Stack direction="row" spacing={1} alignItems="center">
             <CircularProgress size={16} />
-          )}
-          <Typography variant="body2">{STATUS_COPY[view.kind]}</Typography>
-        </Stack>
-      )}
-    </Box>
-    {statusError ? (
-      <Typography variant="caption" color="text.secondary">
-        Could not refresh the status. Retrying automatically.
-      </Typography>
-    ) : null}
-    {retryError ? (
-      <Alert severity="error" data-testid="project-report-retry-error">
-        {retryError}
-      </Alert>
-    ) : null}
-  </Stack>
-);
+            <Typography variant="body2">Loading request status…</Typography>
+          </Stack>
+        ) : view.kind === "completed" ? (
+          <Alert
+            severity="success"
+            data-testid="project-report-status-completed"
+            action={
+              onOpenReport ? (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => onOpenReport(view.reportId)}
+                  data-testid="project-report-open-report"
+                >
+                  Open report
+                </Button>
+              ) : undefined
+            }
+          >
+            Your report is ready.
+          </Alert>
+        ) : view.kind === "failed" ? (
+          <Alert
+            severity="error"
+            data-testid="project-report-status-failed"
+            action={
+              startAgentSessions && view.retryable && view.attemptId ? (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={onRetry}
+                  disabled={isRetrying}
+                  data-testid="project-report-retry-generation"
+                >
+                  {isRetrying ? "Retrying…" : "Retry"}
+                </Button>
+              ) : undefined
+            }
+          >
+            {view.message ?? "Report generation failed."}{" "}
+            {view.retryable
+              ? "Retry uses the same submitted question and scope."
+              : "This failure cannot be retried."}
+          </Alert>
+        ) : (
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            data-testid={`project-report-status-${view.kind}`}
+          >
+            {view.kind === "completedWithoutReport" ? null : (
+              <CircularProgress size={16} />
+            )}
+            <Typography variant="body2">{STATUS_COPY[view.kind]}</Typography>
+          </Stack>
+        )}
+      </Box>
+      {statusError ? (
+        <Typography variant="caption" color="text.secondary">
+          Could not refresh the status. Retrying automatically.
+        </Typography>
+      ) : null}
+      {retryError ? (
+        <Alert severity="error" data-testid="project-report-retry-error">
+          {retryError}
+        </Alert>
+      ) : null}
+    </Stack>
+  );
+};

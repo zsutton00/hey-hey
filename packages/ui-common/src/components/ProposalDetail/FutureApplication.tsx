@@ -34,6 +34,7 @@ import {
   ProposalFailureDiagnostic,
   toProposalApprovalFailureError,
 } from "../ProposalDispatchers/ProposalFailureDiagnostic";
+import { useProjectAccess } from "../ProjectAccess";
 
 const blockerLabels = {
   APPROVAL_REQUIRED: "The approved revision requires review.",
@@ -205,6 +206,7 @@ export function FutureApplication({
       ]);
     }
   };
+  const { takePartInApproval } = useProjectAccess();
   const applied =
     response?.status === "APPLIED" || future.outcome === "APPLIED";
   const ready = applicability.readiness === "ready";
@@ -234,38 +236,42 @@ export function FutureApplication({
   );
   const cancelAwaitingApproval = !!pending && !cancellationStale;
   const cancelLookupUnavailable = pendingCancellation.isError;
-  const cancelAction = future.outcome === "STAGED" && !applied && (
-    <Button
-      size="small"
-      color="inherit"
-      sx={{ flexShrink: 0, color: "text.secondary" }}
-      data-testid="future-cancel"
-      disabled={
-        cancel.isPending ||
-        pendingCancellation.isPending ||
-        cancelLookupUnavailable ||
-        cancelAwaitingApproval
-      }
-      onClick={() => setConfirmingCancel(true)}
-    >
-      {cancellationStale ? "Replace cancellation" : "Cancel future"}
-    </Button>
-  );
+  const cancelAction = takePartInApproval &&
+    future.outcome === "STAGED" &&
+    !applied && (
+      <Button
+        size="small"
+        color="inherit"
+        sx={{ flexShrink: 0, color: "text.secondary" }}
+        data-testid="future-cancel"
+        disabled={
+          cancel.isPending ||
+          pendingCancellation.isPending ||
+          cancelLookupUnavailable ||
+          cancelAwaitingApproval
+        }
+        onClick={() => setConfirmingCancel(true)}
+      >
+        {cancellationStale ? "Replace cancellation" : "Cancel future"}
+      </Button>
+    );
   const applyAction = applied ? (
     <FutureStepDone>Applied</FutureStepDone>
   ) : (
     <>
-      <Button
-        variant="contained"
-        color="success"
-        size="small"
-        sx={{ flexShrink: 0 }}
-        data-testid="future-apply"
-        disabled={!ready || apply.isPending}
-        onClick={() => void submit()}
-      >
-        {apply.isPending ? "Applying…" : "Apply"}
-      </Button>
+      {takePartInApproval && (
+        <Button
+          variant="contained"
+          color="success"
+          size="small"
+          sx={{ flexShrink: 0 }}
+          data-testid="future-apply"
+          disabled={!ready || apply.isPending}
+          onClick={() => void submit()}
+        >
+          {apply.isPending ? "Applying…" : "Apply"}
+        </Button>
+      )}
       {cancelAction}
       {reconciliation?.staged && (
         <Typography
@@ -339,11 +345,14 @@ export function FutureApplication({
               </Alert>
             ),
           )}
-          {ready && !stepped && !reconciliation?.staged && (
-            <Typography variant="body2" color="text.secondary">
-              The linked work is done. Apply when you're ready.
-            </Typography>
-          )}
+          {takePartInApproval &&
+            ready &&
+            !stepped &&
+            !reconciliation?.staged && (
+              <Typography variant="body2" color="text.secondary">
+                The linked work is done. Apply when you're ready.
+              </Typography>
+            )}
         </>
       )}
       {cancelLookupUnavailable && (

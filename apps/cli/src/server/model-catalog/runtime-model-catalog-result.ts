@@ -3,23 +3,15 @@ import {
   type CapabilityCatalogRow,
 } from '../../shared/runtime/components/AgentSession/capabilityCatalog';
 import {
-  CliReadRuntimeModelCatalogModelEffortsEnum,
   AgentProviderId,
   type CliReadRuntimeModelCatalogProvider,
   type CliReadRuntimeModelCatalogResult,
 } from '@hey-hey/contracts/agent-bridge';
 import type { ServerLogger } from '../logger';
 
-const EFFORT_IDS: readonly string[] = Object.values(CliReadRuntimeModelCatalogModelEffortsEnum);
-const PROVIDER_IDS: readonly string[] = Object.values(
-  AgentProviderId,
-);
+const PROVIDER_IDS: readonly string[] = Object.values(AgentProviderId);
 
-const isEffort = (value: string): value is CliReadRuntimeModelCatalogModelEffortsEnum =>
-  EFFORT_IDS.includes(value);
-
-const isProvider = (value: string): value is AgentProviderId =>
-  PROVIDER_IDS.includes(value);
+const isProvider = (value: string): value is AgentProviderId => PROVIDER_IDS.includes(value);
 
 const toProvider = (
   row: CapabilityCatalogRow,
@@ -38,18 +30,7 @@ const toProvider = (
     models: row.models.map((model) => ({
       id: model.id,
       label: model.label,
-      efforts: model.efforts.filter(
-        (effort): effort is CliReadRuntimeModelCatalogModelEffortsEnum => {
-          if (isEffort(effort)) return true;
-          logger.warn('runtime_model_catalog.effort.dropped', {
-            provider,
-            model: model.id,
-            effort,
-            reason: 'the model catalog read does not carry this reasoning effort',
-          });
-          return false;
-        },
-      ),
+      efforts: [...model.efforts],
       ...(model.serviceTiers ? { serviceTiers: [...model.serviceTiers] } : {}),
       ...(model.opencodeModelRef ? { opencodeModelRef: { ...model.opencodeModelRef } } : {}),
     })),
@@ -59,7 +40,7 @@ const toProvider = (
 
 /**
  * The catalog this process built from what each installed provider reported,
- * as the wire result. A provider or effort the wire cannot carry is left out
+ * as the wire result. A provider the wire cannot carry is left out
  * and logged, not a reason to answer nothing. Throws only when no catalog is
  * installed: a read never answers with a built-in stand-in.
  */

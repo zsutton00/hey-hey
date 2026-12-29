@@ -43,6 +43,8 @@ import { TaskMonitorProviderEventAdmission } from './task-monitor-provider-event
 import { TaskMonitorLaunchFailureAdapter } from './task-monitor-launch-failure-adapter';
 import type { TaskMonitorLaunchFailureRuntime } from './task-monitor-launch-failure-runtime';
 import { DAILY_SESSION_MONITOR_LOG_EVENT } from '../shared/logging/daily-session';
+import type { TaskMonitorMachineRuntime } from '../agents/task-monitor/state-machine/machine';
+import { resolveMachineStateStorePath } from './machine-state-store-path';
 
 export interface MonitorApplicationRuntimeDependencies {
   dataDirectory?: string;
@@ -108,6 +110,11 @@ export class MonitorApplicationRuntime {
       decisionStore: dependencies.taskMonitorDecisionStore,
       logger: dependencies.logger.child({ component: 'task-monitor.machine' }),
       taskMonitorLaunchFailureRuntime: dependencies.taskMonitorLaunchFailureRuntime,
+      usageLimitWaitDirectory: resolveMachineStateStorePath(
+        dependencies.dataDirectory ?? resolveBaseDir(),
+        dependencies.apiBaseUrl,
+        'task-monitor-usage-limit-waits',
+      ),
     });
     this.agentSessionReader = dependencies.agentSessionReader;
     if (dependencies.triggerConfig) {
@@ -168,6 +175,7 @@ export class MonitorApplicationRuntime {
     events: AgentOutputEvents,
     inputAdapter: TaskMonitorStateMachineInputAdapter,
     stateStore: TaskMonitorStateStore,
+    machineRuntime: TaskMonitorMachineRuntime,
   ): void {
     this.taskMonitorMachineEffectHandler.connectStateStore(stateStore);
     if (this.taskMonitorProviderEventAdmission) return;
@@ -178,6 +186,7 @@ export class MonitorApplicationRuntime {
     );
     this.taskMonitorProviderEventAdmission.start(events);
     this.connectPermissionDeadlines(inputAdapter, stateStore);
+    this.connectUsageLimitWaits(machineRuntime, inputAdapter, stateStore);
     this.dependencies.runRegistry.setTaskMonitorServiceScopeAdmission(
       new TaskMonitorServiceScopeAdmission(
         inputAdapter,
@@ -191,6 +200,7 @@ export class MonitorApplicationRuntime {
       stateStore,
       inputAdapter,
       this.dependencies.logger.child({ component: 'task-monitor.settlement' }),
+      this.taskMonitorMachineOwner.usageLimitWaits,
     );
     this.monitorPipeline.registerTaskMonitorTurnSupervisor(
       this.taskMonitorSettlementMachineAdapter,
@@ -221,7 +231,24 @@ export class MonitorApplicationRuntime {
     });
   }
 
+  /** Saved usage-limit waits are restored, and their timers re-armed, once the input path exists. */
+  private connectUsageLimitWaits(
+    machineRuntime: TaskMonitorMachineRuntime,
+    inputAdapter: TaskMonitorStateMachineInputAdapter,
+    stateStore: TaskMonitorStateStore,
+  ): void {
+    const waits = this.taskMonitorMachineOwner.usageLimitWaits;
+    inputAdapter.connectUsageLimitWaits(waits);
+    void waits.connect(machineRuntime, stateStore, inputAdapter).catch((error: unknown) => {
+      this.dependencies.logger.error('task_monitor.usage_limit.restore_failed', {
+        code: 'USAGE_LIMIT_WAIT_RESTORE_FAILED',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+
   public dispose(): void {
+    this.taskMonitorMachineOwner.usageLimitWaits.dispose();
     this.taskMonitorMachineOwner.effectHandler.permissionDeadline.dispose();
     this.taskMonitorMachineOwner.statePublication?.dispose();
     this.taskMonitorLaunchFailureAdapter?.dispose();

@@ -98,6 +98,8 @@ export function taskUpdateOperation(
     operation.assigneeId = updates.assigneeId ?? null;
   if (Object.prototype.hasOwnProperty.call(updates, 'tag'))
     operation.tag = updates.tag;
+  if (Object.prototype.hasOwnProperty.call(updates, 'testsNotWanted'))
+    operation.testsNotWanted = updates.testsNotWanted;
   return operation;
 }
 

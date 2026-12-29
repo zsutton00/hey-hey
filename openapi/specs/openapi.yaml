@@ -342,6 +342,10 @@ components:
       $ref: "./schemas/work-items.yaml#/TaskMonitorJudgmentResponse"
     ImageSectionContent:
       $ref: "./schemas/work-items.yaml#/ImageSectionContent"
+    ImageSectionFileReference:
+      $ref: "./schemas/work-items.yaml#/ImageSectionFileReference"
+    ImageFileSource:
+      $ref: "./schemas/work-items.yaml#/ImageFileSource"
     TaskMonitorExecutionDefinition:
       $ref: "./schemas/work-items.yaml#/TaskMonitorExecutionDefinition"
     TaskMonitorFollowUp:

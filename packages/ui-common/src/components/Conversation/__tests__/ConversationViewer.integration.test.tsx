@@ -7,7 +7,23 @@ import {
   flattenFixtureMessages,
 } from "../../../test/conversationFixtures";
 import { http, HttpResponse } from "msw";
+import { initializeBrowserApiRuntime } from "../../../clients/client";
 import { conversationThreadHandlers } from "../../../test/conversationGraphQLHandlers";
+import {
+  createTestGraphQLClient,
+  TestGraphQLProvider,
+} from "../../../test/TestGraphQLProvider";
+import { projectCapabilitiesForRole } from "../../../hooks/auth/useProjectCapabilities";
+import { ProjectAccessContext } from "../../ProjectAccess/ProjectAccessContext";
+import {
+  buildReviewReport,
+  pagingReviewPayload,
+} from "../../Reports/viewer/reviewReport.fixtures";
+import {
+  makeScrollable,
+  stubIntersections,
+  stubStackedLayout,
+} from "../hooks/__tests__/stackedLayout";
 import type { FakeMessage } from "../../../test/conversationGraphQLAnswers";
 import { resetConversationMessageHistoryStateForTests } from "../../../data/collections/conversationMessageHistoryState";
 const queuedInputsRead = vi.hoisted(() =>
@@ -107,7 +123,15 @@ vi.mock("../../../clients/serviceClients", async (importOriginal) => {
     },
   };
 });
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vitest";
 import {
   act,
   fireEvent,
@@ -152,6 +176,7 @@ import type {
   VersionConflictError,
 } from "../../../types/conversation";
 import {
+  ProjectRole,
   AgentSessionCurrentState,
   ExtendedUIFieldType,
   MessageType,
@@ -180,6 +205,10 @@ vi.mock("../../../clients", () => ({
 // Mock hooks
 vi.mock("../../../hooks/useUserIdentity", () => ({
   useUserIdentity: () => ({ userId: "user-123" }),
+}));
+vi.mock("../../../contexts/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../contexts/AuthContext")>()),
+  useAuth: () => ({ user: { id: "user-123" } }),
 }));
 vi.mock("../../../hooks/useWorkflowStatus", () => ({
   useWorkflowStatus: () => ({ status: "open", canSubmit: true }),
@@ -1684,6 +1713,57 @@ describe("canonical Message lifecycle", () => {
         .querySelectorAll("[data-message-id]"),
     ).map((element) => element.getAttribute("data-message-id"));
 
+  it.each([
+    [ProjectRole.Viewer, false],
+    [ProjectRole.Member, true],
+  ])(
+    "lets a %s read the thread; can take part: %s",
+    async (role, takesPart) => {
+      servedThread = [
+        {
+          ...agentMessage("role-question", metadata.id, metadata.createdAt, {
+            response: "Which plan should we build first?",
+            type: "QUESTIONS",
+            uiElements: [{ id: "reply", type: "textarea", label: "Reply" }],
+          }),
+          status: MessageStatus.Open,
+          awaitingResponse: true,
+        },
+      ];
+      render(
+        <MemoryRouter>
+          <ProjectAccessContext.Provider
+            value={projectCapabilitiesForRole(role)}
+          >
+            <ConversationViewer
+              conversation={metadata}
+              project={project}
+              showNavigation={false}
+              onCreateNewConversation={vi.fn(async () => {})}
+              timelineAnimationMode="none"
+              animationType="minimal"
+              scrollPolicy={{ mode: "disabled" }}
+            />
+          </ProjectAccessContext.Provider>
+        </MemoryRouter>,
+        { wrapper: createTestWrapper() },
+      );
+
+      await screen.findByText("Which plan should we build first?");
+      await waitFor(() =>
+        expect(screen.getByRole("textbox")).toHaveAttribute(
+          "contenteditable",
+          String(takesPart),
+        ),
+      );
+      for (const name of ["Send", "New conversation"]) {
+        expect(screen.queryAllByRole("button", { name })).toHaveLength(
+          takesPart ? 1 : 0,
+        );
+      }
+    },
+  );
+
   it("renders read-only content from the Message endpoint with no embedded field", async () => {
     servedThread = [
       agentMessage("canonical-read-only", metadata.id, metadata.createdAt, {
@@ -2173,6 +2253,176 @@ describe("canonical Message lifecycle", () => {
     expect(screen.getByTestId("anchor-recent")).toBe(boundaryMessage);
     expect(ownerRef.current.style.overflowAnchor).toBe("");
     // Browser coverage owns the viewport-offset assertion; jsdom has no native anchoring.
+  });
+
+  it("returns a reader to the finding they left and offers what is new", async () => {
+    const layout = stubStackedLayout();
+    const reportInView = stubIntersections();
+    onTestFinished(() => {
+      layout.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const conversation = { ...metadata, id: "review-return" };
+    servedThread = [
+      agentMessage("review-request", conversation.id, "2026-09-01T00:00:00Z", {
+        response: "Reviewing the paging change",
+      }),
+      {
+        ...agentMessage(
+          "review-reply",
+          conversation.id,
+          "2026-09-01T00:01:00Z",
+          {
+            response: "The review is ready",
+          },
+        ),
+        reports: [
+          { ...buildReviewReport(pagingReviewPayload), projectId: project.id },
+        ],
+      },
+      agentMessage("review-note", conversation.id, "2026-09-01T00:02:00Z", {
+        response: "Read the findings in order",
+      }),
+    ];
+    const ownerRef: { current: HTMLElement | null } = { current: null };
+    const open = () =>
+      render(
+        <MemoryRouter>
+          <main
+            ref={(owner) => {
+              ownerRef.current = owner;
+              if (owner) {
+                makeScrollable(owner, 200);
+              }
+            }}
+          >
+            <ConversationViewer
+              conversation={conversation}
+              project={project}
+              readOnly
+              animationType="minimal"
+              timelineAnimationMode="none"
+              scrollPolicy={{ mode: "owned", ownerRef }}
+            />
+            <div data-height="1000" />
+          </main>
+        </MemoryRouter>,
+        { wrapper: createTestWrapper() },
+      );
+    const laterFinding = async () =>
+      (await screen.findAllByTestId("review-finding"))[1];
+    const topOf = (element: HTMLElement) => element.getBoundingClientRect().top;
+
+    const firstVisit = open();
+    await laterFinding();
+    await waitFor(() =>
+      expect(topOf(screen.getByTestId("review-note"))).toBe(0),
+    );
+    const finding = await laterFinding();
+    ownerRef.current!.scrollTop += topOf(finding) + 50;
+    expect(topOf(finding)).toBe(-50);
+    firstVisit.unmount();
+
+    // The assessment above the findings comes back taller than it was.
+    const { assessment } = pagingReviewPayload;
+    const taller = {
+      ...pagingReviewPayload,
+      assessment: {
+        ...assessment,
+        acceptanceCriteria: [
+          ...assessment.acceptanceCriteria,
+          ...assessment.acceptanceCriteria,
+        ],
+      },
+    };
+    servedThread = [
+      ...servedThread.map((served) =>
+        served.id === "review-reply"
+          ? {
+              ...served,
+              reports: [
+                { ...buildReviewReport(taller), projectId: project.id },
+              ],
+            }
+          : served,
+      ),
+      agentMessage("review-update", conversation.id, "2026-09-01T00:03:00Z", {
+        response: "Something new",
+      }),
+    ];
+    open();
+    await screen.findByTestId("review-update");
+    const returned = await laterFinding();
+    await waitFor(() => expect(topOf(returned)).toBe(-50));
+
+    act(() => reportInView(false));
+    await userEvent
+      .setup()
+      .click(await screen.findByTestId("new-messages-button"));
+    expect(topOf(screen.getByTestId("review-update"))).toBe(0);
+    expect(screen.queryByTestId("new-messages-button")).toBeNull();
+  });
+
+  it("shows loaded messages at once while the server is slow to answer", async () => {
+    const conversation = { ...metadata, id: "slow-return" };
+    servedThread = [
+      agentMessage(
+        "slow-return-reply",
+        conversation.id,
+        "2026-09-01T00:00:00Z",
+        {
+          response: "Already loaded",
+        },
+      ),
+    ];
+    const ownerRef: { current: HTMLElement | null } = { current: null };
+    // The app keeps one client, so loaded messages outlive a visit.
+    const client = createTestGraphQLClient();
+    const open = () =>
+      render(
+        <TestGraphQLProvider client={client}>
+          <main
+            ref={(owner) => {
+              ownerRef.current = owner;
+              if (owner) {
+                makeScrollable(owner);
+              }
+            }}
+          >
+            <ConversationViewer
+              conversation={conversation}
+              project={project}
+              readOnly
+              animationType="minimal"
+              timelineAnimationMode="none"
+              scrollPolicy={{ mode: "owned", ownerRef }}
+            />
+          </main>
+        </TestGraphQLProvider>,
+        { wrapper: createTestWrapper() },
+      );
+    const firstVisit = open();
+    await waitFor(() =>
+      expect(screen.getByTestId("slow-return-reply")).toBeVisible(),
+    );
+    firstVisit.unmount();
+
+    // Neither the thread nor the queue answers, and the queue is not cached.
+    testQueryClient.clear();
+    let answer = () => {};
+    const stalled = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    onTestFinished(() => answer());
+    queuedInputsRead.mockImplementationOnce(async () => {
+      await stalled;
+      return { data: { data: [] } };
+    });
+    globalThis.mswServer.use(http.post("*/graphql", () => stalled));
+    open();
+    await waitFor(() =>
+      expect(screen.getByTestId("slow-return-reply")).toBeVisible(),
+    );
   });
 
   it("keeps recent history visible when loading an older page fails", async () => {
@@ -2711,6 +2961,105 @@ describe("proposal cards on cached older messages", () => {
       </MemoryRouter>,
       { wrapper: createTestWrapper() },
     );
+
+  it("answers a request for Tests with each proposed Test to approve or reject, and nothing standing in for them", async () => {
+    const conversationId = "drafted-tests-conversation";
+    const testType = {
+      projectId: project.id,
+      status: "ACTIVE",
+      definition: {
+        key: "TEST",
+        name: "Test",
+        role: "work-item",
+        sections: [{ key: "goal", title: "Goal", format: "MARKDOWN" }],
+        statuses: [],
+      },
+    };
+    initializeBrowserApiRuntime({ baseUrl: "http://localhost:3000/api/v1" });
+    globalThis.mswServer.use(
+      http.get("*/projects/:projectId/work-item-types", () =>
+        HttpResponse.json({ data: [testType] }),
+      ),
+      http.get("*/projects/:projectId/work-item-type-summaries", () =>
+        HttpResponse.json({ data: [testType] }),
+      ),
+      http.get("*/projects/:projectId/work-item-types/:key", () =>
+        HttpResponse.json({ data: testType }),
+      ),
+    );
+    const proposedTests = ["lockout-test", "unlock-test"].map(
+      (id): ProposalResponseDto => ({
+        ...pendingProposal(id),
+        action: "CREATE",
+        targetEntityType: EntityType.Task,
+        targetEntityId: "00000000-0000-0000-0000-000000000000",
+        title: `Proposed ${id}`,
+        updates: {
+          type: "TEST",
+          name: `Proposed ${id}`,
+          sections: [{ key: "goal", content: "Show the account locks." }],
+        },
+      }),
+    );
+    proposedTests.forEach((proposal) =>
+      servedProposals.set(proposal.id, proposal),
+    );
+    const record: ReportDto = {
+      id: "drafting-record",
+      organizationId: project.organizationId,
+      projectId: project.id,
+      reportType: ReportType.RequirementTests,
+      audience: ReportAudience.ProjectVisible,
+      title: "Drafting record",
+      payload: {
+        reportType: "REQUIREMENT_TESTS",
+        summary: "Two Tests were drafted.",
+        outcome: "DRAFTED",
+        testsAdded: proposedTests.map(({ id }) => ({ proposalId: id })),
+        testsUpdated: [],
+        requirementsWithoutTests: [],
+        unreadableFeatureIds: [],
+      },
+      version: 1,
+      schemaVersion: 1,
+      createdAt: "2026-09-01T00:00:00Z",
+      expiresAt: "2026-10-01T00:00:00Z",
+      entities: [],
+    };
+    const snapshot: ReportDto = {
+      ...record,
+      id: "other-report",
+      reportType: ReportType.Snapshot,
+      title: "Other report",
+      payload: {
+        reportType: "SNAPSHOT",
+        summary: "Another report still shows.",
+      },
+    };
+    servedThread = [
+      {
+        ...agentMessage(
+          conversationId,
+          "drafted-reply",
+          "2026-09-01T00:00:00Z",
+          proposedTests,
+        ),
+        reports: [record, snapshot],
+      },
+    ];
+    renderViewer(conversationId);
+
+    const reply = within(await screen.findByTestId("drafted-reply"));
+    await waitFor(() =>
+      expect(reply.getAllByTestId("proposal-approve")).toHaveLength(2),
+    );
+    expect(reply.getAllByRole("button", { name: /reject/i })).toHaveLength(2);
+    expect(
+      await reply.findByText("Another report still shows."),
+    ).toBeInTheDocument();
+    expect(reply.queryByTestId("report-viewer-drafting-record")).toBeNull();
+    expect(screen.queryByTestId("tests-card")).toBeNull();
+  });
 
   it("shows a rule change and another viewer's approval on a message the delta read skips", async () => {
     const conversationId = "live-older-conversation";

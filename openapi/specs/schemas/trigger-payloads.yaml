@@ -1987,21 +1987,10 @@ StartRunPromptPayload:
         the Agent Bridge runtime's model field.
     reasoningEffort:
       type: string
-      enum:
-        - none
-        - minimal
-        - low
-        - medium
-        - high
-        - xhigh
-        - max
-        - ultra
-        - default
+      minLength: 1
       description: >
-        Reasoning-effort level for the run. Value-set mirrors
-        the Agent Bridge runtime contract (the source of truth); additions
-        there require extending this enum in
-        lockstep.
+        Reasoning-effort identifier for the run, exactly as the
+        provider's catalog reports it.
     config:
       allOf:
         - $ref: "./coding-sessions.yaml#/AgentSessionConfig"

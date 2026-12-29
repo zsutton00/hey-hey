@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
@@ -61,6 +62,7 @@ const validateHistoryFilter = addFormats(
 ).compile<ActivityHistoryFilterDto>(activityHistoryFilterSchema);
 
 @ApiTags('ActivityCorrelation')
+@NotProjectChange('personalState')
 @Controller('api/v1/organizations/:organizationId/activity-correlations')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 export class ActivityCorrelationController {

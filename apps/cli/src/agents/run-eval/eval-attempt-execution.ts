@@ -24,10 +24,9 @@ import { buildEvalFirstTurn, buildEvalFollowUp } from './eval-handler-launch';
 import { resolveEvalTargetEntity } from './eval-targets';
 import { attributeTurnMeasurement, type TurnReading } from './eval-turn-evidence';
 import { z } from 'zod';
-import { LocalReasoningEffort } from '../../shared/agent-bridge-contract/contract';
 
 const providerSchema = z.enum(['claude', 'codex', 'opencode', 'antigravity']);
-const effortSchema = z.nativeEnum(LocalReasoningEffort);
+const effortSchema = z.string().min(1);
 
 /** Owns attempt Runs, including stopping while creation has not yet activated a Run. */
 export class EvalAttemptExecution {

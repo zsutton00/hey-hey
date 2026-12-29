@@ -288,6 +288,45 @@ describe("TaskUpdateRenderer structured requirements", () => {
     expect(screen.queryByText("legacy")).not.toBeInTheDocument();
   });
 
+  it("shows a suggested and a recorded Tests not wanted choice on its own requirement", () => {
+    const recorded = {
+      reason: "Checked by audit",
+      recordedAt: "2026-12-19T12:00:00.000Z",
+      recordedBy: "Ana",
+    };
+    renderProposal(
+      makeProposal([
+        { ...existingRecords[0], testsNotWanted: { reason: "Not visible" } },
+        existingRecords[1],
+      ]),
+      {
+        ...existing,
+        sections: [
+          materializedRequirements([
+            { ...existingRecords[0], testsNotWanted: recorded },
+            existingRecords[1],
+          ]),
+        ],
+      } as unknown as TaskResponseDto,
+    );
+
+    const choiceIn = (pane: string) =>
+      within(
+        screen
+          .getByTestId(pane)
+          .querySelector<HTMLElement>(`[data-requirement-id="${id("1")}"]`)!,
+      ).getByTestId("requirement-tests-not-wanted");
+    const current = choiceIn("structured-requirements-current");
+    expect(current).toHaveTextContent(recorded.reason);
+    expect(current).toHaveTextContent(recorded.recordedBy);
+    expect(current).toHaveTextContent(
+      new Date(recorded.recordedAt).toLocaleDateString(),
+    );
+    const proposed = choiceIn("structured-requirements-proposed");
+    expect(proposed).toHaveTextContent("Not visible");
+    expect(proposed).not.toHaveTextContent(recorded.recordedBy);
+  });
+
   it("uses stored UUIDs for added, removed, and reordered records", () => {
     const added = requirement(id("a"), "Three added", "Billing");
     renderProposal(

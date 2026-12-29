@@ -88,6 +88,8 @@ export interface RunMemo {
 export interface PermissionRequestPresentation {
   requestId: string;
   messageId: string;
+  /** The blocked action cannot outlive the CLI process, so a restart has nothing to retry. */
+  endsWithProcess?: boolean | undefined;
 }
 
 export interface ServiceScopeRequestPresentation {

@@ -16,6 +16,11 @@ export interface AppliedProposalTarget {
   entityId: string;
   /** The freshest materialization progress seen for the proposal. */
   materialization: ProposalResponseDto["materialization"];
+  /**
+   * The created entity once application has finished, or null. Proposals from
+   * before progress was recorded have none, and finished when approved.
+   */
+  createdEntityId: string | null;
   /** True while an applied proposal's created entity id is still being looked up. */
   resolving: boolean;
 }
@@ -26,6 +31,16 @@ function isApplicationInProgress(
   return (
     materialization !== undefined &&
     materialization.state !== WorkItemChangeSetMaterializationState.Published
+  );
+}
+
+/** Application is still running. A failed one waits for a person to retry it. */
+function isApplicationRunning(
+  materialization: ProposalResponseDto["materialization"],
+): boolean {
+  return (
+    materialization?.state === WorkItemChangeSetMaterializationState.Queued ||
+    materialization?.state === WorkItemChangeSetMaterializationState.Applying
   );
 }
 
@@ -61,8 +76,21 @@ export function useAppliedProposalTarget(
     isPlaceholderEntityId(entityId) &&
     settledAttempts < MAX_SETTLED_ATTEMPTS;
 
+  // An id can be assigned before application finishes, so the progress is
+  // followed until it has.
+  const following =
+    resolving ||
+    (applied &&
+      !isPlaceholderEntityId(entityId) &&
+      isApplicationRunning(materialization) &&
+      settledAttempts < MAX_SETTLED_ATTEMPTS);
+  const isFinished =
+    applied &&
+    !isPlaceholderEntityId(entityId) &&
+    !isApplicationInProgress(materialization);
+
   useEffect(() => {
-    if (!resolving) {
+    if (!following) {
       return;
     }
 
@@ -81,6 +109,7 @@ export function useAppliedProposalTarget(
           setResolvedEntityId(updated.targetEntityId);
           setNewEntityId(proposal.id, updated.targetEntityId);
           setLatestMaterialization(updated.materialization);
+          setReads((count) => count + 1);
           return;
         }
 
@@ -100,7 +129,7 @@ export function useAppliedProposalTarget(
 
     return () => clearTimeout(timer);
   }, [
-    resolving,
+    following,
     reads,
     settledAttempts,
     proposal.id,
@@ -108,5 +137,10 @@ export function useAppliedProposalTarget(
     proposal.projectId,
   ]);
 
-  return { entityId, materialization, resolving };
+  return {
+    entityId,
+    materialization,
+    createdEntityId: isFinished ? entityId : null,
+    resolving,
+  };
 }

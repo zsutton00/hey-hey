@@ -21,6 +21,8 @@ const ROLES: ConversationCardRole[] = [
   "needsAnswer",
   "yourMessage",
   "informational",
+  "tests",
+  "uncertainty",
 ];
 const SEVERITIES: ConversationCardSeverity[] = ["high", "medium", "low"];
 const MODES = ["light", "dark"] as const;

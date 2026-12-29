@@ -7,6 +7,7 @@ import {
 import type { RecentUserReply } from '../prompt-type-handler';
 import type { ReviewIntegrationContext } from '../review-subagent/review-integration-context';
 import type { ReviewFulfilledRequirements } from '../review-subagent/review-fulfilled-requirements';
+import type { ReviewRequirementTests } from '../review-subagent/review-requirement-tests';
 import type { ReviewPlacement } from '../review-subagent/review-placement';
 
 export interface ReviewPromptInput extends ServicesContextInput {
@@ -19,6 +20,8 @@ export interface ReviewPromptInput extends ServicesContextInput {
   /** Absent when the session has no originating task. */
   designCandidates?: ReviewDesignCandidates;
   fulfilledRequirements?: ReviewFulfilledRequirements;
+  /** The facts for the recorded links; absent when there are none. */
+  requirementTests?: ReviewRequirementTests;
   /** Absent when the session has no originating task. */
   placement?: ReviewPlacement;
   /** False when this run was asked to skip the change walkthrough. Absent means true. */
@@ -47,33 +50,70 @@ ${replies}
 This context informs the assessment. It does not permit edits or expand approved Service scope.`;
 };
 
-/** How a cited requirement is judged. */
+/** How a delivered requirement is judged. */
 const REQUIREMENT_ROW_RULES = [
-  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong in more than a minor way, No evidence when you could not verify it.",
+  "- Judge this task's contribution. Work out from the task which part of the requirement it is responsible for, then verify that part: Met when evidence shows it is delivered, Not met when evidence establishes it is missing or wrong in more than a minor way, No evidence when you could not verify it. A missing Requirement Test never changes the result; it is noted in the evidence, as described below.",
   '- A requirement can have other fulfillers. Do not assume this task delivers the whole requirement, and do not count a part other work supplies against it. In the evidence, say what this task covers and what other work supplies; on a Not met row, put this after what is missing or wrong and its cause.',
-  '- The citation says what to check. It is not evidence.',
+  '- A recorded link is not evidence that the requirement is delivered.',
   '- A Not met or No evidence row is not by itself a finding; file one only for a demonstrated defect with its trigger.',
 ].join('\n');
 
-const NO_REQUIREMENT_ROWS = 'Save `assessment.featureRequirements` as an empty array.';
+/** How a missing, waiting or weak Requirement Test shows up in a requirement's row. */
+const REQUIREMENT_TEST_RULES = [
+  'A delivered requirement also needs a Requirement Test: a plain-language Test item in Hey Hey that a person or agent can run again. These are separate from the automated tests in the code, which you assess under Verification. Neither stands in for the other.',
+  '- No Test lists the requirement and no choice covers it: judge the result on the behavior alone and say on the row, as a heads-up, that no Test checks it yet. When the behavior is delivered the row is Met, for example: "No Requirement Test checks this yet. To the best of my knowledge the behavior is delivered: ...". When you could not verify the behavior it is No evidence, with the same note. When the behavior is missing or wrong it is Not met: begin with that, then add that no Test checks it either.',
+  "- `testsNotWanted` is a person's choice to go without Tests: never report a Test as missing. `testsNotWantedForPart` covers only the part of the Service it names: it applies when this requirement's work falls wholly inside that part. When some of the work is outside or you cannot tell, still note a missing Test.",
+  '- A Test with `awaitingApproval` counts as present. Say in the evidence that it is awaiting approval.',
+  "- Read each listed Test's steps and expected outcome: `get_full_entity` for a Test, `get_proposal` for one awaiting approval and for `pendingChanges`. When they would not show whether the requirement holds, name the Test in the evidence and say what it misses. That alone does not change the result.",
+  '- Only requirements need Tests. A Mockup, Diagram or Diagram Element that no Test checks never counts against the work.',
+  '- A missing or weak Test is not a finding or a question. It is noted only on the row of its requirement, not the task outcome or an acceptance criterion that does not ask for it. Never create, edit or run a Requirement Test.',
+].join('\n');
 
-/** The cited requirements to check one by one, or why none are listed. */
-const buildFulfilledRequirementsSection = (
-  fulfilled: ReviewFulfilledRequirements | undefined,
+/** For requirements Review names itself, or whose Tests could not be read. */
+const FIND_REQUIREMENT_TESTS =
+  "For every requirement you check whose `tests` is not listed here, call `read_requirement_tests` with its Feature and requirement IDs. It includes Tests awaiting approval, which search does not return. A Test's own list of checked items decides whether it checks the requirement. If the Tests cannot be read, say so in the evidence and judge the row on the behavior alone; do not report a Test as missing. If only a choice to go without Tests could not be read, still note a missing Test, and say the choice could not be read.";
+
+const buildRequirementTestRules = (
+  requirementTests: ReviewRequirementTests | undefined,
 ): string => {
-  const heading = '## Feature Requirements This Task Fulfills';
+  const { failures = [], unreadableTests = [] } = requirementTests ?? {};
+  const lines = ['### Requirement Tests', REQUIREMENT_TEST_RULES, '', FIND_REQUIREMENT_TESTS];
+
+  if (failures.length > 0) {
+    lines.push('', ...failures);
+  }
+  if (unreadableTests.length > 0) {
+    lines.push(
+      '',
+      `What these Tests check could not be read: ${unreadableTests.join(', ')}. Read them before reporting a Test as missing.`,
+    );
+  }
+
+  return lines.join('\n');
+};
+
+const NO_REQUIREMENT_ROWS = 'save `assessment.featureRequirements` as an empty array';
+
+const JUDGE_DELIVERED_REQUIREMENTS = `Judge which Feature requirements this work delivers from the task, the Features around it and the changes themselves, on any Feature. Include one the task set out to deliver and missed. A requirement that names the task in fulfilledBy is a starting point: the work may not deliver it, and may deliver others. After the task outcome and acceptance criteria, save exactly one \`assessment.featureRequirements\` row for each requirement you judge the work delivers, copying featureId, featureName, requirementId and requirement exactly. When you cannot tell whether the work delivers a requirement, give it no row and raise an unrated Question that names its Feature and statement. When you judge that the work delivers none, ${NO_REQUIREMENT_ROWS}. If you cannot read requirements you need, say so in the reply.`;
+
+/** How to judge which requirements were delivered, with the recorded links to start from. */
+const buildDeliveredRequirementsSection = (
+  fulfilled: ReviewFulfilledRequirements | undefined,
+  requirementTests: ReviewRequirementTests | undefined,
+): string => {
+  const heading = '## Feature Requirements This Work Delivers';
 
   if (!fulfilled) {
-    return `${heading}\nThis session has no originating task, so no requirement names one. ${NO_REQUIREMENT_ROWS}`;
+    return `${heading}\nThis session has no originating task: ${NO_REQUIREMENT_ROWS}.`;
   }
+
+  const sections = [heading, JUDGE_DELIVERED_REQUIREMENTS, '', REQUIREMENT_ROW_RULES, ''];
 
   if (fulfilled.status === 'unavailable') {
-    return `${heading}\nThe platform could not list the requirements that name the originating task \`${fulfilled.taskId}\` in fulfilledBy (${fulfilled.cause}). Read the governing Features yourself and save one \`assessment.featureRequirements\` row for each requirement you find that names it there. Say in the reply that the list could not be loaded, so these rows may be incomplete.\n\n${REQUIREMENT_ROW_RULES}`;
-  }
-
-  const sections = [heading];
-
-  if (fulfilled.requirements.length > 0) {
+    sections.push(
+      `The platform could not list the requirements that name the originating task \`${fulfilled.taskId}\` in fulfilledBy (${fulfilled.cause}). Say in the reply that the recorded links could not be read.`,
+    );
+  } else if (fulfilled.requirements.length > 0) {
     const rows = fulfilled.requirements.map(({ featureId, featureName, requirement }) => ({
       featureId,
       featureName,
@@ -84,32 +124,31 @@ const buildFulfilledRequirementsSection = (
       ),
       designedBy: requirement.designedBy,
       contracts: requirement.contracts,
+      ...requirementTests?.byRequirementId[requirement.id],
     }));
     sections.push(
-      `These current requirements name the originating task \`${fulfilled.taskId}\` in fulfilledBy, including any on Features outside its parent chain. After the task outcome and acceptance criteria, check each one and save exactly one \`assessment.featureRequirements\` row for it, copying featureId, featureName, requirementId and requirement exactly.`,
-      '',
-      REQUIREMENT_ROW_RULES,
+      `Recorded links: these requirements name the originating task \`${fulfilled.taskId}\` in fulfilledBy.`,
       '',
       '```json',
       JSON.stringify(rows, null, 2),
       '```',
     );
   } else if (fulfilled.unreadableFeatures.length === 0) {
-    sections.push(
-      `No current Feature requirement names the originating task in fulfilledBy. ${NO_REQUIREMENT_ROWS}`,
-    );
+    sections.push('No current Feature requirement names the originating task in fulfilledBy.');
   }
 
-  if (fulfilled.unreadableFeatures.length > 0) {
+  if (fulfilled.status === 'loaded' && fulfilled.unreadableFeatures.length > 0) {
     sections.push(
       '',
-      `The requirements of these Features mention the task but could not be read, so whether they name it in fulfilledBy is unknown. Read them if you can, add a row for each requirement that does, and name any you could not read in the reply:`,
+      'The requirements of these Features mention the task but could not be read. Read them if you can, and name any you could not read in the reply:',
       ...fulfilled.unreadableFeatures.map(
         ({ featureId, featureName, reason }) =>
           `- ${JSON.stringify(featureName)} (\`${featureId}\`): ${reason}`,
       ),
     );
   }
+
+  sections.push('', buildRequirementTestRules(requirementTests));
 
   return sections.join('\n');
 };
@@ -150,7 +189,7 @@ const buildPlacementSection = (placement: ReviewPlacement | undefined): string =
   if (placement.feature) {
     const { id, name, description } = placement.feature;
     recorded.push(
-      `Feature: ${JSON.stringify(name)} (\`${id}\`)${description ? `: ${JSON.stringify(description)}` : ''}. The requirements it helps deliver are listed under Feature Requirements This Task Fulfills.`,
+      `Feature: ${JSON.stringify(name)} (\`${id}\`)${description ? `: ${JSON.stringify(description)}` : ''}. Which of its requirements the work delivers is judged under Feature Requirements This Work Delivers.`,
     );
   }
 
@@ -289,7 +328,9 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
     [
       'Check the task before anything else: its stated outcome and every acceptance criterion, each judged on its own evidence. When the task context is sparse, say what was unavailable and assess the recorded session objective where one is available.',
       '',
-      'Then check each requirement under Feature Requirements This Task Fulfills, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.',
+      'Every row result (task outcome, acceptance criterion and Feature requirement) reports what the evidence shows about the work, not the worst case you can imagine: Met when it shows the behavior is delivered, Not met when it shows the behavior is missing or wrong, No evidence when you could not tell.',
+      '',
+      'Then check each requirement you judge delivered under Feature Requirements This Work Delivers, and assess every other governing Feature requirement and Contract the task affects, whether or not it cites the task, using the recorded implementation discussion, user decisions, tests and available reports.',
       '',
       `${MINOR_PROBLEM_DEFINITION} Still file a minor problem as a rated finding, but it does not make a row (task outcome, acceptance criterion or Feature requirement) Not met: judge the row on everything else, lead with that result and name the finding at the end.`,
       '',
@@ -297,7 +338,9 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
     ].join('\n'),
   );
 
-  sections.push(`\n${buildFulfilledRequirementsSection(input.fulfilledRequirements)}`);
+  sections.push(
+    `\n${buildDeliveredRequirementsSection(input.fulfilledRequirements, input.requirementTests)}`,
+  );
 
   sections.push('\n## Findings and Questions');
   sections.push(
@@ -307,6 +350,8 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
       'Before reporting a defect, establish what makes it happen: name the user action or system event that triggers it, and cite the code that does it. When the claim depends on something writing, changing or emitting data, find that writer or event producer and read it, including unchanged code. If you cannot establish the trigger, leave the concern out of both Findings and Questions. A case described in User Focus, a report or a user request is something to check, not evidence that it happens.',
       '',
       'When you have established the trigger but are not sure the resulting behavior is wrong, raise a question instead of a finding. First check the evidence you can reach.',
+      '',
+      'A doubt about whether the work delivers a Feature requirement is also a question, and needs no trigger.',
       '',
       'A gap in evidence is not a finding. Record an acceptance criterion or the task outcome you could not verify as No evidence in the Assessment, saying what you inspected and what is missing; record an established omission of a required deliverable as Not met. Missing browser evidence on its own is a verification gap. A failed check becomes a finding only when its failure itself demonstrates incorrect product behavior with a trigger; file and rate that defect, never "the check failed". When the request says a Task Monitor requested this Review, only a check this environment cannot perform is left for the user: name it in the reply with what they can do to verify it, and list it in the report\'s `checksLeftForUser`. A failed check, or a runnable check the session skipped, is instead a finding that needs correction.',
     ].join('\n'),
@@ -361,7 +406,7 @@ export const buildReviewPrompt = (input: ReviewPromptInput): string => {
   sections.push(
     [
       '- Do not edit code, tests, configuration or project artifacts, apply fixes, or commit. This includes shell commands, auto-fix checks and indirect mutations.',
-      '- Do not create or edit tasks, Features, design docs or proposals through the platform.',
+      '- Do not create or edit tasks, Tests, Features, design docs or proposals through the platform.',
       ...(input.sessionId
         ? [
             '- Hints are the only exception: correct or delete them as described under Hint Review. They are agent-editable notes, not project artifacts.',

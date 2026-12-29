@@ -8,7 +8,7 @@ const NON_FOCAL_ENTITY_TYPES = new Set(["AGENT_SESSION", "SERVICE"]);
 
 /** What a change record is about, for every place that lists one. */
 export const summarizeChangeRecord = (
-  { report, commits }: ProjectChangeRecord,
+  { report, committed }: ProjectChangeRecord,
   payload: ImplementReportPayload,
 ) => {
   const edits = payload.edits ?? [];
@@ -28,6 +28,6 @@ export const summarizeChangeRecord = (
       ? new Set(edits.map((edit) => edit.path)).size
       : payload.filesChanged.length,
     places: distinctPlaces(edits),
-    committed: commits.length > 0,
+    committed,
   };
 };

@@ -182,7 +182,12 @@ describe('work-item Plan generation', () => {
       user,
       'Plan generation reset',
     );
-    expect(f.proposals.delete).toHaveBeenCalledWith('draft', org, project);
+    expect(f.proposals.delete).toHaveBeenCalledWith(
+      'draft',
+      org,
+      project,
+      user,
+    );
     expect(f.reports.deleteReportsAttachedToEntity).toHaveBeenCalled();
     expect(f.sessions.remove).toHaveBeenCalledWith(org, 'old');
     expect(

@@ -24,6 +24,7 @@ import { SubmissionToolRegistry } from '../../submission-tools/registry';
 import { antigravityModelsFromSession } from '../../../server/model-catalog/antigravity-models';
 import { acpResultSchemas } from './acp-schemas';
 import { AntigravityAgentSessionRunner } from './session-runner-antigravity';
+import { RunAttachmentContentReader } from '../run-attachment-content-reader';
 
 vi.mock(import('node:child_process'), async (original) => ({
   ...(await original()),
@@ -476,6 +477,35 @@ describe('Antigravity launch selection and compaction', () => {
     expect(methods.lastIndexOf('session/set_config_option')).toBeLessThan(
       methods.indexOf('session/prompt'),
     );
+    await runner.dispose();
+  });
+
+  it('names each attached image ahead of it and leaves the message unchanged', async () => {
+    const requests = startFakeAgy();
+    const { runner, session } = makeRunner();
+    const read = vi.spyOn(RunAttachmentContentReader.prototype, 'read').mockResolvedValue([
+      {
+        kind: 'image',
+        attachmentId: 'stored-image',
+        fileName: 'shot.png',
+        mediaType: 'image/png',
+        data: 'aW1hZ2U=',
+      },
+    ]);
+
+    await runner.runPrompt({
+      session,
+      prompt: '  Use this.\n',
+      attachmentRunId: 'owning-run',
+      attachments: [{ attachmentId: 'stored-image', fileName: 'shot.png' }],
+    });
+
+    expect(requests.find(({ method }) => method === 'session/prompt')?.params?.prompt).toEqual([
+      { type: 'text', text: '  Use this.\n' },
+      { type: 'text', text: 'File: shot.png (attachment stored-image)' },
+      { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' },
+    ]);
+    read.mockRestore();
     await runner.dispose();
   });
 

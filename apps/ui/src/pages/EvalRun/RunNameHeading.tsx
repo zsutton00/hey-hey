@@ -7,6 +7,7 @@ import {
   useRenameEvalRun,
   type EvalRunReport,
 } from "@hey-hey/ui-common/data";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface RunNameHeadingProps {
   organizationId: string;
@@ -20,6 +21,7 @@ export const RunNameHeading: React.FC<RunNameHeadingProps> = ({
   projectId,
   run,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const rename = useRenameEvalRun();
   const [draft, setDraft] = useState<string | null>(null);
@@ -51,13 +53,15 @@ export const RunNameHeading: React.FC<RunNameHeadingProps> = ({
         <Typography variant="h4" component="h1" data-testid="eval-run-title">
           {name}
         </Typography>
-        <Button
-          size="small"
-          onClick={() => setDraft(run.payload.name ?? "")}
-          data-testid="eval-run-rename"
-        >
-          {t("eval.run.rename.action")}
-        </Button>
+        {changeContent && (
+          <Button
+            size="small"
+            onClick={() => setDraft(run.payload.name ?? "")}
+            data-testid="eval-run-rename"
+          >
+            {t("eval.run.rename.action")}
+          </Button>
+        )}
       </Box>
     );
   }

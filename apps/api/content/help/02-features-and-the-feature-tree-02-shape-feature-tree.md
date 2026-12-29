@@ -7,35 +7,26 @@ ordering: 2
 demos: []
 ---
 
-Features describe **what your product delivers**. Tasks describe **how that capability is implemented**.
+[Features](#help-topic-features-and-the-feature-tree--what-a-feature-is) describe **what your product delivers**. Tasks describe **how** it gets built. A well-shaped tree keeps the two apart.
 
-The highest levels of your feature tree should be product concepts that a user of the product can recognize: Account Management, Reporting, Team Collaboration, Billing, or Search. As you move down the tree, features become narrower and more specific, but they should still describe delivered capabilities.
-
-For example:
+Compare:
 
 - Reporting
   - Activity Reporting
     - Searchable Activity
 
-Compare that with:
+with:
 
 - Reporting
   - Build Activity API
   - Add database indexes
 
-The first tree describes the product at increasing levels of specificity. The second mixes product structure with implementation work. Building an API or adding an index may be necessary, but those belong in tasks beneath the capability they implement.
+The first describes the product at increasing levels of detail. The second mixes product structure with implementation work, which belongs in tasks beneath the capability it serves. [Top-level features and sub-features](#help-topic-features-and-the-feature-tree--top-level-and-sub-features) explains how to lay out the levels, and [Feature tags](#help-topic-features-and-the-feature-tree--feature-tags) explains how to mark which part of the system each one lives in.
 
-A useful test is to ask:
-
-- Would a user of the product recognize this as a capability or outcome? It is probably a feature.
-- Does it primarily describe code to write, infrastructure to configure, or a technical action to perform? It is probably a task.
-
-The feature level also influences where supporting material belongs. A design document should live near the feature whose decisions it governs. A diagram should be attached at the level whose structure or behavior it explains. Broad artifacts belong higher in the tree; focused implementation designs belong closer to the relevant leaf feature or task.
-
-You do not need to determine that placement alone. Start a conversation from the relevant feature and explain what the artifact covers. Hey Hey can inspect the surrounding hierarchy and related work, then help you decide whether the artifact belongs on the current feature, one of its descendants, or a concrete implementation task.
+Supporting material belongs near the feature it governs: a design doc on the feature whose decisions it records, a diagram at the level whose structure it shows. Broad artifacts sit higher; focused ones sit near the leaf feature or task. If you're unsure, start a conversation from the feature, describe the artifact, and Hey Hey will suggest where it belongs.
 
 Add detail when it helps people make decisions, organize work, or preserve an important distinction.
 
-**Try it:** Find one feature and ask whether each child describes a narrower capability or an implementation action. Move implementation work into tasks.
+**Try it:** Open the **Tree** view on the Features page. Find one feature and check whether each child is a narrower capability or an implementation action. [Drag](#help-topic-features-and-the-feature-tree--features-page-and-feature-tree) misplaced features to the right parent, and move implementation work into tasks.
 
 **You're done when:** The branch reads as a hierarchy of delivered capabilities, with implementation captured separately.

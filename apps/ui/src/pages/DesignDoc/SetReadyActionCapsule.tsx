@@ -3,6 +3,7 @@ import { CapsuleAction } from "@hey-hey/ui-common/components";
 import { useUpdateDesignDoc } from "@hey-hey/ui-common/data";
 import ReadyIcon from "@mui/icons-material/CheckCircleOutline";
 import { useCallback } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface SetReadyActionCapsuleProps {
   organizationId: string;
@@ -17,6 +18,7 @@ export const SetReadyActionCapsule: React.FC<SetReadyActionCapsuleProps> = ({
   status,
   disabled = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { mutate: updateDesignDoc, isPending: isUpdatingDesignDoc } =
     useUpdateDesignDoc();
   const isReady = status === "READY";
@@ -33,7 +35,7 @@ export const SetReadyActionCapsule: React.FC<SetReadyActionCapsuleProps> = ({
     });
   }, [designDocId, isReady, organizationId, updateDesignDoc]);
 
-  if (isReady) {
+  if (isReady || !changeContent) {
     return null;
   }
 

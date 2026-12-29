@@ -29,7 +29,10 @@ import {
 import * as TestUtils from '../../utils/testUtils';
 import { WorkItemRefinementController } from '../work-item-refinement.controller';
 import { createServiceTestingModule } from '../../../test/setup/testing-module.factory';
-import { createWarmWorkItemTypeRegistry } from '../../../test/setup/work-item-type-registry.fixture';
+import { createWarmWorkItemTypeRegistryWithCustomTypes } from '../../../test/setup/work-item-type-registry.fixture';
+
+/** A type that still defines the refining and generating statuses. */
+const REFINED_TYPE = 'REFINED';
 
 describe('WorkItemRefinementController', () => {
   let controller: WorkItemRefinementController;
@@ -114,7 +117,14 @@ describe('WorkItemRefinementController', () => {
       startWorkflowByType: jest.fn(),
     } as unknown as jest.Mocked<WorkflowTypeRegistryService>;
 
-    const warmWorkItemTypeRegistry = await createWarmWorkItemTypeRegistry();
+    const warmWorkItemTypeRegistry =
+      await createWarmWorkItemTypeRegistryWithCustomTypes([
+        {
+          typeKey: REFINED_TYPE,
+          projectId: testIds.project,
+          sectionKeys: ['description', 'acceptanceCriteria'],
+        },
+      ]);
 
     const setup = await createServiceTestingModule({
       controllers: [WorkItemRefinementController],
@@ -768,30 +778,35 @@ describe('WorkItemRefinementController', () => {
         });
       });
 
-      it('should advance to auto-determined next level when target not specified', async () => {
-        const requestWithoutTarget = {
-          currentLevel: 'description' as RefinementLevel,
-        };
-        mockTaskRefinementService.findOneForAdapter.mockResolvedValue(
-          mockTaskEntity,
-        );
-        mockTaskRefinementService.canAdvanceToNextLevel.mockReturnValue(true);
-        const advancedTask = {
-          ...mockTaskEntity,
-          status: WorkStatus.RefiningAcceptanceCriteria,
-        };
-        mockTaskService.updateForAdapter.mockResolvedValue(advancedTask as any);
+      it.each([
+        ['STANDARD', false],
+        [REFINED_TYPE, true],
+      ])(
+        'advances a %s to the next level, writing the status only when its type defines it (%s)',
+        async (type, writesStatus) => {
+          mockTaskRefinementService.findOneForAdapter.mockResolvedValue({
+            ...mockTaskEntity,
+            type,
+          });
+          mockTaskRefinementService.canAdvanceToNextLevel.mockReturnValue(true);
 
-        const result = await controller.advanceLevel(
-          testIds.organization,
-          testIds.project,
-          'task',
-          testIds.task,
-          requestWithoutTarget,
-        );
+          const result = await controller.advanceLevel(
+            testIds.organization,
+            testIds.project,
+            'task',
+            testIds.task,
+            { currentLevel: 'description' as RefinementLevel },
+          );
 
-        expect(result.currentLevel).toBe('acceptanceCriteria');
-      });
+          expect(result.currentLevel).toBe('acceptanceCriteria');
+          const written = mockTaskService.updateForAdapter.mock.calls.map(
+            ([, update]) => update.status,
+          );
+          expect(written).toEqual(
+            writesStatus ? [WorkStatus.RefiningAcceptanceCriteria] : [],
+          );
+        },
+      );
 
       it('should reject task requests that use legacy details level', async () => {
         await expect(
@@ -996,6 +1011,38 @@ describe('WorkItemRefinementController', () => {
         );
 
         expect(result.metadata?.finalStatus).toBe(WorkStatus.Completed);
+      });
+
+      it('finalizes a Task from Backlog, where its status shows no level', async () => {
+        mockTaskRefinementService.findOneForAdapter.mockResolvedValue(
+          mockTaskEntity,
+        );
+
+        await expect(
+          controller.finalizeRefinement(
+            testIds.organization,
+            testIds.project,
+            'task',
+            testIds.task,
+          ),
+        ).resolves.toMatchObject({ success: true });
+      });
+
+      it('refuses to finalize early for a type that defines refinement statuses', async () => {
+        mockTaskRefinementService.findOneForAdapter.mockResolvedValue({
+          ...mockTaskEntity,
+          type: REFINED_TYPE,
+          status: WorkStatus.RefiningDescription,
+        });
+
+        await expect(
+          controller.finalizeRefinement(
+            testIds.organization,
+            testIds.project,
+            'task',
+            testIds.task,
+          ),
+        ).rejects.toThrow(BadRequestException);
       });
 
       it('should finalize BUG task at description level', async () => {

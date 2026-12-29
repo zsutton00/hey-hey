@@ -68,7 +68,7 @@ version="$(node -p "require('./apps/cli/package.json').version")"
 revision="$(git rev-parse HEAD)"
 for image in api ui graph-search; do
   echo "--- building $image ($(date +%T))"
-  docker buildx build --builder heyhey-oci --platform linux/amd64,linux/arm64 \
+  docker buildx build --builder heyhey-oci --platform linux/amd64 \
     --build-arg APP_VERSION="$version" --build-arg SOURCE_REVISION="$revision" \
     -f "apps/$image/Dockerfile" --output "type=oci,dest=$OCI_DIR/$image.tar" . \
     >"$OCI_DIR/build-$image.log" 2>&1 || fail "$image build failed; see $OCI_DIR/build-$image.log"

@@ -1,3 +1,9 @@
+import {
+  ProjectChange,
+  firstNamed,
+  fromBody,
+  fromParam,
+} from '../auth/project-operation';
 import { ProjectAccessService } from '../auth/services/project-access.service';
 import {
   ProjectAccessGuard,
@@ -46,6 +52,7 @@ import {
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 @ProjectResourceId('artifact')
+@ProjectChange({ in: [fromParam('artifact', 'id')] })
 @Controller('api/v1/organizations/:organizationId/artifacts')
 export class ArtifactController {
   private readonly logger = new Logger(ArtifactController.name);
@@ -55,6 +62,14 @@ export class ArtifactController {
     private readonly artifactTypedService: ArtifactService,
   ) {}
 
+  @ProjectChange({
+    in: [
+      firstNamed(
+        fromBody('project', 'projectId'),
+        fromBody('artifact', 'parentId'),
+      ),
+    ],
+  })
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({

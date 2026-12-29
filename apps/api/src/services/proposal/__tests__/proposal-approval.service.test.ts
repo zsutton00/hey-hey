@@ -159,6 +159,7 @@ describe('ProposalApprovalService', () => {
     insertAcceptedDefinitionInTransaction: jest.Mock;
     getAcceptedCustomDefinitionInTransaction: jest.Mock;
     updateAcceptedDefinitionInTransaction: jest.Mock;
+    assertNotCanonicallyRetiredInTransaction: jest.Mock;
     archiveAcceptedDefinitionInTransaction: jest.Mock;
     materializeTemplateDefinition: jest.Mock;
     assertCustomDefinitionDeletableInTransaction: jest.Mock;
@@ -349,6 +350,7 @@ describe('ProposalApprovalService', () => {
       insertAcceptedDefinitionInTransaction: jest.fn(),
       getAcceptedCustomDefinitionInTransaction: jest.fn(),
       updateAcceptedDefinitionInTransaction: jest.fn(),
+      assertNotCanonicallyRetiredInTransaction: jest.fn(),
       archiveAcceptedDefinitionInTransaction: jest.fn(),
       materializeTemplateDefinition: jest.fn(),
       assertCustomDefinitionDeletableInTransaction: jest
@@ -1316,9 +1318,6 @@ describe('ProposalApprovalService', () => {
       mockTaskService.createInTransaction.mockResolvedValue({
         id: createdTaskId,
       });
-      mockProjectAccess.assertProjectRole.mockRejectedValue(
-        new ForbiddenException('Insufficient permissions'),
-      );
 
       await service.approve(
         proposalId,
@@ -1327,7 +1326,9 @@ describe('ProposalApprovalService', () => {
         approvingUserId,
       );
 
-      expect(mockProjectAccess.assertProjectRole).not.toHaveBeenCalled();
+      expect(mockProjectAccess.assertProjectRole.mock.calls).toEqual([
+        [testIds.project, approvingUserId, 'approveProposals'],
+      ]);
     });
 
     it('persists the definition via the registry and anchors resultingEntityId on the new row', async () => {

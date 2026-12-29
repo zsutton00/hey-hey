@@ -20,17 +20,14 @@ import {
   type RequirementTestSetupPayload,
   type RequirementTestSetupRecording,
   type RequirementTestSetupRun,
-  type SystemMessageData,
 } from "../../../api";
-import { useConversationMessages } from "../../../data/hooks/useConversationMessages";
 import { useSubmitControllerAuthorizedQuestionAnswer } from "../../../data/hooks/useSubmitControllerAuthorizedQuestionAnswer";
 import { getErrorMessage } from "../../../utils/errorUtils";
 import { ConversationCard } from "../../Conversation/Card/ConversationCard";
-import type {
-  FieldComponentContext,
-  FieldComponentProps,
-  FieldConfig,
-} from "./types";
+import { MarkdownRenderer } from "../../shared/MarkdownRenderer";
+import { useIsSupersededCardCopy } from "./useIsSupersededCardCopy";
+import type { FieldComponentProps, FieldConfig } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const choices = [
   {
@@ -52,37 +49,6 @@ interface RequirementTestSetupFieldProps extends Omit<
   config: FieldConfig & { payload: RequirementTestSetupPayload };
 }
 
-/**
- * The CLI posts a new copy of the card whenever its state changes, so only the newest copy of a
- * request is the one to answer.
- */
-function useIsSupersededCopy(
-  {
-    organizationId,
-    projectId,
-    conversationId,
-    messageId,
-  }: FieldComponentContext,
-  requestId: string,
-) {
-  const { orderedData } = useConversationMessages(
-    organizationId,
-    projectId,
-    conversationId,
-  );
-  const newest = orderedData
-    .filter((message) =>
-      (message.data as SystemMessageData | undefined)?.uiElements?.some(
-        (element) =>
-          element.type === "requirement_test_setup" &&
-          (element.payload as RequirementTestSetupPayload).requestId ===
-            requestId,
-      ),
-    )
-    .at(-1);
-  return newest !== undefined && newest.id !== messageId;
-}
-
 /** A card asked again carries a new token, so it starts over with no pending answer. */
 export function RequirementTestSetupField(
   props: RequirementTestSetupFieldProps,
@@ -99,6 +65,7 @@ function TestSetupCard({
   isSubmitted,
   conversationMessage,
 }: RequirementTestSetupFieldProps) {
+  const { startAgentSessions } = useProjectAccess();
   const headingId = useId();
   const { submit } = useSubmitControllerAuthorizedQuestionAnswer(
     context.organizationId,
@@ -112,11 +79,17 @@ function TestSetupCard({
   const [awaitingChoice, setAwaitingChoice] = useState<string>();
   const [recordingAction, setRecordingAction] = useState<string>();
   const [error, setError] = useState<string>();
-  const superseded = useIsSupersededCopy(context, payload.requestId);
+  // The CLI posts a new copy of the card whenever its state changes.
+  const superseded = useIsSupersededCardCopy(
+    context,
+    "requirement_test_setup",
+    payload.requestId,
+  );
 
   const { answer, run, testedService, recording } = payload;
   const serviceName = testedService.name;
-  const blocked = run?.outcome === "SETUP_NEEDED" && answer === undefined;
+  const blocked =
+    run !== undefined && !provesSetup(run) && answer === undefined;
   const completed =
     conversationMessage?.message.status === MessageStatus.Completed;
   // A Couldn't record copy waits for Try again or Stop for now until the CLI settles it.
@@ -265,7 +238,7 @@ function TestSetupCard({
       }
       kindLabel="Test setup"
       data-testid="requirement-test-setup"
-      footer={footer()}
+      footer={startAgentSessions ? footer() : undefined}
     >
       <Stack spacing={1.5} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
         {superseded ? (
@@ -413,6 +386,10 @@ function TestSetupCard({
   );
 }
 
+/** Passed and Failed both prove the setup; otherwise no check ran. */
+const provesSetup = ({ outcome }: RequirementTestSetupRun) =>
+  outcome === "PASSED" || outcome === "FAILED";
+
 const serviceNameOf = (
   payload: RequirementTestSetupPayload,
   serviceId: string | undefined,
@@ -426,6 +403,40 @@ function BlockedRun({
   run: RequirementTestSetupRun;
 }) {
   const where = serviceNameOf(payload, run.testingServiceId);
+  if (run.outcome === "NOT_RUN") {
+    return (
+      <>
+        <Typography variant="subtitle1" fontWeight={600}>
+          I need your help to finish this run{where ? ` in ${where}` : ""}.
+        </Typography>
+        {run.detail && (
+          <Box>
+            <Typography variant="subtitle2" fontWeight={600}>
+              What’s blocking it
+            </Typography>
+            <MarkdownRenderer sx={{ typography: "body2" }}>
+              {run.detail}
+            </MarkdownRenderer>
+          </Box>
+        )}
+        {run.step && (
+          <Box data-testid="requirement-test-setup-step">
+            <Typography variant="subtitle2" fontWeight={600}>
+              Your step
+            </Typography>
+            <MarkdownRenderer sx={{ typography: "body2" }}>
+              {run.step}
+            </MarkdownRenderer>
+          </Box>
+        )}
+        <Typography variant="body2" color="text.secondary">
+          “{run.testName}” has no new result until a check runs. I’ll record the
+          setup once it passes or fails.
+        </Typography>
+      </>
+    );
+  }
+
   return (
     <>
       {payload.lead && (
@@ -524,7 +535,7 @@ function SettledCard({
   const { answer, run, lead, setupGuide, recording } = payload;
   const serviceName = payload.testedService.name;
 
-  if (run && run.outcome !== "SETUP_NEEDED") {
+  if (run && provesSetup(run)) {
     return (
       <>
         <ProvenRun payload={payload} run={run} recording={recording} />
@@ -572,7 +583,13 @@ function SettledCard({
           </Typography>
         );
       case RequirementTestSetupChoice.Skipped:
-        return <Typography variant="body2">Skipped for now.</Typography>;
+        return (
+          <Typography variant="body2">
+            {run
+              ? `Stopped for now. Nothing is recorded as testing ${serviceName}.`
+              : "Skipped for now."}
+          </Typography>
+        );
       default:
         return (
           <Typography variant="body2">

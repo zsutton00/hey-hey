@@ -15,6 +15,7 @@ import {
 } from "@mui/material";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface Props {
   organizationId: string;
@@ -29,6 +30,7 @@ export function ServiceTestingChoice({
   service,
   onChanged,
 }: Props) {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const testing = service.config?.testing;
   const unreadable = service.unreadableConfigEntries?.includes("testing");
@@ -111,7 +113,7 @@ export function ServiceTestingChoice({
         <Typography color="text.secondary">{t(labels.none)}</Typography>
       )}
 
-      {!editing && (
+      {changeContent && !editing && (
         <Stack direction="row" spacing={1}>
           <Button size="small" variant="outlined" onClick={startEditing}>
             {t(testing ? labels.change : labels.set)}

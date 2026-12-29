@@ -31,6 +31,7 @@ import {
   useCreateAgentSession,
 } from "@hey-hey/ui-common/data";
 import { Alert, Box, CircularProgress, Stack } from "@mui/material";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface GoalPrimaryConversationProps {
   organizationId: string;
@@ -95,6 +96,7 @@ export const GoalPrimaryConversation: React.FC<
   goalPmConversationLink,
   scrollPolicy,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const goalDescription = extractDescription(goalTask);
   const goalSnapshot = React.useMemo(
     () => ({
@@ -315,15 +317,15 @@ export const GoalPrimaryConversation: React.FC<
           message={`Ready to get started on your goal, ${goalTask.name}? I can help create tasks, answers questions, and start new conversations. All new conversations will be in the conversation list and you can always return here to start new ones`}
           onSubmit={handleFirstSubmit}
         />
-        {!runtimeSelection && (
+        {startAgentSessions && !runtimeSelection && (
           <Alert severity="info">Loading runtime provider choices.</Alert>
         )}
-        {selector}
+        {startAgentSessions && selector}
       </Stack>
     );
   }
 
-  if (!displayedSelection) {
+  if (!displayedSelection && startAgentSessions) {
     return (
       <Stack spacing={2}>
         <Alert severity="info">Loading runtime provider choices.</Alert>
@@ -334,14 +336,15 @@ export const GoalPrimaryConversation: React.FC<
 
   // History stays readable without a machine; only sending requires one
   // (persistMachineSelection rejects the send until a machine is chosen).
-  const machineRequiredNotice = !machineSelection.selectedMachineId ? (
-    <Stack spacing={2} sx={{ mb: 2 }}>
-      {selector}
-      <Alert severity="info">
-        Select an execution-ready CLI machine to continue this conversation.
-      </Alert>
-    </Stack>
-  ) : null;
+  const machineRequiredNotice =
+    startAgentSessions && !machineSelection.selectedMachineId ? (
+      <Stack spacing={2} sx={{ mb: 2 }}>
+        {selector}
+        <Alert severity="info">
+          Select an execution-ready CLI machine to continue this conversation.
+        </Alert>
+      </Stack>
+    ) : null;
 
   return (
     <>

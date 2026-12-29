@@ -20,6 +20,7 @@ import {
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GoalConversationArchiveDialog } from "./GoalConversationArchiveDialog";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface GoalConversationPickerProps {
   organizationId: string;
@@ -44,6 +45,7 @@ export const GoalConversationPicker: React.FC<GoalConversationPickerProps> = ({
   onConversationSelect,
   onConversationArchived,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const currentUserId = useUserIdentity()?.userId;
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -152,7 +154,9 @@ export const GoalConversationPicker: React.FC<GoalConversationPickerProps> = ({
           {otherConversations.map((conversation) => {
             const isActive = conversation.id === activeOther?.id;
             const canArchive = Boolean(
-              currentUserId && conversation.createdBy === currentUserId,
+              startAgentSessions &&
+              currentUserId &&
+              conversation.createdBy === currentUserId,
             );
             return (
               <ListItem

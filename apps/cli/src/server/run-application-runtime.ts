@@ -9,6 +9,7 @@ import { RunTabs } from '../browser/run-tabs';
 import { BrowserTools } from '../browser/browser-tools';
 import type { PageAnnotations } from '../browser/page-annotations';
 import { BrowserMcpAccess } from '../agents/browser-tools/browser-mcp-access';
+import { SectionAssetStore } from '../agents/platform-mcp-proxy/section-asset-store';
 import { BrowserToolsHttpController } from '../agents/browser-tools/http-mcp';
 import { InputAdmissionOwner } from './input-admission/input-admission-owner';
 import { InputAdmissionLifecycle } from './input-admission/admission-lifecycle';
@@ -260,6 +261,7 @@ export interface RunApplicationRuntimeDependencies {
  */
 export class RunApplicationRuntime {
   public readonly browserMcpAccess: BrowserMcpAccess | undefined;
+  private readonly sectionAssetStore: SectionAssetStore;
   public readonly browserToolsController: BrowserToolsHttpController | undefined;
   private readonly browserAnnotations: PageAnnotations | undefined;
   /** The Run-owned tabs, also opened by the loopback Open browser route. */
@@ -315,6 +317,11 @@ export class RunApplicationRuntime {
       );
     }
     const runLogger = dependencies.logger.child({ component: 'run' });
+    this.sectionAssetStore = new SectionAssetStore(
+      dependencies.dataDir,
+      dependencies.logger.child({ component: 'section-assets' }),
+    );
+    this.sectionAssetStore.subscribe(dependencies.runLifecycleEvents);
     const fetchImpl = dependencies.fetchImpl ?? fetch;
     const machineEffectProofSigner = new MachineEffectProofSigner(dependencies.keyPairStore);
     this.projectModeBundleMaterializer = new ProjectModeBundleMaterializer();
@@ -538,6 +545,7 @@ export class RunApplicationRuntime {
       onCompleteDeps,
       baseSubmissionTools: [...dependencies.agentRuntime.baseSubmissionTools],
       ...(this.browserMcpAccess ? { browserMcpAccess: this.browserMcpAccess } : {}),
+      sectionAssetStore: this.sectionAssetStore,
       ...(this.browserAnnotations ? { browserAnnotations: this.browserAnnotations } : {}),
       ...(this.runTabs ? { browserTabNotices: this.runTabs.notices } : {}),
       proposalStatusReader: createProposalStatusReader(dependencies.apiRuntime.clients),
@@ -727,6 +735,7 @@ export class RunApplicationRuntime {
       () => this.subagentInteractionRuntime.dispose(),
       () => this.inputAdmissionLifecycle.dispose(),
       () => this.runRegistry.dispose(),
+      () => this.sectionAssetStore.dispose(),
       async () => {
         await this.browserMcpAccess?.dispose();
       },

@@ -55,6 +55,7 @@ const record = {
     ],
   },
   commits: [],
+  committed: false,
 } satisfies ProjectChangeRecord;
 
 describe("recorded edit dialog when a read fails", () => {

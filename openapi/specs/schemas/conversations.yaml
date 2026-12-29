@@ -169,7 +169,7 @@ WorkTrackerImportReplyAnswers:
       minLength: 1
     work_tracker_reasoning_effort:
       type: string
-      enum: [none, minimal, low, medium, high, xhigh, max, ultra, default]
+      minLength: 1
     work_tracker_action:
       $ref: "./work-tracker-import.yaml#/WorkTrackerImportAction"
     feature-list:
@@ -3300,6 +3300,8 @@ ConversationStartRunRequestDto:
             all reuse scope from persisted grant state.
         worktree:
           $ref: "#/StartRunWorktree"
+        sourceCard:
+          $ref: "./suggestions.yaml#/StartRunSourceCard"
         initialMessage:
           type: object
           required:
@@ -4968,6 +4970,7 @@ UIElement:
       agent-request-review-file-scope: "#/AgentRequestReviewFileScopeElement"
       agent_question: "#/AgentQuestionElement"
       requirement_test_setup: "#/RequirementTestSetupElement"
+      tests_card: "#/TestsCardElement"
       adr_context_starter: "#/AdrContextStarterElement"
       coding_prompt: "#/CodingPromptElement"
       text: "#/TextElement"
@@ -5072,6 +5075,7 @@ UIElement:
         - $ref: "#/AgentRequestReviewFileScopePayload"
         - $ref: "#/AgentQuestionPayload"
         - $ref: "#/RequirementTestSetupPayload"
+        - $ref: "#/TestsCardPayload"
         - $ref: "#/FileDiffPayload"
         - $ref: "#/PlanGenerationFinalizePayload"
         - $ref: "#/PlanGenerationJourneyReviewPayload"
@@ -5287,6 +5291,14 @@ RequirementTestSetupElement:
       properties:
         payload:
           $ref: "#/RequirementTestSetupPayload"
+
+TestsCardElement:
+  allOf:
+    - $ref: "#/UIElement"
+    - type: object
+      properties:
+        payload:
+          $ref: "#/TestsCardPayload"
 
 AdrContextStarterElement:
   allOf:
@@ -6904,6 +6916,264 @@ RequirementTestSetupService:
     name:
       type: string
 
+TestsCardPayload:
+  type: object
+  description: >
+    The Tests card a coding session shows when its work finishes, taken from the
+    newest REQUIREMENT_TESTS report the session saved. It carries identities
+    only: names, goals, approval state and results are read live, so the card
+    never shows a stale copy. Drafting Tests updates the posted card in place
+    and never posts another: the drafted Tests are reviewed as proposals. A
+    later round of work that saves a new list posts its own copy, and readers
+    show only the newest copy for a `requestId` in full.
+  required:
+    [
+      requestId,
+      sessionId,
+      agentType,
+      taskId,
+      reportId,
+      outcome,
+      testsAdded,
+      testsUpdated,
+      requirementsWithoutTests,
+      unreadableFeatureIds,
+    ]
+  properties:
+    requestId:
+      type: string
+      description: >
+        Stable for the session's card. Submit answers it through the controller
+        question answer path with one answer: a TestsCardAddTestsAnswer when any
+        Test was asked for, otherwise a TestsCardNotWantedAnswer when any lasting
+        choice was saved, otherwise a TestsCardNotNowAnswer. Each can also name
+        the items put off with Not now.
+    sessionId:
+      type: string
+    agentType:
+      type: string
+      enum: [claude, codex, opencode, antigravity]
+    taskId:
+      type: string
+      format: uuid
+      description: The task the session works on; the walkthrough checks it.
+    reportId:
+      type: string
+      format: uuid
+      description: The REQUIREMENT_TESTS report this copy shows.
+    outcome:
+      $ref: "./reports.yaml#/RequirementTestsOutcome"
+    testsAdded:
+      type: array
+      items:
+        $ref: "./reports.yaml#/RequirementTestsAddedTest"
+    testsUpdated:
+      type: array
+      items:
+        $ref: "./reports.yaml#/RequirementTestsUpdatedTest"
+    requirementsWithTests:
+      type: array
+      description: Absent on cards posted before coverage was recorded.
+      items:
+        $ref: "./reports.yaml#/RequirementTestsCoveredRequirement"
+    requirementsWithoutTests:
+      type: array
+      items:
+        $ref: "./reports.yaml#/RequirementTestsUncoveredRequirement"
+    mockupsWithTests:
+      type: array
+      description: Absent on cards posted before Mockups were listed.
+      items:
+        $ref: "./reports.yaml#/RequirementTestsCoveredMockup"
+    mockupsWithoutTests:
+      type: array
+      description: Absent on cards posted before Mockups were listed.
+      items:
+        $ref: "./reports.yaml#/RequirementTestsUncoveredMockup"
+    notNowRequirements:
+      type: array
+      description: >
+        Requirements the person answered Not now on this card. They stay
+        untested, and nothing is saved on them. A card for later work starts
+        with none, so it offers them again. Absent when there are none.
+      items:
+        $ref: "#/TestsCardRequirementRef"
+    notNowMockups:
+      type: array
+      description: >
+        Mockups the person answered Not now on this card, kept the same way as
+        `notNowRequirements`.
+      items:
+        $ref: "#/TestsCardMockupRef"
+    unreadableFeatureIds:
+      type: array
+      items:
+        type: string
+        format: uuid
+    failuresSentBack:
+      type: array
+      deprecated: true
+      description: >
+        Legacy. Cards posted earlier may carry failed Test results sent back to
+        the session. Nothing writes this any more and the card ignores it.
+      items:
+        $ref: "#/TestsCardFailureSentBack"
+
+TestsCardRequirementRef:
+  type: object
+  required: [featureId, requirementId]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    requirementId:
+      type: string
+      format: uuid
+
+TestsCardMockupRef:
+  type: object
+  required: [featureId, mockupId]
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature the Mockup shows.
+    mockupId:
+      type: string
+      format: uuid
+
+TestsCardAddTestsAnswer:
+  type: object
+  additionalProperties: false
+  description: >
+    The Tests card's Submit: draft Tests for every requirement and Mockup the
+    person chose, in one turn. Question answers are string to string, so each
+    list is one comma-separated string. At least one item is named.
+  required: [action]
+  properties:
+    action:
+      type: string
+      enum: [add_tests]
+    requirements:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 requirements, each `<featureId>:<requirementId>`, separated by
+        commas.
+    mockups:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 Mockups, each `<featureId>:<mockupId>`, separated by commas.
+    notNowRequirements:
+      type: string
+      minLength: 1
+      description: >
+        Requirements put off with Not now in the same Submit, in the same format
+        as `requirements`. No Test is drafted for them.
+    notNowMockups:
+      type: string
+      minLength: 1
+      description: >
+        Mockups put off with Not now in the same Submit, in the same format as
+        `mockups`. No Test is drafted for them.
+    guidance:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      description: What the person wants from the drafted Tests, in their words.
+
+TestsCardNotWantedAnswer:
+  type: object
+  additionalProperties: false
+  description: >
+    The Tests card's Submit when no Test was asked for and at least one Don't
+    offer again was saved: one turn that acknowledges the choices and drafts
+    nothing. The card has already saved the lasting choices as the person's own
+    updates. At least one item with a lasting choice is named.
+  required: [action]
+  properties:
+    action:
+      type: string
+      enum: [not_wanted]
+    requirements:
+      type: string
+      minLength: 1
+      description: >
+        The requirements whose choice was saved, each
+        `<featureId>:<requirementId>`, separated by commas.
+    mockups:
+      type: string
+      minLength: 1
+      description: >
+        The Mockups whose choice was saved, each `<featureId>:<mockupId>`,
+        separated by commas.
+    notNowRequirements:
+      type: string
+      minLength: 1
+      description: >
+        Requirements put off with Not now in the same Submit, in the same format
+        as `requirements`. No Test is drafted for them.
+    notNowMockups:
+      type: string
+      minLength: 1
+      description: >
+        Mockups put off with Not now in the same Submit, in the same format as
+        `mockups`. No Test is drafted for them.
+    guidance:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      description: What the person wrote as guidance, in their words.
+
+TestsCardNotNowAnswer:
+  type: object
+  additionalProperties: false
+  description: >
+    The Tests card's Submit when Not now is the only choice to report: one turn
+    that acknowledges it and drafts nothing. Nothing is saved on the items, and
+    the card for later work that delivers them offers them again. At least one
+    item is named.
+  required: [action]
+  properties:
+    action:
+      type: string
+      enum: [not_now]
+    notNowRequirements:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 requirements, each `<featureId>:<requirementId>`, separated by
+        commas.
+    notNowMockups:
+      type: string
+      minLength: 1
+      description: >
+        One to 100 Mockups, each `<featureId>:<mockupId>`, separated by commas.
+    guidance:
+      type: string
+      minLength: 1
+      maxLength: 4000
+      description: What the person wrote as guidance, in their words.
+
+TestsCardFailureSentBack:
+  type: object
+  required: [testId, testReportId, state]
+  properties:
+    testId:
+      type: string
+      format: uuid
+    testReportId:
+      type: string
+      format: uuid
+      description: The failed TEST_REPORT result that was sent back.
+    state:
+      type: string
+      enum: [BEING_FIXED, READY_TO_CHECK_AGAIN]
+      description: >
+        READY_TO_CHECK_AGAIN once a turn of this session finished work on the
+        failure.
+
 RequirementTestSetupPayload:
   type: object
   required:
@@ -6971,12 +7241,15 @@ RequirementTestSetupRun:
   type: object
   description: >
     The latest run of a Test with the setup chosen on the card. Passed and Failed
-    both prove the setup. Setup needed means the run could not start.
+    both prove the setup. Not run means something stopped the run before a check
+    ran, so the Test has no new result and the person has a step to take. Setup
+    needed means the Service has no working test setup; cards saved before Not
+    run existed also use it for other blockers.
   required: [outcome, testName]
   properties:
     outcome:
       type: string
-      enum: [PASSED, FAILED, SETUP_NEEDED]
+      enum: [PASSED, FAILED, SETUP_NEEDED, NOT_RUN]
     testName:
       type: string
     testingServiceId:
@@ -6988,6 +7261,9 @@ RequirementTestSetupRun:
     detail:
       type: string
       description: The failed check, or what blocks the run.
+    step:
+      type: string
+      description: For NOT_RUN, the exact step or command the person can take.
 
 RequirementTestSetupGuide:
   type: object
@@ -7893,16 +8169,7 @@ CodingPlanReviewAnswerPayload:
           description: Provider model selected for the implementation run.
         reasoningEffort:
           type: string
-          enum:
-            - none
-            - minimal
-            - low
-            - medium
-            - high
-            - xhigh
-            - max
-            - ultra
-            - default
+          minLength: 1
           description: Reasoning-effort level selected for the implementation run.
         fastMode:
           type: boolean
@@ -9187,6 +9454,24 @@ CommitOutcomeMarker:
       description: Present on `completed`. Change records and files the agent left uncommitted, each with a reason.
       items:
         $ref: "#/CommitLeftUncommittedItem"
+    refusedCommands:
+      type: array
+      description: >-
+        Commands the machine refused during the request, with its reason, in the order they were refused. Present on
+        `completed` and `failed` notices written after refusals were recorded; absent on older notices.
+      items:
+        $ref: "#/CommitRefusedCommand"
+
+CommitRefusedCommand:
+  type: object
+  additionalProperties: false
+  required: [command, reason]
+  description: One command the machine refused the commit agent, with the machine's reason.
+  properties:
+    command:
+      type: string
+    reason:
+      type: string
 
 CommitLeftUncommittedItem:
   type: object
@@ -9200,6 +9485,11 @@ CommitLeftUncommittedItem:
     implementReportId:
       type: string
       format: uuid
+    title:
+      type: string
+      description: >-
+        For a record, the title the Changes page shows for it. Set when the request is read; absent when the title
+        could not be read and on notices stored by the agent.
     path:
       type: string
       minLength: 1

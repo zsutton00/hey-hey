@@ -9,6 +9,7 @@ import {
 import { EntityType } from "@hey-hey/contracts/api";
 import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
 import React, { useCallback, useMemo, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface DiscussFeatureTreeActionCapsuleProps {
   organizationId?: string;
@@ -18,6 +19,7 @@ interface DiscussFeatureTreeActionCapsuleProps {
 export const DiscussFeatureTreeActionCapsule: React.FC<
   DiscussFeatureTreeActionCapsuleProps
 > = ({ organizationId, projectId }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [discussOpen, setDiscussOpen] = useState(false);
   const [isLaunchErrorDismissed, setIsLaunchErrorDismissed] = useState(false);
 
@@ -78,6 +80,10 @@ export const DiscussFeatureTreeActionCapsule: React.FC<
     },
     [launcher, modeLauncher, projectId],
   );
+
+  if (!startAgentSessions) {
+    return null;
+  }
 
   return (
     <>

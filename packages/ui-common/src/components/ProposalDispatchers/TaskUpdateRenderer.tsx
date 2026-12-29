@@ -22,7 +22,7 @@ import {
 } from "@mui/material";
 import React, { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { ProposalAction } from "../../api";
+import { ProposalAction, ProposalStatus } from "../../api";
 import type {
   ProposalResponseDto,
   TaskResponseDto,
@@ -61,6 +61,12 @@ import {
   adaptFeatureRequirementsSection,
   isCanonicalFeatureRequirementsDefinition,
 } from "../../utils/featureRequirementsSection";
+import {
+  TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
+  sameCheckedItems,
+} from "../../utils/testItem";
+import { TestRequirementCitationsComparison } from "../shared/TestRequirementCitationsComparison";
+import { TestRequirementCitationsSection } from "../shared/TestRequirementCitationsSection";
 import { HtmlCssSectionRenderer } from "../shared/HtmlCssSectionRenderer";
 import { StructuredMockupSectionRenderer } from "../shared/StructuredMockupSectionRenderer";
 import {
@@ -309,7 +315,9 @@ export const TaskUpdateRenderer: React.FC<{
           excludedSectionKeys: [
             ...workItemTypeDefinition.sections
               .filter(
-                (section) => section.schemaRef === EVAL_CASE_INPUTS_SCHEMA_REF,
+                (section) =>
+                  section.schemaRef === EVAL_CASE_INPUTS_SCHEMA_REF ||
+                  section.schemaRef === TEST_REQUIREMENT_CITATIONS_SCHEMA_REF,
               )
               .map((section) => section.key),
             ...(structuredRequirementsChange ? ["requirements"] : []),
@@ -370,11 +378,42 @@ export const TaskUpdateRenderer: React.FC<{
       }).filter(({ kind }) => isVisualSectionKind(kind)),
     [existing.sections, proposal.updates.sections, workItemTypeDefinition],
   );
-  const inputSections = resolveProposalWorkItemSections({
+  const showApplied = isApplied && showFinalContent;
+  const updatedSections = resolveProposalWorkItemSections({
     definition: workItemTypeDefinition,
     proposedSections: proposal.updates.sections,
     existingSections: existing.sections,
-  }).filter(
+  });
+  // A pending edit that only re-took the stored snapshots changes nothing to review.
+  const checkedItemsSections = updatedSections.filter(
+    (section) =>
+      section.definition.schemaRef === TEST_REQUIREMENT_CITATIONS_SCHEMA_REF &&
+      (showApplied ||
+        !sameCheckedItems(section.existingValue, section.proposedValue)),
+  );
+  const checkedItems = checkedItemsSections.map((section) => (
+    <Stack key={section.key} spacing={1} data-section-key={section.key}>
+      <Typography variant="caption" color="text.secondary">
+        {section.label}
+      </Typography>
+      {showApplied ? (
+        <TestRequirementCitationsSection
+          content={section.proposedValue}
+          organizationId={proposal.organizationId}
+          projectId={proposal.projectId}
+          mentionConfig={modeMentionConfig}
+        />
+      ) : (
+        <TestRequirementCitationsComparison
+          before={section.existingValue}
+          after={section.proposedValue}
+          labels={{ before: "Before", after: "After" }}
+          mentionConfig={modeMentionConfig}
+        />
+      )}
+    </Stack>
+  ));
+  const inputSections = updatedSections.filter(
     (section) => section.definition.schemaRef === EVAL_CASE_INPUTS_SCHEMA_REF,
   );
   const inputs = (
@@ -384,7 +423,7 @@ export const TaskUpdateRenderer: React.FC<{
           <Typography variant="caption" color="text.secondary">
             {section.label}
           </Typography>
-          {isApplied && showFinalContent ? (
+          {showApplied ? (
             <EvalCaseInputsSection
               content={section.proposedValue}
               mentionConfig={modeMentionConfig}
@@ -628,6 +667,7 @@ export const TaskUpdateRenderer: React.FC<{
               <Stack spacing={1.5}>
                 {notice}
                 {inputs}
+                {checkedItems}
                 {proposedServiceIds !== undefined && servicesQuery.isLoading ? (
                   <Box
                     sx={{
@@ -858,10 +898,22 @@ export const TaskUpdateRenderer: React.FC<{
           </Collapse>
           {footer && !overrides?.hideStateIndicator ? (
             modeComparisonUnavailable ? (
-              <Alert severity="error">
-                Approval is unavailable until the complete comparison can be
-                shown.
-              </Alert>
+              <Stack spacing={1} alignItems="flex-start">
+                <Alert severity="error">
+                  Approval is unavailable until the complete comparison can be
+                  shown.
+                </Alert>
+                {proposal.status === ProposalStatus.Draft ? (
+                  <ProposalStateIndicator
+                    status={status}
+                    action={ProposalAction.Update}
+                    canApprove={false}
+                    onApply={onApply}
+                    onReject={onReject}
+                    disabled={disabled}
+                  />
+                ) : null}
+              </Stack>
             ) : (
               footer
             )
@@ -873,7 +925,8 @@ export const TaskUpdateRenderer: React.FC<{
                   action={ProposalAction.Update}
                   onApply={onApply}
                   onReject={onReject}
-                  disabled={disabled || modeComparisonUnavailable}
+                  disabled={disabled}
+                  approveDisabled={modeComparisonUnavailable}
                   approvalProgress={approvalProgress}
                 />
               </Box>

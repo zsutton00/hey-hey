@@ -6,6 +6,7 @@ import type {
   WorkItemChangeSetValidationRequest,
   ProposalReconciliationBasis,
 } from '@hey-hey/contracts/api/models';
+import { storedImageContent } from '../tasks/image-section-content.validator';
 
 /** Full target content keyed by stable existing or change-set-local identity. */
 export function projectReconciliationChangeSet(
@@ -73,7 +74,7 @@ export function projectReconciliationChangeSet(
       else
         sections[sectionKey] = cloneDeep(
           operation.op === 'section.replace'
-            ? operation.content
+            ? storedImageContent(operation.content)
             : {
                 schemaVersion: 'work-item-graph-layout.v1',
                 nodes: operation.entries.map((entry) => ({
@@ -150,7 +151,7 @@ export function projectReconciliationContent(
     for (const section of updates.sections) {
       if (section.content !== undefined) {
         Object.defineProperty(sections, section.key, {
-          value: cloneDeep(section.content),
+          value: cloneDeep(storedImageContent(section.content)),
           enumerable: true,
           configurable: true,
           writable: true,

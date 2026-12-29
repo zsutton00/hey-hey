@@ -47,6 +47,7 @@ import {
   reconciliationFieldLabel,
   type ReconciliationPresentation,
 } from "./reconciliationPresentation";
+import { useProjectAccess } from "../ProjectAccess";
 
 const choiceButtonSx = {
   border: "2px solid var(--card-main)",
@@ -134,6 +135,10 @@ function CleanMergeNotice({
                       </Typography>
                       <ReconciliationFieldComparison
                         {...{ path, before, after, presentation }}
+                        mentionConfig={{
+                          organizationId: proposal.organizationId,
+                          projectId: proposal.projectId,
+                        }}
                         labels={{
                           before: "Before approval",
                           after: "After approval",
@@ -186,6 +191,11 @@ export function ProposalReconciliationReview(props: {
   inlineBody?: boolean;
   grouped?: boolean;
   onApply: (request: ProposalApprovalRequest) => void;
+  /**
+   * The surface's Reject, shown wherever the conflict review or the editor
+   * stands in for the children that normally carry it.
+   */
+  rejectControl: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [decidedWhenShown] = useState(() =>
@@ -203,12 +213,14 @@ function PendingProposalReconciliationReview({
   grouped = false,
   inlineBody = false,
   onApply,
+  rejectControl,
   children,
 }: {
   proposal: ProposalResponseDto;
   inlineBody?: boolean;
   grouped?: boolean;
   onApply: (request: ProposalApprovalRequest) => void;
+  rejectControl: React.ReactNode;
   children: React.ReactNode;
 }) {
   const paths = usePathService();
@@ -285,9 +297,13 @@ function PendingProposalReconciliationReview({
       unsubscribe();
     };
   }, [decided, refresh, proposal.id, proposal.updatedAt]);
+  const { takePartInApproval } = useProjectAccess();
+  // A proposal rejected from its conflict has nothing left to resolve.
+  const rejected = proposal.status === ProposalStatus.Rejected;
   const requiresReconciliation =
-    state?.status === "RECONCILIATION_REQUIRED" ||
-    state?.status === "AGENT_FIX_REQUIRED";
+    !rejected &&
+    (state?.status === "RECONCILIATION_REQUIRED" ||
+      state?.status === "AGENT_FIX_REQUIRED");
   const staged =
     !grouped &&
     !state?.alreadyMatches &&
@@ -397,8 +413,9 @@ function PendingProposalReconciliationReview({
         }}
       >
         <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
-          {manualState ? (
+          {manualState && !rejected ? (
             <ManualReconciliationEditor
+              rejectControl={rejectControl}
               proposal={proposal}
               state={manualState}
               busy={busy}
@@ -468,7 +485,7 @@ function PendingProposalReconciliationReview({
                   The current content already matches this proposal.
                 </Alert>
               ) : null}
-              {requiresReconciliation ? (
+              {requiresReconciliation && takePartInApproval ? (
                 <ConversationCard
                   tone={{ role: "needsAnswer" }}
                   icon={<HelpOutlineOutlined fontSize="small" />}
@@ -478,7 +495,12 @@ function PendingProposalReconciliationReview({
                   data-testid="proposal-reconciliation-choices"
                   footer={{
                     content: (
-                      <Stack direction="row" spacing={1} flexWrap="wrap">
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        flexWrap="wrap"
+                        useFlexGap
+                      >
                         {grouped ? (
                           <Button
                             variant="contained"
@@ -513,6 +535,7 @@ function PendingProposalReconciliationReview({
                         >
                           Work with agent
                         </Button>
+                        {rejectControl}
                       </Stack>
                     ),
                   }}

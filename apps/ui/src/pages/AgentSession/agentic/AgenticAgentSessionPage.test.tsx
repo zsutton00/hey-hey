@@ -80,7 +80,7 @@ vi.mock("@hey-hey/ui-common/components", () => ({
     loading || !fetched ? <div>Loading required data...</div> : <>{children}</>,
   LocalRuntimeUnavailableAlert: () => <div />,
   ValidationSession: () => <div />,
-  useValidationLauncher: () => ({ launch: vi.fn() }),
+  StartValidationDialog: () => null,
 }));
 
 vi.mock("@hey-hey/ui-common/context", () => ({
@@ -224,6 +224,7 @@ vi.mock("./useAgenticAgentSessionPageState", () => ({
     sessionModel: null,
     sessionReasoningEffort: null,
     sessionMachineId: null,
+    sourceProposalId: "proposal-1",
     pendingInitialPromptDraft: "  unchanged prompt\n",
     pendingInitialPromptAttachments: [
       {
@@ -376,13 +377,14 @@ describe("AgenticAgentSessionPage", () => {
     expect(screen.getByTestId("conversation-content")).toBeInTheDocument();
   });
 
-  it("passes the transient starting-message attachments and acceptance callback into the active coding surface", () => {
+  it("passes the source proposal, transient starting-message attachments and acceptance callback into the active coding surface", () => {
     pageStateModeMock.mode = "active";
     pageStateModeMock.provider = "CODEX";
     pageStateModeMock.serviceId = "service-1";
     render(<AgenticAgentSessionPage routeFamily="task" />);
     expect(codingSessionPropsMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
+        sourceProposalId: "proposal-1",
         initialPromptDraft: "  unchanged prompt\n",
         initialPromptAttachments: [
           {

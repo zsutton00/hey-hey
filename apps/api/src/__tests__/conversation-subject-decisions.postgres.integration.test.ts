@@ -3,11 +3,18 @@ import { InitiationType } from '@prisma/client';
 import type { DomainEventPublisher } from '../core/events/domain-event-publisher';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConversationService } from '../services/conversation.service';
-import { SuggestionDecisionService } from '../services/suggestion-decision.service';
+import {
+  publishProposalStartInTx,
+  SuggestionDecisionService,
+  withdrawProposalStartInTx,
+} from '../services/suggestion-decision.service';
 import type {
+  AgentSessionId,
   ConversationId,
   MessageId,
   OrganizationId,
+  ProjectId,
+  ProposalId,
   UserId,
 } from '../types';
 import { ConversationValidation } from '../validation/conversation.validation';
@@ -178,5 +185,143 @@ describe('Conversation decisions about a subject', () => {
     const loaded = await load();
 
     expect(loaded?.suggestionDecisions).toEqual([]);
+  });
+
+  describe.each([
+    {
+      kind: 'TEST_PROPOSAL_RUN',
+      type: 'test_proposal_run',
+      refusal: 'TEST_PROPOSAL_RUN_DECISION_RESERVED',
+    },
+    {
+      kind: 'PROPOSAL_SESSION',
+      type: 'proposal_session',
+      refusal: 'PROPOSAL_SESSION_DECISION_RESERVED',
+    },
+  ] as const)('what is started from a proposal ($kind)', (started) => {
+    let projectId: ProjectId;
+
+    beforeEach(async () => {
+      const conversation = await prisma.db.conversation.findUniqueOrThrow({
+        where: { id: conversationId },
+      });
+      projectId = conversation.projectId as ProjectId;
+    });
+
+    const start = (proposalId: string, agentSessionId: string) =>
+      prisma.db.$transaction((tx) =>
+        decisions.recordStartedSessionInTx(tx, {
+          organizationId,
+          decidedBy: userId,
+          agentSessionId: agentSessionId as AgentSessionId,
+          card: {
+            kind: started.kind,
+            proposalId: proposalId as ProposalId,
+          },
+        }),
+      );
+
+    const accept = (agentSessionId: string) =>
+      prisma.db.$transaction((tx) =>
+        publishProposalStartInTx(tx, organizationId, agentSessionId),
+      );
+
+    const failStart = (agentSessionId: string) =>
+      prisma.db.$transaction((tx) =>
+        withdrawProposalStartInTx(tx, organizationId, agentSessionId),
+      );
+
+    const startedSession = async (proposalId: string) => {
+      const { metadata } = await decisions.getDecision(
+        organizationId,
+        started.type,
+        proposalId,
+      );
+      return metadata?.kind === started.kind ? metadata.agentSessionId : null;
+    };
+
+    it('is read by the proposal once accepted, and a later failed start keeps it', async () => {
+      const [first, second] = [randomUUID(), randomUUID()];
+      const [firstRun, secondRun] = [randomUUID(), randomUUID()];
+
+      await start(first, firstRun);
+      await start(second, secondRun);
+      expect(await startedSession(first)).toBeNull();
+
+      await accept(firstRun);
+      await failStart(secondRun);
+      expect(await startedSession(first)).toBe(firstRun);
+      expect(await startedSession(second)).toBeNull();
+
+      // Another session is started from the same proposal and refused.
+      const refusedRun = randomUUID();
+      await start(first, refusedRun);
+      await failStart(refusedRun);
+      expect(await startedSession(first)).toBe(firstRun);
+
+      // The launched session is started again and that start is refused.
+      await start(first, firstRun);
+      await failStart(firstRun);
+      expect(await startedSession(first)).toBe(firstRun);
+
+      // A later accepted start replaces the link.
+      const latestRun = randomUUID();
+      await start(first, latestRun);
+      await accept(latestRun);
+      expect(await startedSession(first)).toBe(latestRun);
+    });
+
+    it('cannot be created or overwritten by recording a decision directly', async () => {
+      const [launched, unstarted] = [randomUUID(), randomUUID()];
+      const launchedRun = randomUUID();
+      const record = (proposalId: string) =>
+        decisions.recordDecision({
+          organizationId,
+          type: started.type,
+          suggestionId: proposalId,
+          accepted: true,
+          decidedBy: userId,
+          metadata: {
+            kind: started.kind,
+            agentSessionId: randomUUID(),
+          },
+        });
+      await start(launched, launchedRun);
+      await accept(launchedRun);
+
+      const refusal = {
+        response: { code: started.refusal },
+      };
+      await expect(record(launched)).rejects.toMatchObject(refusal);
+      await expect(record(unstarted)).rejects.toMatchObject(refusal);
+
+      expect(await startedSession(launched)).toBe(launchedRun);
+      expect(await startedSession(unstarted)).toBeNull();
+    });
+
+    it('accepts only a proposal of the same project', async () => {
+      const { id } = await prisma.db.proposal.create({
+        data: {
+          organizationId,
+          projectId,
+          action: 'CREATE',
+          targetEntityId: randomUUID(),
+          targetEntityType: 'TASK',
+          updates: { type: 'TEST', name: 'Sign in' },
+          requestorId: userId,
+        },
+      });
+
+      expect(
+        await decisions.isProposalInProject(organizationId, projectId, id),
+      ).toBe(true);
+      expect(
+        await decisions.isProposalInProject(
+          organizationId,
+          randomUUID() as ProjectId,
+          id,
+        ),
+      ).toBe(false);
+    });
   });
 });

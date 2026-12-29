@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import type { Request } from 'express';
 import { extractBrowserSessionRequestMetadata } from '../auth/browser-session-request-metadata';
 import {
@@ -25,6 +26,7 @@ const PUBLIC_SUBMISSION_LIMIT = 5;
 const PUBLIC_SUBMISSION_TTL_MS = 60 * 60 * 1000;
 
 @ApiTags('Private Beta Access')
+@NotProjectChange('accountAction')
 @Controller('api/v1')
 export class PrivateBetaAccessController {
   private readonly logger = new Logger(PrivateBetaAccessController.name);

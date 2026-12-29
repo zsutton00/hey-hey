@@ -63,6 +63,7 @@ import { supportsFastMode } from "./capabilityCatalog";
 import { resolveAgentBridgeRecoveryState } from "./agentBridgeRecoveryState";
 import { AgentBridgeRecoveryNotice } from "./AgentBridgeRecoveryNotice";
 import type { PlanGenerationLaunchSettings } from "./usePlanGenerationDraft";
+import { useProjectAccess } from "../ProjectAccess";
 
 // Stable memory key for the plan gate's controlled runtime selection.
 const PLAN_GENERATION_SURFACE_ID = "plan-generation";
@@ -128,6 +129,7 @@ const PlanFromDesignDocActive: React.FC<PlanFromDesignDocActiveProps> = ({
   onGenerationReset,
   launchSettings,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const conversationId = agentSession.conversationId ?? conversation.id;
   const [persistedSession, setPersistedSession] =
     useState<AgentSessionDto>(agentSession);
@@ -555,7 +557,7 @@ const PlanFromDesignDocActive: React.FC<PlanFromDesignDocActiveProps> = ({
   }, [isBridgeSelected]);
 
   const restartControls =
-    isRunActive && lifecycle.runId ? (
+    startAgentSessions && isRunActive && lifecycle.runId ? (
       <>
         <Stack direction="row" justifyContent="flex-end">
           <Button
@@ -602,7 +604,11 @@ const PlanFromDesignDocActive: React.FC<PlanFromDesignDocActiveProps> = ({
         <SessionErrorAlert
           error={lifecycle.error}
           errorCode={lifecycle.errorCode}
-          onRetry={isBridgeSelected ? handleStartGenerating : undefined}
+          onRetry={
+            startAgentSessions && isBridgeSelected
+              ? handleStartGenerating
+              : undefined
+          }
         />
         <AgentBridgeRecoveryNotice state={recoveryState} />
         <LocalRuntimeUnavailableAlert error={lifecycle.error} />

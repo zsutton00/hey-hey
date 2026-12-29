@@ -204,9 +204,19 @@ export async function stampTestCheckedItems(params: {
   return { citations };
 }
 
+/**
+ * Fingerprint of the wording a script is written from. Assumptions count
+ * because a script sets them up; the goal does not, because it changes nothing
+ * a script does. A Test without assumptions keeps the fingerprint it had before
+ * assumptions existed, so its script stays current.
+ */
 export function testWordingFingerprint(
   steps: string,
   expectedOutcome: string,
+  assumptions: string,
 ): string {
-  return fingerprintCheckedContent(JSON.stringify([steps, expectedOutcome]));
+  const wording = assumptions.trim()
+    ? [steps, expectedOutcome, assumptions]
+    : [steps, expectedOutcome];
+  return fingerprintCheckedContent(JSON.stringify(wording));
 }

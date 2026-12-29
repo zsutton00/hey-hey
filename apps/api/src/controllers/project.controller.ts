@@ -1,4 +1,9 @@
 import {
+  NotProjectChange,
+  ProjectChange,
+  fromParam,
+} from '../auth/project-operation';
+import {
   ProjectAccessGuard,
   ProjectResourceId,
 } from '../auth/guards/project-access.guard';
@@ -43,11 +48,13 @@ import {
 } from '../services/llm/mock-llm-routing';
 
 @ProjectResourceId('project')
+@ProjectChange({ in: [fromParam('project', 'id')] })
 @Controller(`api/v1/${PROJECT_CONTROLLER_PATH}`)
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 export class ProjectController {
   constructor(private readonly projectService: ProjectService) {}
 
+  @NotProjectChange('organizationAction')
   @Post()
   async create(
     @Body() createProjectDto: CreateProjectDto,

@@ -1,3 +1,4 @@
+import { ProjectChange, fromBody } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import {
@@ -82,6 +83,10 @@ class CodingPromptResearchExecutionStartedDto {
 }
 
 @ApiTags('CodingPrompts')
+@ProjectChange({
+  capability: 'runAgentSessions',
+  in: [fromBody('task', 'taskId'), fromBody('designDoc', 'designDocId')],
+})
 @Controller('api/v1/organizations/:organizationId/coding-prompts')
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
 export class CodingPromptController {

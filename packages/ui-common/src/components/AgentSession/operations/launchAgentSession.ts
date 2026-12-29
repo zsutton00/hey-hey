@@ -2,17 +2,16 @@ import type {
   AgentSessionConfig,
   AgentSessionDto,
   ConversationStartRunRequestDtoProviderEnum,
+  StartRunSourceCard,
+  TestProposalSourceCard,
+  ProposalSessionSourceCard,
   CreateAgentSessionConversationDto,
   CreateAgentSessionConversationResponseDto,
   CreateAgentSessionDto,
   RunCreatePayload,
   RunContextMetadata,
 } from "../../../api";
-import {
-  AgentSessionType,
-  MessageType,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
-} from "../../../api";
+import { AgentSessionType, MessageType } from "../../../api";
 import type {
   AgentOperationResult,
   AgentSessionInteractionAccess,
@@ -32,6 +31,12 @@ import type {
   UpdateAgentSessionRecordInput,
   UpdateAgentSessionRecordResult,
 } from "../runtime/coding/update-agent-session-record";
+
+/** A source card shown in one conversation, which refreshes once it starts. */
+export type ConversationSourceCard = Exclude<
+  StartRunSourceCard,
+  TestProposalSourceCard | ProposalSessionSourceCard
+>;
 
 /**
  * What a screen declares once about the agent session it launches. The
@@ -53,7 +58,7 @@ export interface AgentSessionLaunchBinding {
   runtime: {
     provider: ConversationStartRunRequestDtoProviderEnum;
     model: string;
-    reasoningEffort?: ConversationStartRunRequestDtoReasoningEffortEnum;
+    reasoningEffort?: string;
     fastMode?: boolean;
     /** Typed, versioned configuration persisted on the session and sent with the start. */
     config: AgentSessionConfig;
@@ -63,6 +68,8 @@ export interface AgentSessionLaunchBinding {
    * places in `runtime.config`.
    */
   places?: LaunchPlaces;
+  /** The card this session is started from; the platform records it there. */
+  sourceCard?: StartRunSourceCard;
   conversation:
     | { kind: "new"; body: CreateAgentSessionConversationDto }
     | { kind: "existingWorkflow"; conversationId: string; workflowId: string };
@@ -85,6 +92,8 @@ export interface AgentSessionLaunchBinding {
 export interface AgentSessionLaunchRequest {
   machineId: string;
   prompt: string;
+  /** A session that was created but never started; the launch continues it. */
+  session?: AgentSessionDto;
 }
 
 /**
@@ -103,12 +112,14 @@ export interface AgentSessionLaunchAttempt {
   inFlight: Promise<AgentSessionLaunchResult> | null;
 }
 
-export const newAgentSessionLaunchAttempt = (): AgentSessionLaunchAttempt => ({
+export const newAgentSessionLaunchAttempt = (
+  session: AgentSessionDto | null = null,
+): AgentSessionLaunchAttempt => ({
   operationId: crypto.randomUUID(),
-  session: null,
-  conversationId: null,
-  boundMachineId: null,
-  savedConfig: null,
+  session,
+  conversationId: session?.conversationId ?? null,
+  boundMachineId: session?.machineId ?? null,
+  savedConfig: session?.config ?? null,
   outcome: null,
   inFlight: null,
 });
@@ -152,7 +163,12 @@ export interface AgentSessionLaunchDependencies {
   bindMachine(
     input: Pick<
       UpdateAgentSessionRecordInput,
-      "organizationId" | "projectId" | "agentSessionId" | "machineId" | "config"
+      | "organizationId"
+      | "projectId"
+      | "agentSessionId"
+      | "machineId"
+      | "provider"
+      | "config"
     >,
   ): Promise<UpdateAgentSessionRecordResult>;
   /** The platform's current record of a session this launch created. */
@@ -218,6 +234,7 @@ const buildIntent = (
     ...(places?.servicePlaceChoices?.length
       ? { servicePlaceChoices: places.servicePlaceChoices }
       : {}),
+    ...(binding.sourceCard ? { sourceCard: binding.sourceCard } : {}),
     contextMetadata: buildContextMetadata(binding, session.id),
   };
 };
@@ -319,10 +336,16 @@ const bindMachine = async (
   session: AgentSessionDto,
   machineId: string,
 ): Promise<Prepared<AgentSessionDto>> => {
-  const { config } = binding.runtime;
+  const { config, provider } = binding.runtime;
   // A retry may carry different configuration than the session was saved with.
   const configChanged = !isEqual(attempt.savedConfig, config);
-  if (attempt.boundMachineId === machineId && !configChanged) {
+  // A continued session may have been created before anyone chose a provider.
+  const providerMissing = !session.provider;
+  if (
+    attempt.boundMachineId === machineId &&
+    !configChanged &&
+    !providerMissing
+  ) {
     return { ok: true, value: session };
   }
   const bound = await deps.bindMachine({
@@ -330,6 +353,7 @@ const bindMachine = async (
     projectId: binding.projectId,
     agentSessionId: session.id,
     machineId,
+    ...(providerMissing ? { provider } : {}),
     ...(configChanged ? { config } : {}),
   });
   if (!bound.ok) {

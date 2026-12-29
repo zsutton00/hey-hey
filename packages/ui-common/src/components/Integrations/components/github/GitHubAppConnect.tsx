@@ -4,6 +4,7 @@ import GitHubIcon from "@mui/icons-material/GitHub";
 import { useTranslation } from "react-i18next";
 import { KEYS } from "../../../../i18n/keys";
 import { useStartGitHubAppSetup } from "./useStartGitHubAppSetup";
+import { useProjectAccess } from "../../../ProjectAccess";
 
 interface GitHubAppConnectProps {
   organizationId: string;
@@ -17,12 +18,17 @@ export const GitHubAppConnect: React.FC<GitHubAppConnectProps> = ({
   projectId,
   integrationId,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const { start, isStarting, error } = useStartGitHubAppSetup(
     organizationId,
     projectId,
     integrationId,
   );
+
+  if (!changeContent) {
+    return null;
+  }
 
   return (
     <Box>

@@ -62,6 +62,7 @@ import { FeatureConversationsTab } from "./FeatureConversationsTab";
 import { FeatureReportsTab } from "./FeatureReportsTab";
 import { FeaturesDocumentView } from "./FeaturesDocumentView";
 import { FeaturesTreeView } from "./FeaturesTreeView";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const FEATURES_PAGE_TABS = ["features", "reports", "conversations"] as const;
 type FeaturesPageTab = (typeof FEATURES_PAGE_TABS)[number];
@@ -87,6 +88,7 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
   projectId: projectIdProp,
   preview = false,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const { projectId: routeProjectId } = useParams<{ projectId: string }>();
   const { currentOrgId: identityOrganizationId } = useUserIdentity() || {};
@@ -437,28 +439,33 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
                     >
                       {t("features.title", "Features")}
                     </Typography>
-                    <Button
-                      aria-label={t("features.createFeature", "Create Feature")}
-                      data-testid="create-feature-button"
-                      onClick={() => setCreateModalOpen(true)}
-                      size="small"
-                      startIcon={<AddIcon />}
-                      sx={{ flexShrink: 0 }}
-                      variant="contained"
-                    >
-                      <Box
-                        component="span"
-                        sx={{ display: { xs: "inline", sm: "none" } }}
+                    {changeContent && (
+                      <Button
+                        aria-label={t(
+                          "features.createFeature",
+                          "Create Feature",
+                        )}
+                        data-testid="create-feature-button"
+                        onClick={() => setCreateModalOpen(true)}
+                        size="small"
+                        startIcon={<AddIcon />}
+                        sx={{ flexShrink: 0 }}
+                        variant="contained"
                       >
-                        {t("features.add", "Add")}
-                      </Box>
-                      <Box
-                        component="span"
-                        sx={{ display: { xs: "none", sm: "inline" } }}
-                      >
-                        {t("features.createFeature", "Create Feature")}
-                      </Box>
-                    </Button>
+                        <Box
+                          component="span"
+                          sx={{ display: { xs: "inline", sm: "none" } }}
+                        >
+                          {t("features.add", "Add")}
+                        </Box>
+                        <Box
+                          component="span"
+                          sx={{ display: { xs: "none", sm: "inline" } }}
+                        >
+                          {t("features.createFeature", "Create Feature")}
+                        </Box>
+                      </Button>
+                    )}
                   </Box>
                 }
               />

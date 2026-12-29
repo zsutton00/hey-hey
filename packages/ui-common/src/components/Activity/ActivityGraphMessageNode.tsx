@@ -12,6 +12,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { usePathService } from "../../contexts";
 import type { ReportDto } from "../../api";
 import { useCanHover } from "../../hooks/useCanHover";
+import { visibleReportAttachments } from "../Reports/reportConfig";
 import { MarkdownRenderer } from "../shared/MarkdownRenderer";
 import { SystemMessage } from "../Conversation/Components/SystemMessage";
 import type { ActivityGanttPlanScope } from "./activityGanttPrimitives";
@@ -61,9 +62,9 @@ export const ActivityGraphMessageNode: React.FC<
     planScope,
     nodeWidth,
     isUserMessage,
-    reports,
     systemMessageType,
   } = data;
+  const reports = visibleReportAttachments(data.reports);
   const theme = useTheme();
   const href = resolveActivityGraphAgentSessionHref({
     agentSessionId,
@@ -73,7 +74,7 @@ export const ActivityGraphMessageNode: React.FC<
   });
 
   const displayText = isStreaming
-    ? streamingText ?? responseText
+    ? (streamingText ?? responseText)
     : responseText;
 
   const MAX_PREVIEW_CHARS = 500;
@@ -113,7 +114,7 @@ export const ActivityGraphMessageNode: React.FC<
         setHoverAnchor(target);
       }, 500);
     },
-    [clearCloseTimeout]
+    [clearCloseTimeout],
   );
 
   const handleMouseLeave = useCallback(() => {
@@ -146,8 +147,8 @@ export const ActivityGraphMessageNode: React.FC<
       ? theme.palette.grey[800]
       : theme.palette.grey[100]
     : theme.palette.mode === "dark"
-    ? theme.palette.primary.dark
-    : theme.palette.primary.light;
+      ? theme.palette.primary.dark
+      : theme.palette.primary.light;
 
   const borderColor = isUserMessage
     ? theme.palette.divider
@@ -179,8 +180,8 @@ export const ActivityGraphMessageNode: React.FC<
           boxShadow: hasInlineReports
             ? "none"
             : theme.palette.mode === "dark"
-            ? "0 4px 12px rgba(8, 126, 139, 0.4)"
-            : "0 4px 12px rgba(8, 126, 139, 0.16)",
+              ? "0 4px 12px rgba(8, 126, 139, 0.4)"
+              : "0 4px 12px rgba(8, 126, 139, 0.16)",
           color: textColor,
           textDecoration: "none",
           display: "block",

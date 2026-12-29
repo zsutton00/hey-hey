@@ -1,3 +1,4 @@
+import { ProjectChange, fromBody, fromParam } from '../auth/project-operation';
 import { normalizeStatusFilter } from '../utils/work-item.util';
 import {
   ProjectAccessGuard,
@@ -51,6 +52,7 @@ import { ConversationService } from '../services/conversation.service';
 import { StartConversationFlowWorkflowInput } from '../workflows/conversation-flow.workflow';
 
 @ProjectResourceId('initiative')
+@ProjectChange({ in: [fromParam('initiative', 'initiativeId')] })
 @Controller('api/v1/organizations/:organizationId/initiatives')
 @UseGuards(FlexibleAuthGuard, OrganizationGuard, ProjectAccessGuard)
 export class InitiativeController {
@@ -63,6 +65,7 @@ export class InitiativeController {
     @InjectTemporalClient() private readonly temporalClient: Client,
   ) {}
 
+  @ProjectChange({ in: [fromBody('project', 'projectId')] })
   @Post()
   async create(
     @Body() createInitiativeDto: CreateInitiativeDto,
@@ -173,6 +176,12 @@ export class InitiativeController {
   /**
    * Link a project to an initiative
    */
+  @ProjectChange({
+    in: [
+      fromParam('initiative', 'initiativeId'),
+      fromParam('project', 'projectId'),
+    ],
+  })
   @Post(':initiativeId/projects/:projectId')
   async linkProject(
     @Param('initiativeId') initiativeId: InitiativeId,
@@ -199,6 +208,12 @@ export class InitiativeController {
   /**
    * Unlink a project from an initiative
    */
+  @ProjectChange({
+    in: [
+      fromParam('initiative', 'initiativeId'),
+      fromParam('project', 'projectId'),
+    ],
+  })
   @Delete(':initiativeId/projects/:projectId')
   async unlinkProject(
     @Param('initiativeId') initiativeId: InitiativeId,
@@ -246,6 +261,13 @@ export class InitiativeController {
   /**
    * Start initiative refinement conversation
    */
+  @ProjectChange({
+    capability: 'runAgentSessions',
+    in: [
+      fromParam('initiative', 'initiativeId'),
+      fromBody('project', 'projectId'),
+    ],
+  })
   @Post(':initiativeId/refine')
   async startRefinement(
     @Param('initiativeId') initiativeId: InitiativeId,

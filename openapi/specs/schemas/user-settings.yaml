@@ -49,16 +49,7 @@ UserSettingsProvider:
 
 UserSettingsReasoningEffort:
   type: string
-  enum:
-    - none
-    - minimal
-    - low
-    - medium
-    - high
-    - xhigh
-    - max
-    - ultra
-    - default
+  minLength: 1
   description: Reasoning-effort level used by the selected provider/model.
 
 DailySessionUserSettingsValueV1:

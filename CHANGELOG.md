@@ -1,5 +1,50 @@
 # Changelog
 
+## v1.9.1
+
+### Tests (beta)
+
+- Updated the Tests card to group requirements and mockups by Feature when coding finishes. Review the agent's plan for each missing Test, then choose **Add a Test**, **Not now** or **Don't offer again**. Only the Tests you request are drafted.
+- Added Test proposals you can review in the conversation. See what each Test checks, approve it and select **Run** from the same card.
+- Added a choice of branch or worktree for Test runs. Runs use the selected workspace without creating or switching branches.
+- Added video playback and screenshots to Test reports on the computer that recorded them.
+- Added a review step when an agent proposes changing whether a requirement, mockup or Service needs Tests. A person must approve the change.
+- Fixed Test results that reported missing setup when a Test had simply not run.
+- Added a guided walkthrough for checking work yourself. Send a failed Test back for a fix or file a Bug.
+- Fixed missing explanations when Test drafting fails.
+
+### Conversations and proposals
+
+- Added shortcuts on approved proposals to start work on a new item or discuss it. Return to the proposal to reopen the session you started.
+- Added automatic saving of your reading position in conversations. Reopening a conversation shows loaded messages immediately.
+- Fixed proposal approval errors so you can see why a change failed.
+
+### Project permissions and statuses
+
+- Updated the app and API to enforce read-only access for Viewers. Owners, Architects and Members can propose changes and start agent sessions.
+- Removed Refining and Generating statuses from Tasks and Bugs. On upgrade, affected items move to Backlog or, if the type has no Backlog, its first remaining status.
+
+### Images
+
+- Added image sections to custom work item types. You can now include screenshots, mockups or other images alongside the text in your work items.
+- Fixed large image handling on local and self-hosted installs.
+
+### Diagrams
+
+- Added validation for branch labels in diagrams.
+- Removed Workflow and Workflow Step from the built-in choices for new work. Use Diagram and Diagram Element instead. Existing items, links and history remain accessible.
+
+### Coding sessions
+
+- Added automatic resumption of monitored sessions after usage limits reset.
+- Updated Claude permission requests to show full commands and remember session approvals across restarts.
+- Fixed reopening sessions started from cards and saving Task Monitor runtime choices.
+
+### Getting Hey Hey
+
+- Removed ARM64 Docker images from new releases. `heyhey local` now supports AMD64 (x86-64) Docker hosts. On Apple Silicon, use the native Mac app. This change does not affect the CLI for hosted workspaces.
+- Updated the Docker images used by `heyhey local`. Once published, install the matching CLI with `npm install -g @hey-hey/cli` and run `heyhey local` to pull its pinned images. Hosted availability follows a separate deployment.
+
 ## v1.9.0
 
 ### Tests from requirements (beta)

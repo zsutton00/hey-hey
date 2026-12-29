@@ -1,6 +1,7 @@
-import { z } from 'zod';
 import { DiagramElementLookupService } from './diagram-element-lookup.service';
 import type { WorkItemStatusMeaningKind } from '@hey-hey/contracts/api/models';
+import type { FeatureRequirementTestsNotWanted } from '@hey-hey/contracts/api/models';
+import { readStoredTestsNotWanted } from './requirement-tests-not-wanted';
 import {
   legacyScriptMatchesWording,
   readRecordedTestScript,
@@ -172,6 +173,7 @@ import { TaskDraft } from './types';
 import { FeatureRequirementAuthoringService } from './feature-requirement-authoring.service';
 import { EMPTY_FEATURE_REQUIREMENTS_CONTENT } from './feature-requirements-reader';
 import { WorkItemTypeRegistryService } from './work-item-type-registry.service';
+import { taskStatusTransition } from './task-status-transition';
 import {
   isFinishedMeaning,
   isInProgressMeaning,
@@ -374,11 +376,6 @@ import {
   testWordingFingerprint,
   checkedItemKey,
 } from './test-checked-items';
-
-const taskCompletionTransition = z.object({
-  previousStatus: z.string(),
-  newStatus: z.string(),
-});
 
 @Injectable()
 export class TaskService {
@@ -1744,6 +1741,12 @@ export class TaskService {
         ? { config: readWorkItemConfig(task.config) }
         : {}),
       tag: task.tag ?? undefined,
+      testsNotWanted: readStoredTestsNotWanted(task.testsNotWanted, (detail) =>
+        this.logger.warn('Ignored an unreadable testsNotWanted choice', {
+          taskId: task.id,
+          detail,
+        }),
+      ),
       childCounts: publicChildCounts,
       ...(testChildren !== undefined && this.isBuiltInTest(task)
         ? {
@@ -4193,8 +4196,40 @@ export class TaskService {
   }
 
   /**
-   * Create artifact when task transitions from GENERATED → initial refining status.
-   * STANDARD tasks go to REFINING_ACCEPTANCE_CRITERIA, FEATURE/BUG to REFINING_DESCRIPTION.
+   * Whether moving a GENERATED item to `newStatus` accepts it. A Task or Bug is
+   * accepted by any status that keeps the work: everything except Archived and
+   * the statuses its type marks as cancelled. Other types are accepted into
+   * refinement.
+   */
+  private acceptsGeneratedItem(
+    type: string,
+    newStatus: string,
+    projectId: ProjectId,
+  ): boolean {
+    if (
+      type !== WORK_ITEM_TYPE_KEYS.Standard &&
+      type !== WORK_ITEM_TYPE_KEYS.Bug
+    ) {
+      return (
+        newStatus === WorkStatus.RefiningDescription ||
+        newStatus === WorkStatus.RefiningAcceptanceCriteria
+      );
+    }
+
+    if (newStatus === WorkStatus.Archived) {
+      return false;
+    }
+
+    const status = this.findStatusDefinition({
+      type,
+      projectId,
+      status: newStatus,
+    });
+    return status?.meaning.kind !== 'CANCELLED';
+  }
+
+  /**
+   * Record the original generated content when a GENERATED item is accepted.
    * Uses stored generationMetadata to build artifact.
    */
   private async createArtifactOnAcceptance(
@@ -5056,19 +5091,23 @@ export class TaskService {
     const wordingFingerprint = testWordingFingerprint(
       section('steps'),
       section('expectedOutcome'),
+      section('assumptions'),
     );
+    const testReports = {
+      organizationId,
+      projectId,
+      reportType: 'TEST_REPORT',
+      reportEntities: {
+        some: {
+          entityId: workItemId,
+          entityType: 'TASK',
+          relation: 'PRIMARY',
+        },
+      },
+    } satisfies Prisma.ReportWhereInput;
     const previous = await this.prisma.db.report.findFirst({
       where: restrictReportWhere({
-        organizationId,
-        projectId,
-        reportType: 'TEST_REPORT',
-        reportEntities: {
-          some: {
-            entityId: workItemId,
-            entityType: 'TASK',
-            relation: 'PRIMARY',
-          },
-        },
+        ...testReports,
         OR: [
           { payload: { path: ['script'], not: Prisma.AnyNull } },
           {
@@ -5087,7 +5126,39 @@ export class TaskService {
       : undefined;
     const scriptVersion = script?.testVersion;
     const scriptPath = script?.path;
-    const scriptCommit = script?.commit;
+    // An uncommitted script can still be brought over from an earlier commit of the same wording.
+    const committed =
+      script && !script.commit && script.wordingFingerprint
+        ? await this.prisma.db.report.findFirst({
+            where: restrictReportWhere({
+              ...testReports,
+              AND: [
+                {
+                  payload: { path: ['script', 'commit'], not: Prisma.AnyNull },
+                },
+                {
+                  payload: {
+                    path: ['script', 'path'],
+                    equals: script.path,
+                  },
+                },
+                {
+                  payload: {
+                    path: ['script', 'wordingFingerprint'],
+                    equals: script.wordingFingerprint,
+                  },
+                },
+              ],
+            }),
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            select: { payload: true },
+          })
+        : null;
+    const scriptCommit =
+      script?.commit ??
+      (committed
+        ? readRecordedTestScript(committed.payload)?.commit
+        : undefined);
     const matchesLegacy =
       script &&
       !script.wordingFingerprint &&
@@ -5095,7 +5166,7 @@ export class TaskService {
         await this.prisma.db.taskSection.findMany({
           where: {
             taskId: workItemId,
-            key: { in: ['steps', 'expectedOutcome'] },
+            key: { in: ['steps', 'expectedOutcome', 'assumptions'] },
           },
           select: { key: true, createdAt: true, updatedAt: true },
         }),
@@ -5121,6 +5192,7 @@ export class TaskService {
           wordingFingerprint,
           script ?? null,
           scriptState,
+          ...(committed ? [scriptCommit] : []),
         ]),
       )
       .digest('hex');
@@ -5624,6 +5696,9 @@ export class TaskService {
       category: edge.category,
       direction: edge.direction,
       predicate: edge.predicate,
+      actionLabel: edge.actionLabel,
+      transitionRole: edge.transitionRole,
+      messageOrder: edge.messageOrder,
       reasoning: edge.reasoning,
       createdBySessionId: edge.createdBySessionId,
       lastModifiedBySessionId: edge.lastModifiedBySessionId,
@@ -5978,6 +6053,8 @@ export class TaskService {
     effectiveParentId?: string | null,
     requirementsReplacedLater = false,
     supersessionTransition = false,
+    /** The choice with its person and time, taken at approval. */
+    stampedTestsNotWanted?: FeatureRequirementTestsNotWanted,
   ): Promise<{ task: TaskEntity; postCommit: TaskUpdatePostCommit }> {
     const contextManager = EventContextManager.getInstance();
     const currentContext = contextManager.getCurrentContext();
@@ -6391,7 +6468,34 @@ export class TaskService {
       );
     }
 
+    const { testsNotWanted } = nonSectionUpdates;
+    if (
+      testsNotWanted !== undefined &&
+      targetTaskType !== WORK_ITEM_TYPE_KEYS.Mockup
+    ) {
+      this.logger.warn('Rejected testsNotWanted on a non-Mockup', {
+        taskId,
+        type: targetTaskType,
+      });
+      throw new BadRequestException(
+        `testsNotWanted is only accepted for Mockups (target is ${targetTaskType}).`,
+      );
+    }
+    if (testsNotWanted && !stampedTestsNotWanted?.recordedBy) {
+      this.logger.warn('Rejected testsNotWanted without an approving person', {
+        taskId,
+      });
+      throw new ConflictException(
+        'Only a person can decide that something does not want Tests. Approve this proposal to record the choice.',
+      );
+    }
+
     const updateData: Prisma.TaskUncheckedUpdateInput = {};
+    if (testsNotWanted !== undefined) {
+      updateData.testsNotWanted = testsNotWanted
+        ? (stampedTestsNotWanted as Prisma.InputJsonObject)
+        : Prisma.DbNull;
+    }
     if (nonSectionUpdates.name !== undefined) {
       updateData.name = nonSectionUpdates.name;
     }
@@ -7283,12 +7387,13 @@ export class TaskService {
           userId,
         });
 
-        // Handle GENERATED → REFINING_* transition (user acceptance)
-        // STANDARD tasks go to REFINING_ACCEPTANCE_CRITERIA, others to REFINING_DESCRIPTION
         if (
           existingTask.status === WorkStatus.Generated &&
-          (newStatus === WorkStatus.RefiningDescription ||
-            newStatus === WorkStatus.RefiningAcceptanceCriteria)
+          this.acceptsGeneratedItem(
+            targetTaskType,
+            newStatus,
+            existingTask.projectId as ProjectId,
+          )
         ) {
           await this.createArtifactOnAcceptance(
             { ...updated, type: updated.type as WorkItemTypeKey },
@@ -7654,7 +7759,7 @@ export class TaskService {
         if (!row || completed.has(row.id)) {
           continue;
         }
-        const status = taskCompletionTransition.safeParse(event.payload);
+        const status = taskStatusTransition.safeParse(event.payload);
         if (!status.success) {
           this.logger.warn('Unreadable task status transition', {
             taskId: row.id,

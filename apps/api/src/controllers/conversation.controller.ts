@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import { ConversationWorkflowOwnership } from '../services/workflows/conversation-workflow-ownership';
 import { isLocalApplication } from '../deployment-environment';
 import { assertLaunchServicePlaceChoices } from '../services/service-place-choices.validator';
@@ -91,6 +92,10 @@ import {
 } from '@hey-hey/contracts/api/models';
 import { AgentSessionService } from '../services/agent-session.service';
 import { EvalRunService } from '../services/eval-runs/eval-run.service';
+import {
+  isProposalSourceCard,
+  SuggestionDecisionService,
+} from '../services/suggestion-decision.service';
 import { ProposalAgentFixService } from '../services/proposal/proposal-agent-fix.service';
 import { ProjectReportLaunchService } from '../services/project-reports/project-report-launch.service';
 import {
@@ -293,12 +298,14 @@ export class ConversationController implements IConversationControllerSpec {
     private readonly evalRunService: EvalRunService,
     private readonly proposalAgentFixService: ProposalAgentFixService,
     private readonly workflowOwnership: ConversationWorkflowOwnership,
+    private readonly suggestionDecisionService: SuggestionDecisionService,
     @Optional()
     private readonly agentOperationSubmission?: AgentOperationSubmissionService,
     @Optional()
     private readonly agentOperationWorkflowAnswer?: AgentOperationWorkflowAnswerService,
   ) {}
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/retry-open-trigger')
   @HttpCode(HttpStatus.OK)
   async retryConversationOpenTrigger(
@@ -991,6 +998,7 @@ export class ConversationController implements IConversationControllerSpec {
     );
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/start')
   async startConversation(
     @Param('projectId') projectId: ProjectId,
@@ -1075,6 +1083,7 @@ export class ConversationController implements IConversationControllerSpec {
     }
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/start-run')
   @UseGuards(ControllerBindingOriginGuard)
   async startConversationRun(
@@ -1154,6 +1163,57 @@ export class ConversationController implements IConversationControllerSpec {
       throw new ForbiddenException(
         'Only the conversation owner can dispatch a CLI run',
       );
+    }
+
+    const { sourceCard } = requestDto;
+
+    if (sourceCard && isProposalSourceCard(sourceCard)) {
+      const found = await this.suggestionDecisionService.isProposalInProject(
+        organizationId,
+        projectId,
+        sourceCard.proposalId,
+      );
+
+      if (!found) {
+        this.logger.warn(
+          '[ConversationController] startConversationRun rejected unknown source card proposal',
+          {
+            code: 'START_RUN_SOURCE_PROPOSAL_NOT_FOUND',
+            organizationId,
+            projectId,
+            conversationId,
+            kind: sourceCard.kind,
+            proposalId: sourceCard.proposalId,
+          },
+        );
+        throw new NotFoundException({
+          code: 'START_RUN_SOURCE_PROPOSAL_NOT_FOUND',
+          message: 'The proposal this session is started from was not found.',
+        });
+      }
+    } else if (
+      sourceCard &&
+      !(await this.conversationService.getConversationFromAdapter(
+        projectId,
+        sourceCard.conversationId as ConversationId,
+        organizationId,
+      ))
+    ) {
+      this.logger.warn(
+        '[ConversationController] startConversationRun rejected unknown source card conversation',
+        {
+          code: 'START_RUN_SOURCE_CONVERSATION_NOT_FOUND',
+          organizationId,
+          projectId,
+          conversationId,
+          sourceConversationId: sourceCard.conversationId,
+          kind: sourceCard.kind,
+        },
+      );
+      throw new NotFoundException({
+        code: 'START_RUN_SOURCE_CONVERSATION_NOT_FOUND',
+        message: 'The conversation this session is started from was not found.',
+      });
     }
 
     const projectReportBinding =
@@ -1701,16 +1761,24 @@ export class ConversationController implements IConversationControllerSpec {
           status: MessageStatus.Completed,
           data: systemMessageData,
         },
-        ...(projectReportBinding
-          ? {
-              onSubmittedInTx: (tx) =>
-                this.projectReportLaunchService.startAcceptedInTransaction(
-                  tx,
-                  projectReportBinding.requestId,
-                  projectReportBinding.attemptId,
-                ),
-            }
-          : {}),
+        onSubmittedInTx: async (tx) => {
+          if (projectReportBinding) {
+            await this.projectReportLaunchService.startAcceptedInTransaction(
+              tx,
+              projectReportBinding.requestId,
+              projectReportBinding.attemptId,
+            );
+          }
+
+          if (sourceCard) {
+            await this.suggestionDecisionService.recordStartedSessionInTx(tx, {
+              organizationId,
+              decidedBy: callerUserId,
+              agentSessionId: requestDto.agentSessionId as AgentSessionId,
+              card: sourceCard,
+            });
+          }
+        },
       });
       operationCommitted = true;
       if (!snapshot.triggerMessageId) {
@@ -1779,6 +1847,7 @@ export class ConversationController implements IConversationControllerSpec {
     }
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('agent-sessions/:agentSessionId/workflow-answers')
   @UseGuards(ControllerBindingOriginGuard)
   @HttpCode(HttpStatus.ACCEPTED)
@@ -1872,6 +1941,7 @@ export class ConversationController implements IConversationControllerSpec {
     }
   }
 
+  @ProjectChange({ capability: 'runAgentSessions' })
   @Post('conversations/:conversationId/skip-to-node')
   async skipToNode(
     @Param('projectId') projectId: ProjectId,

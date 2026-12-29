@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../../requirement-tests/coding-session-tools';
 import { describe, expect, it } from 'vitest';
 import type { LocalQuickPromptPayload } from '../../../shared/agent-bridge-contract/index';
 import { quickHandler } from '../quick.handler';
@@ -30,6 +31,7 @@ describe('quickHandler', () => {
     expect(quickHandler.requiresChangedFileReporting).toBe(true);
     expect(quickHandler.submissionTools?.map((tool) => tool.name)).toEqual([
       'report_changed_files',
+      ...requirementTestTools.map((tool) => tool.name),
     ]);
     expect(quickHandler.buildPrompt(makePayload())).toContain('report_changed_files');
   });

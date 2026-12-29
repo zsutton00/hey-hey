@@ -21,6 +21,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { PageBreadcrumbs } from "../../components/Layout";
 import { PlanSummaryList } from "../../components/Plans/PlanSummaryList";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 const PLANS_PER_PAGE = 20;
 type StatusTab = "active" | "verifying" | "completed" | "archived";
@@ -35,6 +36,7 @@ export const PlansPage = ({
   projectId: projectIdProp,
   preview = false,
 }: PlansPageProps) => {
+  const { changeContent } = useProjectAccess();
   const { projectId: routeProjectId } = useParams<{ projectId: string }>();
   const identity = useUserIdentity();
   const projectId = projectIdProp ?? routeProjectId ?? "";
@@ -124,7 +126,7 @@ export const PlansPage = ({
         emptyTitle="No plans found."
         emptyDescription="Plans belong to Features. Open a Feature to start planning."
         renderActions={
-          preview
+          preview || !changeContent
             ? undefined
             : (plan) => (
                 <IconButton

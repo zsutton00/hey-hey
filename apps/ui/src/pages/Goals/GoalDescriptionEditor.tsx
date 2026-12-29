@@ -15,6 +15,8 @@ import {
   Typography,
 } from "@mui/material";
 import React, { useCallback, useState } from "react";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
+import { useTranslation } from "react-i18next";
 
 interface GoalDescriptionEditorProps {
   description: string;
@@ -29,6 +31,8 @@ export const GoalDescriptionEditor: React.FC<GoalDescriptionEditorProps> = ({
   isSaving = false,
   onSave,
 }) => {
+  const { changeContent } = useProjectAccess();
+  const { t } = useTranslation();
   const [isDialogOpen, setIsDialogOpen, isDialogOpenOwnerKey] =
     useModalState(false);
   const [draft, setDraft] = useState(description);
@@ -74,7 +78,11 @@ export const GoalDescriptionEditor: React.FC<GoalDescriptionEditorProps> = ({
         }}
       >
         <ButtonBase
-          aria-label="Edit goal description"
+          aria-label={
+            changeContent
+              ? "Edit goal description"
+              : t("goals.description.read", "Read goal description")
+          }
           data-testid="goal-description-edit"
           disabled={disabled || isSaving}
           onClick={handleOpen}
@@ -118,7 +126,9 @@ export const GoalDescriptionEditor: React.FC<GoalDescriptionEditorProps> = ({
             >
               {description || "No description provided."}
             </Typography>
-            <EditIcon fontSize="small" color="action" aria-hidden="true" />
+            {changeContent && (
+              <EditIcon fontSize="small" color="action" aria-hidden="true" />
+            )}
           </Stack>
         </ButtonBase>
       </Box>
@@ -132,7 +142,9 @@ export const GoalDescriptionEditor: React.FC<GoalDescriptionEditorProps> = ({
         aria-labelledby="goal-description-dialog-title"
       >
         <DialogTitle id="goal-description-dialog-title">
-          Edit goal description
+          {changeContent
+            ? "Edit goal description"
+            : t("goals.description.title", "Goal description")}
         </DialogTitle>
         <DialogContent>
           <TextField
@@ -143,6 +155,7 @@ export const GoalDescriptionEditor: React.FC<GoalDescriptionEditorProps> = ({
             label="Description"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            slotProps={{ input: { readOnly: !changeContent } }}
             data-testid="goal-description-input"
             sx={{ mt: 1 }}
           />
@@ -159,16 +172,18 @@ export const GoalDescriptionEditor: React.FC<GoalDescriptionEditorProps> = ({
         </DialogContent>
         <DialogActions>
           <Button onClick={handleClose} disabled={isSaving}>
-            Cancel
+            {changeContent ? "Cancel" : t("common.close", "Close")}
           </Button>
-          <Button
-            variant="contained"
-            onClick={() => void handleSave()}
-            disabled={isSaving}
-            data-testid="goal-description-save"
-          >
-            {isSaving ? <CircularProgress size={18} /> : "Save"}
-          </Button>
+          {changeContent && (
+            <Button
+              variant="contained"
+              onClick={() => void handleSave()}
+              disabled={isSaving}
+              data-testid="goal-description-save"
+            >
+              {isSaving ? <CircularProgress size={18} /> : "Save"}
+            </Button>
+          )}
         </DialogActions>
       </Dialog>
     </>

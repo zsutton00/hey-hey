@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ProjectMaturity,
+  ProjectRole,
   ProjectStatus,
   type ProjectResponseDto,
   type UpdateProjectDto,
@@ -29,6 +30,7 @@ const original: ProjectResponseDto = {
   organizationId: "org",
   name: "Project",
   status: ProjectStatus.Active,
+  currentUserRole: ProjectRole.Owner,
   hasEstablishedActivity: false,
   maturity: ProjectMaturity.Established,
   createdAt: "2026-01-01T00:00:00Z",
@@ -114,4 +116,17 @@ describe("ProjectTakingShapeSettings", () => {
     expect(control).toBeChecked();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+  it.each([ProjectRole.Member, ProjectRole.Viewer])(
+    "shows a %s the saved stage as text with no editor",
+    async (currentUserRole) => {
+      api.read.mockResolvedValue({
+        data: { data: { ...original, currentUserRole } },
+      });
+      setup();
+      expect(
+        await screen.findByText("Maturity stage: Established"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    },
+  );
 });

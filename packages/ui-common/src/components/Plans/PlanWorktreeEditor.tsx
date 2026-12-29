@@ -14,6 +14,7 @@ import { TaskSectionUpdateSource, type PlanConfigurationV1 } from "../../api";
 import { useCanonicalPlanMutations } from "../../data";
 import type { PlanWorkItem } from "../../data/plans/canonicalPlan";
 import { resolveDefaultPlanWorktreeBranch } from "./planWorktreeBranch";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface PlanWorktreeEditorProps {
   plan: PlanWorkItem;
@@ -42,18 +43,19 @@ export const PlanWorktreeEditor: React.FC<PlanWorktreeEditorProps> = ({
   plan,
   configuration,
 }) => {
+  const { changeContent } = useProjectAccess();
   const [persistedBranch, setPersistedBranch] = useState(
-    configuration.worktreeBranch
+    configuration.worktreeBranch,
   );
   const [draft, setDraft] = useState<WorktreeDraft>(() =>
-    buildWorktreeDraft(configuration.worktreeBranch)
+    buildWorktreeDraft(configuration.worktreeBranch),
   );
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingNotice, setPendingNotice] = useState<string | null>(null);
   const { updatePlan } = useCanonicalPlanMutations(
     plan.organizationId,
-    plan.projectId
+    plan.projectId,
   );
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export const PlanWorktreeEditor: React.FC<PlanWorktreeEditorProps> = ({
             : currentDraft.branch,
       }));
     },
-    [plan.name]
+    [plan.name],
   );
 
   const handleSave = useCallback(async () => {
@@ -142,7 +144,7 @@ export const PlanWorktreeEditor: React.FC<PlanWorktreeEditorProps> = ({
             <Switch
               checked={draft.enabled}
               onChange={(event) => handleEnabledChange(event.target.checked)}
-              disabled={isSaving}
+              disabled={isSaving || !changeContent}
               data-testid="plan-worktree-editor-toggle"
             />
           }
@@ -161,7 +163,7 @@ export const PlanWorktreeEditor: React.FC<PlanWorktreeEditorProps> = ({
                 branch: event.target.value,
               }));
             }}
-            disabled={isSaving}
+            disabled={isSaving || !changeContent}
             error={branchMissing}
             helperText={
               branchMissing
@@ -186,17 +188,19 @@ export const PlanWorktreeEditor: React.FC<PlanWorktreeEditorProps> = ({
         )}
 
         <Stack direction="row" justifyContent="flex-end">
-          <Button
-            variant="contained"
-            onClick={() => void handleSave()}
-            disabled={!hasChanges || isSaving}
-            startIcon={
-              isSaving ? <CircularProgress size={16} color="inherit" /> : null
-            }
-            data-testid="plan-worktree-editor-save"
-          >
-            Save worktree
-          </Button>
+          {changeContent && (
+            <Button
+              variant="contained"
+              onClick={() => void handleSave()}
+              disabled={!hasChanges || isSaving}
+              startIcon={
+                isSaving ? <CircularProgress size={16} color="inherit" /> : null
+              }
+              data-testid="plan-worktree-editor-save"
+            >
+              Save worktree
+            </Button>
+          )}
         </Stack>
       </Stack>
     </Paper>

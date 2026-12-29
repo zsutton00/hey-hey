@@ -57,7 +57,12 @@ import { WorkItemGraphChangeSummary } from "./WorkItemGraphChangeSummary";
 import { useWorkItemTypeDefinitions } from "../../data/hooks/useWorkItemTypes";
 import { getCreatedGraphRootType, isPlaceholderEntityId } from "./types";
 import { useWorkItem } from "../../data/hooks/useWorkItem";
-import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
+import { getCreatedItem } from "./createdItem";
+import {
+  useAppliedProposalTarget,
+  type AppliedProposalTarget,
+} from "./useAppliedProposalTarget";
 
 interface WorkItemGraphProposal extends ProposalResponseDto {
   updates: WorkItemChangeSetValidationRequest;
@@ -96,14 +101,14 @@ const PUBLISHED_GRAPH_POLL_BASE_MS = 1000;
 const PUBLISHED_GRAPH_POLL_MAX_MS = 30_000;
 
 const PublishedWorkItemGraph: FC<{
-  proposal: WorkItemGraphProposal;
+  target: AppliedProposalTarget;
   organizationId: string;
   projectId: string;
   typeDefinitions: readonly WorkItemTypeDefinitionDto[];
   registryLoading: boolean;
   registryError: Error | null;
 }> = ({
-  proposal,
+  target,
   organizationId,
   projectId,
   typeDefinitions,
@@ -112,7 +117,6 @@ const PublishedWorkItemGraph: FC<{
 }) => {
   // The approved proposal may still carry its CREATE placeholder; never read
   // the graph until the created root's id is known.
-  const target = useAppliedProposalTarget(proposal, true);
   const hasTarget = !isPlaceholderEntityId(target.entityId);
   const graphQuery = useWorkItemGraph(
     organizationId,
@@ -713,6 +717,8 @@ export const WorkItemGraphProposalRenderer: FC<
   diffDefaultViewMode,
 }) => {
   const published = status.state === "applied";
+  const target = useAppliedProposalTarget(proposal, published);
+  const { createdEntityId } = target;
   const registry = useWorkItemTypeDefinitions(organizationId, { projectId });
   const existingRootId =
     proposal.updates.root.refType === "existing"
@@ -860,7 +866,7 @@ export const WorkItemGraphProposalRenderer: FC<
       )}
       {published && !testingOnly ? (
         <PublishedWorkItemGraph
-          proposal={proposal}
+          target={target}
           organizationId={organizationId}
           projectId={projectId}
           typeDefinitions={registry.workItemTypes.map(
@@ -1057,9 +1063,21 @@ export const WorkItemGraphProposalRenderer: FC<
             action={proposal.action}
             onApply={onApply}
             onReject={onReject}
-            disabled={confirmationDisabled}
+            disabled={disabled}
+            approveDisabled={confirmationDisabled}
             approvalProgress={approvalProgress}
             applyLabel="Confirm graph changes"
+            renderApplied={(completed) => (
+              <ApprovedItemNextStep
+                proposal={proposal}
+                created={
+                  createdEntityId
+                    ? getCreatedItem(proposal, createdEntityId)
+                    : null
+                }
+                fallback={completed}
+              />
+            )}
           />
         )}
     </Stack>

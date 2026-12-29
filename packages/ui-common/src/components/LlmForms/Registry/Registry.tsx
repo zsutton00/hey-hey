@@ -39,6 +39,7 @@ import { AgentHiddenField } from "./AgentHiddenField";
 import { AgentSearchResultsField } from "./AgentSearchResultsField";
 import { AgentPermissionRequestField } from "./AgentPermissionRequestField";
 import { RequirementTestSetupField } from "./RequirementTestSetupField";
+import { TestsCardField } from "./TestsCardField";
 import { AgentQuestionField } from "./AgentQuestionField";
 import { AgentServiceScopeRequestField } from "./AgentServiceScopeRequestField";
 import { AgentWorktreeAttachRequestField } from "./AgentWorktreeAttachRequestField";
@@ -1060,6 +1061,13 @@ export const FIELD_REGISTRY: Record<string, FieldRegistryEntry> = {
     ...getFieldResponseMetadata("requirement_test_setup"),
     Component:
       RequirementTestSetupField as unknown as React.FC<FieldComponentProps>,
+    getHasContent: () => true,
+    shouldShowButtons: () => false,
+    hideSystemMessage: true,
+  },
+  tests_card: {
+    ...getFieldResponseMetadata("tests_card"),
+    Component: TestsCardField as unknown as React.FC<FieldComponentProps>,
     getHasContent: () => true,
     shouldShowButtons: () => false,
     hideSystemMessage: true,

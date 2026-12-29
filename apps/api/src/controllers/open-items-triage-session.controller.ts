@@ -1,3 +1,4 @@
+import { ProjectChange } from '../auth/project-operation';
 import {
   Controller,
   HttpCode,
@@ -29,6 +30,7 @@ import type { OrganizationId, ProjectId, UserId } from '../types';
 @ApiTags('OpenItems')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, OrganizationGuard, ProjectAccessGuard)
+@ProjectChange({ capability: 'runAgentSessions' })
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/open-items/triage-session',
 )

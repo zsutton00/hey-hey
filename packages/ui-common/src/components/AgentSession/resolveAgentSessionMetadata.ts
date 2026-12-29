@@ -5,6 +5,7 @@ import {
   type AgentSessionServicePlace,
   type ServiceDto,
 } from "../../api";
+import { isReasoningEffortId } from "./reasoningEffort";
 import type {
   AgentSessionMetadataValues,
   AgentSessionServicePlaceView,
@@ -24,12 +25,7 @@ const isDurableSessionConfig = (
 
 const isReasoningEffort = (
   effort: string | undefined,
-): effort is ReasoningEffort =>
-  effort === "low" ||
-  effort === "medium" ||
-  effort === "high" ||
-  effort === "xhigh" ||
-  effort === "max";
+): effort is ReasoningEffort => isReasoningEffortId(effort);
 
 const toPlace = (
   record: AgentSessionServicePlace | undefined,

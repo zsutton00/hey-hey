@@ -475,7 +475,7 @@ export class AgentEdgeClientService {
     }
     if (!workflowEdgePredicateSchema.safeParse(predicate).success) {
       throw new BadRequestException(
-        'CreateAgentEdgeDto.predicate must use the portable workflow predicate syntax.',
+        'CreateAgentEdgeDto.predicate must be a single non-blank line of at most 200 characters.',
       );
     }
   }

@@ -20,7 +20,7 @@ npm install -g @hey-hey/cli
 heyhey local
 ```
 
-**CLI requirements:** Docker, Node 20 or newer, and a Claude, Codex or OpenCode subscription of your own. See [Installation](#installation) for setup on macOS, Windows and Linux.
+**Local CLI requirements:** AMD64 (x86-64) Docker, Node 20 or newer, and a Claude, Codex or OpenCode subscription of your own. See [Installation](#installation) for setup on macOS, Windows and Linux.
 
 ## Features
 
@@ -117,7 +117,7 @@ The rest of this section covers the CLI install.
 
 |                  |                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
-| **System**       | macOS, Windows 10 or 11 with WSL 2, or Linux                                                     |
+| **System**       | AMD64 (x86-64) on macOS, Windows 10 or 11 with WSL 2, or Linux                                   |
 | **Docker**       | Docker Desktop on macOS and Windows; Docker Engine with the Compose plugin on Linux              |
 | **Node.js**      | Version 20 or newer, for the `heyhey` CLI                                                        |
 | **Coding agent** | Claude Code, Codex or OpenCode, installed and signed in with your subscription                   |

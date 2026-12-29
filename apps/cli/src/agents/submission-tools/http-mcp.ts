@@ -162,6 +162,36 @@ const activeToolSurfaceMismatchText = (input: {
   );
 };
 
+interface ActiveSubmissionToolSet {
+  names: readonly string[];
+  promptType: string | null;
+  source: 'child_registration_activeToolNames' | 'active_turn_handler_submissionTools';
+}
+
+/** The tools this registration may call now, or null when nothing narrows the mounted set. */
+const activeSubmissionToolSet = (
+  registration: SubmissionToolRegistration,
+  activeHandler: { promptType: string; submissionTools?: SubmissionToolDeclaration[] } | undefined,
+): ActiveSubmissionToolSet | null => {
+  if (registration.child) {
+    return {
+      names: registration.activeToolNames ?? sortedToolNames(registration.tools),
+      promptType: null,
+      source: 'child_registration_activeToolNames',
+    };
+  }
+
+  if (!activeHandler?.submissionTools) {
+    return null;
+  }
+
+  return {
+    names: activeHandler.submissionTools.map((tool) => tool.name),
+    promptType: activeHandler.promptType,
+    source: 'active_turn_handler_submissionTools',
+  };
+};
+
 interface DispatchToolArgs {
   tool: SubmissionToolDeclaration;
   args: Record<string, unknown>;
@@ -287,10 +317,12 @@ export class SubmissionToolsHttpController {
 
           // Base submission tools (e.g. the universal create_report wrapper) are always
           // callable regardless of the active handler. Per-handler tools remain gated to
-          // the handler that owns them.
+          // the handler that owns them. A child agent shares the parent's runId but runs
+          // its own session, so its own launch-time tool list gates it instead.
+          const activeToolSet = activeSubmissionToolSet(registration, activeHandler);
           if (
-            activeHandler?.submissionTools &&
-            !activeHandler.submissionTools.some((t) => t.name === toolName) &&
+            activeToolSet &&
+            !activeToolSet.names.includes(toolName) &&
             !activeRun?.isBaseSubmissionTool?.(toolName)
           ) {
             res.json(
@@ -300,7 +332,7 @@ export class SubmissionToolsHttpController {
                     type: 'text',
                     text: activeToolSurfaceMismatchText({
                       toolName,
-                      activeHandlerPromptType: activeHandler.promptType,
+                      activeHandlerPromptType: activeToolSet.promptType,
                       availability: 'mounted_but_inactive',
                     }),
                   },
@@ -313,10 +345,10 @@ export class SubmissionToolsHttpController {
               toolName,
               classification: 'tool_surface_mismatch',
               availability: 'mounted_but_inactive',
-              activeHandlerPromptType: activeHandler.promptType,
-              activeToolSetSource: 'active_turn_handler_submissionTools',
+              activeHandlerPromptType: activeToolSet.promptType,
+              activeToolSetSource: activeToolSet.source,
               mountedToolNames: sortedToolNames(registration.tools),
-              activeSubmissionToolNames: sortedToolNames(activeHandler.submissionTools),
+              activeSubmissionToolNames: [...activeToolSet.names].sort(),
             });
             return;
           }

@@ -21,6 +21,7 @@ import {
   resolveProjectId,
 } from './mcp-tool.utils';
 import { admitWholeRecords, SIZE_BUDGET_REASON } from './response-budget';
+import { withAgentSectionText } from '../../services/tasks/agent-section-text';
 
 /** Dedicated handler keys; registered work-item type keys alias TASK. */
 const SUPPORTED_TYPES = [
@@ -419,9 +420,14 @@ export class GetFullEntityToolsProvider {
       );
       if (!task || task.projectId !== projectId) return null;
       const { sections, ...rest } = task;
+      const sectionDefinitions =
+        this.workItemTypeRegistry.getRulesForProject(task.type, projectId)
+          ?.sectionDefinitions ?? [];
       const result: Record<string, unknown> = {
         ...rest,
-        sections: formatSections(sections ?? []),
+        sections: formatSections(
+          withAgentSectionText(sections ?? [], sectionDefinitions),
+        ),
       };
 
       // FEATURE requirements remain canonical JSON in the section envelope;

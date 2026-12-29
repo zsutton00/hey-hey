@@ -57,12 +57,14 @@ import {
   type FeaturePageConfirmAction,
 } from "./FeaturePageView";
 import { useFeatureAncestors } from "../../components/useFeatureAncestors";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface FeaturePageProps {
   task: TaskResponseDto;
 }
 
 export const FeaturePage: React.FC<FeaturePageProps> = ({ task }) => {
+  const { changeContent } = useProjectAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -73,7 +75,9 @@ export const FeaturePage: React.FC<FeaturePageProps> = ({ task }) => {
   const userIdentity = useUserIdentity();
   const organizationId = userIdentity?.currentOrgId || "";
   const { isPlatformAdmin } = usePlatformAdminAccess();
-  const [isEditing, setIsEditing] = useState<boolean | null>(null);
+  const [isEditingRequested, setIsEditing] = useState<boolean | null>(null);
+  // Someone who can't change the item reads it, even from an ?editing link.
+  const isEditing = changeContent ? isEditingRequested : false;
   const [isTreeVisible, setIsTreeVisible] = useState(true);
   const [isTreeModalOpen, setIsTreeModalOpen] = useState(false);
   const [isNewTaskModalOpen, setIsNewTaskModalOpen] = useState(false);

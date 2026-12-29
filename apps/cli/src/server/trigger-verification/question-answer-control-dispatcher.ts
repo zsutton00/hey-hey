@@ -1,3 +1,4 @@
+import { TESTS_CARD_REQUEST_PREFIX } from '../../agents/requirement-tests/tests-card';
 import { TEST_SETUP_REQUEST_PREFIX } from '../../agents/test-setup/test-setup';
 import { TOOL_QUESTION_PREFIX } from '../../run/tool-question';
 import type { AgentProviderId } from '../../agents/providers/provider-config';
@@ -53,6 +54,7 @@ export class QuestionAnswerControlDispatcher {
     // Hey Hey's own question cards work on every provider; other questions are Claude's.
     const heyHeyQuestion =
       input.requestId.startsWith(TEST_SETUP_REQUEST_PREFIX) ||
+      input.requestId.startsWith(TESTS_CARD_REQUEST_PREFIX) ||
       input.requestId.startsWith(TOOL_QUESTION_PREFIX);
     if (input.agentType !== 'claude' && !heyHeyQuestion) {
       this.logger.warn('trigger-verification.control.question_answer.unsupported_agent_type', {

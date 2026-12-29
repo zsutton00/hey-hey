@@ -163,6 +163,8 @@ ReportType:
     - EVAL_ATTEMPT
     - EVAL_HUMAN_REVIEW
     - INLINE_VISUAL
+    - REQUIREMENT_TESTS
+    - VALIDATION_PROGRESS
 
 ReportAudience:
   type: string
@@ -1201,6 +1203,24 @@ CommitReportPayload:
           description: Paths of files included in the commit.
           items:
             type: string
+        unlinked:
+          type: object
+          additionalProperties: false
+          description: >-
+            Change records a Changes page commit marked committed without a commit link, because none of their
+            files had pending changes. A report that only clears records has empty `hashes` and `files`.
+          required: [requestId, implementReportIds]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: The Changes page commit request (`ChangesCommitRequest.requestId`) that cleared them.
+            implementReportIds:
+              type: array
+              uniqueItems: true
+              items:
+                type: string
+                format: uuid
         hashes:
           type: array
           description: Short commit SHAs produced in each repository, paired with their session service id.
@@ -1758,9 +1778,9 @@ ReviewReportRequirementCheck:
   type: object
   additionalProperties: false
   description: >
-    One current Feature requirement that names the originating task in
-    fulfilledBy, judged on this task's contribution. A requirement can have
-    other fulfillers, and the citation alone is not evidence.
+    One current Feature requirement the reviewer judges the work delivers,
+    judged on this task's contribution. A requirement can have other
+    fulfillers, and a fulfilledBy citation alone is not evidence.
   required:
     - featureId
     - featureName
@@ -1792,15 +1812,17 @@ ReviewReportRequirementCheck:
       description: >
         MET when evidence shows this task delivers its part, NOT_MET when
         evidence establishes its part is missing or wrong, NO_EVIDENCE when it
-        could not be verified. Parts other work supplies do not count against
-        this task.
+        could not be verified. A missing Requirement Test never changes the
+        result. Parts other work supplies do not count against this task.
     evidence:
       type: string
       minLength: 1
       pattern: '\S'
       description: >
         What this task contributes and what shows the result, naming any part
-        other work supplies. For NO_EVIDENCE, what was inspected and what is
+        other work supplies. When a Requirement Test is missing and nobody
+        chose to go without one, notes it; on a NOT_MET row, after what is
+        missing or wrong. For NO_EVIDENCE, what was inspected and what is
         missing.
 
 ReviewReportRequirementAssessment:
@@ -1822,8 +1844,10 @@ ReviewReportRequirementAssessment:
     featureRequirements:
       type: array
       description: >
-        One row per Feature requirement that names the originating task in
-        fulfilledBy. Empty when none does. Other governing requirements and
+        One row per Feature requirement the reviewer judges the work delivers,
+        whether or not it names the originating task in fulfilledBy. Empty when
+        the work delivers none. A requirement the reviewer cannot tell about is
+        raised as a question instead. Other governing requirements and
         Contracts get no row here.
       items:
         $ref: "#/ReviewReportRequirementCheck"
@@ -2562,12 +2586,13 @@ MonitorNodeResultOutcome:
     - ACCEPTED
     - FAILED
     - SETUP_NEEDED
+    - NOT_RUN
   description: >
-    The normalized verdict on one monitor node: accept it, fail it, or record
-    that it could not run because what it needs isn't set up. Only ACCEPTED
-    makes the node done under a normalized-result monitor kind; SETUP_NEEDED
-    carries a reason the same way FAILED does and never satisfies a
-    dependency.
+    The normalized verdict on one monitor node: accept it, fail it, record
+    that the Service it checks has no working setup (SETUP_NEEDED), or record
+    that something else stopped it before it ran (NOT_RUN). Only ACCEPTED makes
+    the node done under a normalized-result monitor kind; the others carry a
+    reason and never satisfy a dependency.
 
 MonitorNodeResultReportPayload:
   description: >
@@ -2601,11 +2626,51 @@ MonitorNodeResultReportPayload:
           type: string
           minLength: 1
           description: >
-            Why the node was accepted, failed or needs setup. A failure's or
-            setup-needed reason is shown on the node's row.
+            Why the node was accepted, failed, needs setup or did not run. Any
+            reason but an acceptance's is shown on the node's row.
+        step:
+          type: string
+          minLength: 1
+          description: >
+            For NOT_RUN, the exact step or command the person can take so the
+            node can run.
+
+TestReportCheckedBy:
+  type: object
+  additionalProperties: false
+  description: >
+    Who checked the Test. A person gives their verdict in the validation
+    walkthrough; the server records which signed-in person it was. A report
+    without `checkedBy` was an agent run.
+  required: [kind, userId]
+  properties:
+    kind:
+      type: string
+      enum: [PERSON]
+    userId:
+      type: string
+      format: uuid
+      description: The signed-in person, set by the server from the request.
+
+TestReportFailedStep:
+  type: object
+  additionalProperties: false
+  description: The step a person said went wrong, and what they saw.
+  required: [index]
+  properties:
+    index:
+      type: integer
+      minimum: 0
+      description: Zero-based position of the step in `steps`.
+    note:
+      type: string
+      minLength: 1
+      description: What the person saw, in their words.
 
 TestReportPayload:
-  description: The observed result of one run of one version of a requirement Test.
+  description: >
+    The observed result of one run of one version of a requirement Test, by an
+    agent or, when `checkedBy` says so, by a person.
   allOf:
     - $ref: "#/BaseReportPayload"
     - type: object
@@ -2631,12 +2696,24 @@ TestReportPayload:
         script:
           type: object
           additionalProperties: false
-          required: [path, commit, testVersion, wordingFingerprint]
+          required: [path, testVersion]
+          description: The script this run executed.
           properties:
             path: { type: string }
-            commit: { type: string }
+            commit:
+              type: string
+              description: The commit holding the script that ran. Absent when it was not saved to a branch.
             testVersion: { type: string }
-            wordingFingerprint: { type: string }
+            wordingFingerprint:
+              type: string
+              description: Fingerprint of the Test wording the script came from. Absent when it could not be established.
+            origin:
+              type: string
+              enum: [FOUND, BROUGHT_OVER, WRITTEN]
+              description: >
+                Whether the run used the script already where it worked, brought
+                it over from its recorded commit, or wrote it. Absent on reports
+                saved before this was recorded.
         reportType:
           type: string
           enum: [TEST_REPORT]
@@ -2679,9 +2756,10 @@ TestReportPayload:
           type: string
           enum: [PASSED, FAILED, SETUP_NEEDED]
           description: >
-            PASSED and FAILED mean the Test ran. SETUP_NEEDED means it could
-            not run because tests for what it checks are not set up yet; it is
-            never a pass.
+            PASSED and FAILED mean the Test ran. SETUP_NEEDED means no Service
+            is recorded as testing the one it checks, or the testing Service
+            has no test runner set up; it is never a pass. A run stopped by
+            anything else before a check ran saves no Test report.
         failureReason:
           type: string
           minLength: 1
@@ -2689,6 +2767,18 @@ TestReportPayload:
           description: >
             Why the run failed, or for SETUP_NEEDED what setup is missing.
             Null only when the run passed.
+        checkedBy:
+          $ref: "#/TestReportCheckedBy"
+        failedStep:
+          $ref: "#/TestReportFailedStep"
+        requirementsInDoubt:
+          type: array
+          description: >
+            Requirements the person who checked thinks this failure puts in
+            doubt, chosen from the Test's checked requirements. Present only on
+            a FAILED result a person gave.
+          items:
+            $ref: "./test-items.yaml#/TestRequirementCitation"
         evidence:
           type: array
           items:
@@ -2702,6 +2792,58 @@ TestReportPayload:
               url:
                 type: string
                 format: uri
+        media:
+          $ref: "#/TestReportMedia"
+
+TestReportMedia:
+  type: object
+  description: >
+    The video and screenshots one Test run saved. The files stay on the
+    computer that ran the Test; this names them and where they are held, and
+    never carries their contents or a local path.
+  additionalProperties: false
+  required: [runId, machineId, files]
+  properties:
+    runId:
+      type: string
+      format: uuid
+      description: The Run that keeps the files.
+    machineId:
+      type: string
+      minLength: 1
+      description: The paired machine that holds that Run.
+    files:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/TestReportMediaFile"
+
+TestReportMediaFile:
+  type: object
+  additionalProperties: false
+  required: [mediaId, fileName, mediaType]
+  properties:
+    mediaId:
+      type: string
+      format: uuid
+      nullable: true
+      description: Identifies the Run's copy, or null when the file could not be copied.
+    fileName:
+      type: string
+      minLength: 1
+      description: Plain file name, without a directory.
+    mediaType:
+      $ref: "#/TestReportMediaType"
+
+TestReportMediaType:
+  type: string
+  enum:
+    - image/png
+    - image/jpeg
+    - image/webp
+    - image/gif
+    - video/mp4
+    - video/webm
 
 FeatureSyncHandoffReportNote:
   type: object
@@ -2774,6 +2916,113 @@ ValidationStep:
       type: array
       items:
         $ref: "#/ValidationAction"
+    appUrl:
+      type: string
+      format: uri
+      description: Page of the running app where the person carries out this check, when known.
+    hasInterface:
+      type: boolean
+      description: >
+        Whether the person carries out this check in the app's interface, even
+        when no page is known. False means the check is a request or command,
+        named in `actions`. Older walkthroughs omit it; readers then treat a
+        step with an `appUrl` or no actions as an interface check.
+
+ValidationWalkthroughTest:
+  type: object
+  additionalProperties: false
+  required: [testId]
+  properties:
+    testId:
+      type: string
+      format: uuid
+    appUrl:
+      type: string
+      format: uri
+      description: Page of the running app where the Test starts, when known.
+    hasInterface:
+      type: boolean
+      description: >
+        Whether the person checks this Test in the app's interface, even when
+        no page is known. False means the Test is checked with a request or
+        command, named in `actions`. Omitted means the interface.
+    actions:
+      type: array
+      description: The request or command to run for a Test with no interface.
+      items:
+        $ref: "#/ValidationAction"
+
+ValidationCheckVerdict:
+  type: object
+  additionalProperties: false
+  description: >
+    The person's verdict on one check in a walkthrough. A Test's verdict points
+    at the Test report it saved; a skipped Test saves none. A one-off check's
+    verdict lives only here.
+  required: [check, verdict, decidedAt]
+  properties:
+    check:
+      $ref: "#/ValidationCheckRef"
+    verdict:
+      type: string
+      enum: [PASSED, FAILED, SKIPPED]
+    decidedAt:
+      type: string
+      format: date-time
+    testReportId:
+      type: string
+      format: uuid
+      description: The Test report saved for this verdict. Absent for one-off checks and skips.
+    note:
+      type: string
+      minLength: 1
+      description: What the person saw when a one-off check went wrong. A Test's note is on its Test report.
+
+ValidationCheckRef:
+  type: object
+  additionalProperties: false
+  description: One check in a walkthrough, either a Test or a one-off step by its position.
+  required: [kind]
+  properties:
+    kind:
+      type: string
+      enum: [TEST, ONE_OFF]
+    testId:
+      type: string
+      format: uuid
+      description: Required when `kind` is TEST.
+    stepIndex:
+      type: integer
+      minimum: 0
+      description: Zero-based position in the walkthrough's `validationSteps`. Required when `kind` is ONE_OFF.
+
+ValidationProgressReportPayload:
+  description: >
+    Payload for VALIDATION_PROGRESS reports: the verdicts a person has given so
+    far in one validation walkthrough. It is a child of the agent's
+    VALIDATION_WALKTHROUGH report, written only from a signed-in person's
+    session and kept apart from the agent's report so the agent's report never
+    changes. Each check appears at most once, with its latest verdict.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      additionalProperties: false
+      required:
+        - reportType
+        - walkthroughReportId
+        - verdicts
+      properties:
+        reportType:
+          type: string
+          enum:
+            - VALIDATION_PROGRESS
+        walkthroughReportId:
+          type: string
+          format: uuid
+        verdicts:
+          type: array
+          items:
+            $ref: "#/ValidationCheckVerdict"
 
 ValidationWalkthroughReportPayload:
   description: >
@@ -2795,6 +3044,20 @@ ValidationWalkthroughReportPayload:
           type: array
           items:
             $ref: "#/ValidationStep"
+        tests:
+          type: array
+          description: >
+            Approved Tests for the work, in the order the person should check
+            them. They come before the one-off `validationSteps`. Only the
+            identity is kept; readers show the Test as it is now.
+          items:
+            $ref: "#/ValidationWalkthroughTest"
+        appBaseUrl:
+          type: string
+          format: uri
+          description: >
+            Base address of the person's running app. Open app goes here when a
+            check's own page (`appUrl`) is not known.
 
 FeatureSyncHandoffReportPayload:
   description: >
@@ -3004,6 +3267,247 @@ InlineVisualReportPayload:
       type: string
       description: Styles for the markup. May be empty.
 
+RequirementTestsOutcome:
+  type: string
+  description: >
+    `LISTED` when the session recorded which requirements its work delivers and
+    which Tests check them, and nothing was drafted. `DRAFTED` when a person
+    asked for Tests and the drafting step finished. `FAILED` when either step did
+    not finish, or when the requirements or Tests it needed could not be read;
+    proposals it made before failing are still listed.
+  enum:
+    - LISTED
+    - DRAFTED
+    - FAILED
+
+RequirementTestsAddedTest:
+  type: object
+  additionalProperties: false
+  description: >
+    A Test the session proposed. It has no work-item ID until its proposal is
+    approved; the approved proposal's target is the Test.
+  required:
+    - proposalId
+  properties:
+    proposalId:
+      type: string
+      format: uuid
+
+RequirementTestsUpdatedTest:
+  type: object
+  additionalProperties: false
+  description: An existing Test the session proposed a change to.
+  required:
+    - testId
+    - proposalId
+  properties:
+    testId:
+      type: string
+      format: uuid
+    proposalId:
+      type: string
+      format: uuid
+      description: The newest of the session's proposals that change this Test.
+
+RequirementTestsUncoveredRequirement:
+  type: object
+  additionalProperties: false
+  required:
+    - featureId
+    - requirementId
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    requirementId:
+      type: string
+      format: uuid
+    reason:
+      type: string
+      minLength: 1
+      description: >
+        Why the requirement has no Test, when known: what the drafting step said,
+        or the Service choice that may mean none is wanted.
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >
+        One sentence on what a Test of this requirement would check, written by
+        the session's agent. It is a plan, not a drafted Test. Absent on reports
+        saved before plans were recorded.
+
+RequirementTestsCoveredMockup:
+  type: object
+  additionalProperties: false
+  description: A delivered Mockup that a live or proposed Test checks.
+  required:
+    - featureId
+    - mockupId
+    - tests
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature the Mockup shows, as judged by the session's agent.
+    mockupId:
+      type: string
+      format: uuid
+    tests:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/RequirementTestsCoveringTest"
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >
+        One sentence on what a Test of this Mockup would check. Shown if
+        every Test covering it is later rejected.
+
+RequirementTestsUncoveredMockup:
+  type: object
+  additionalProperties: false
+  description: A delivered Mockup that no live or proposed Test checks.
+  required:
+    - featureId
+    - mockupId
+  properties:
+    featureId:
+      type: string
+      format: uuid
+      description: The Feature the Mockup shows, as judged by the session's agent.
+    mockupId:
+      type: string
+      format: uuid
+    reason:
+      type: string
+      minLength: 1
+      description: Why the Mockup has no Test, when known.
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: One sentence on what a Test of this Mockup would check.
+
+RequirementTestsCoveringTest:
+  type: object
+  additionalProperties: false
+  description: >
+    A Test that checks a requirement: a live Test by `testId`, or a proposed one
+    still waiting for approval by `proposalId`. Exactly one is set.
+  properties:
+    testId:
+      type: string
+      format: uuid
+    proposalId:
+      type: string
+      format: uuid
+
+RequirementTestsCoveredRequirement:
+  type: object
+  additionalProperties: false
+  required:
+    - featureId
+    - requirementId
+    - tests
+  properties:
+    featureId:
+      type: string
+      format: uuid
+    requirementId:
+      type: string
+      format: uuid
+    tests:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/RequirementTestsCoveringTest"
+    plan:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >
+        One sentence on what a Test of this requirement would check. Shown if
+        every Test covering it is later rejected.
+
+RequirementTestsReportPayload:
+  description: >
+    Payload for REQUIREMENT_TESTS reports: the requirements a coding session's
+    work delivers, which Tests check them, the Tests it added and updated when a
+    person asked, and the requirements that still have none. Saved whether or not the session changed files. Each report
+    covers the whole session so far, so readers use the newest one. It refers to
+    Tests and requirements by ID only; readers look up the wording.
+  allOf:
+    - $ref: "#/BaseReportPayload"
+    - type: object
+      required:
+        - reportType
+        - outcome
+        - testsAdded
+        - testsUpdated
+        - requirementsWithoutTests
+        - unreadableFeatureIds
+      properties:
+        reportType:
+          type: string
+          enum:
+            - REQUIREMENT_TESTS
+        outcome:
+          $ref: "#/RequirementTestsOutcome"
+        failureReason:
+          type: string
+          minLength: 1
+          description: >
+            Why listing or drafting failed. Present only when `outcome` is
+            `FAILED`.
+        testsAdded:
+          type: array
+          items:
+            $ref: "#/RequirementTestsAddedTest"
+        testsUpdated:
+          type: array
+          items:
+            $ref: "#/RequirementTestsUpdatedTest"
+        requirementsWithTests:
+          type: array
+          description: >
+            Delivered requirements that a live or proposed Test checks, with
+            those Tests. Absent on reports saved before coverage was recorded.
+          items:
+            $ref: "#/RequirementTestsCoveredRequirement"
+        requirementsWithoutTests:
+          type: array
+          description: >
+            Delivered requirements that no live or proposed Test checks. Leaves
+            out requirements a person marked as not wanting Tests, directly or
+            through a Service.
+          items:
+            $ref: "#/RequirementTestsUncoveredRequirement"
+        mockupsWithTests:
+          type: array
+          description: >
+            Delivered Mockups that a live or proposed Test checks. Absent on
+            reports saved before Mockups were listed.
+          items:
+            $ref: "#/RequirementTestsCoveredMockup"
+        mockupsWithoutTests:
+          type: array
+          description: >
+            Delivered Mockups that no live or proposed Test checks. Leaves out
+            Mockups a person marked as not wanting Tests.
+          items:
+            $ref: "#/RequirementTestsUncoveredMockup"
+        unreadableFeatureIds:
+          type: array
+          description: >
+            Features that mention the task but whose requirements could not be
+            read, so requirements may be missing from this list.
+          items:
+            type: string
+            format: uuid
+
 ReportPayload:
   oneOf:
     - $ref: "#/EvidencePipelineReportPayload"
@@ -3035,6 +3539,8 @@ ReportPayload:
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
     - $ref: "#/InlineVisualReportPayload"
+    - $ref: "#/RequirementTestsReportPayload"
+    - $ref: "#/ValidationProgressReportPayload"
   discriminator:
     propertyName: reportType
     mapping:
@@ -3067,6 +3573,8 @@ ReportPayload:
       EVAL_ATTEMPT: "./eval-runs.yaml#/EvalAttemptReportPayload"
       EVAL_HUMAN_REVIEW: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
       INLINE_VISUAL: "#/InlineVisualReportPayload"
+      REQUIREMENT_TESTS: "#/RequirementTestsReportPayload"
+      VALIDATION_PROGRESS: "#/ValidationProgressReportPayload"
 
 OtherReportPayload:
   oneOf:
@@ -3098,6 +3606,8 @@ OtherReportPayload:
     - $ref: "./eval-runs.yaml#/EvalAttemptReportPayload"
     - $ref: "./eval-runs.yaml#/EvalHumanReviewReportPayload"
     - $ref: "#/InlineVisualReportPayload"
+    - $ref: "#/RequirementTestsReportPayload"
+    - $ref: "#/ValidationProgressReportPayload"
 
 CreateReportEntityDto:
   type: object
@@ -3267,6 +3777,8 @@ CreateReportDtoOther:
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
               INLINE_VISUAL,
+              REQUIREMENT_TESTS,
+              VALIDATION_PROGRESS,
             ]
         payload:
           $ref: "#/OtherReportPayload"
@@ -3630,6 +4142,8 @@ ReportDtoOther:
               EVAL_ATTEMPT,
               EVAL_HUMAN_REVIEW,
               INLINE_VISUAL,
+              REQUIREMENT_TESTS,
+              VALIDATION_PROGRESS,
             ]
         payload:
           $ref: "#/OtherReportPayload"
@@ -4280,10 +4794,14 @@ ReportUsageTrends:
 
 ProjectChangeRecord:
   type: object
-  required: [report, commits]
+  required: [report, commits, committed]
   properties:
     report:
       $ref: "#/ReportDto"
+    committed:
+      type: boolean
+      description: >-
+        True when a commit is linked to this record, or a Changes page commit marked it committed without a link.
     commits:
       type: array
       items:
@@ -4376,7 +4894,8 @@ ChangesCommitRequest:
 ProjectChangeCommitPlace:
   type: object
   additionalProperties: false
-  required: [serviceId, serviceName, place, uncommittedRecordCount, sessionCount]
+  required:
+    [serviceId, serviceName, place, uncommittedRecordCount, sessionCount]
   description: One checkout a Changes page commit can run in, with the uncommitted change records recorded there.
   properties:
     serviceId:
@@ -4422,7 +4941,8 @@ ProjectChangeCommitEntityRef:
 ProjectChangeCommitRequestCommit:
   type: object
   additionalProperties: false
-  required: [reportId, hash, branch, origin, implementReportIds, tasks, agentSessions]
+  required:
+    [reportId, hash, branch, origin, implementReportIds, tasks, agentSessions]
   properties:
     reportId:
       type: string
@@ -4450,6 +4970,18 @@ ProjectChangeCommitRequestCommit:
       items:
         $ref: "#/ProjectChangeCommitEntityRef"
 
+ProjectChangeCommitUnlinkedRecord:
+  type: object
+  additionalProperties: false
+  required: [implementReportId]
+  properties:
+    implementReportId:
+      type: string
+      format: uuid
+    title:
+      type: string
+      description: The record's task or other focal item. Absent when it cannot be read.
+
 ProjectChangeCommitRequest:
   type: object
   additionalProperties: false
@@ -4465,6 +4997,7 @@ ProjectChangeCommitRequest:
     - createdAt
     - status
     - commits
+    - unlinkedRecords
     - leftUncommitted
   description: >-
     One Changes page commit request and its current result. `running` while its session has not settled and no
@@ -4512,10 +5045,20 @@ ProjectChangeCommitRequest:
       description: Commits made, and records linked to existing commits, so far.
       items:
         $ref: "#/ProjectChangeCommitRequestCommit"
+    unlinkedRecords:
+      type: array
+      description: Change records the request marked committed without a commit link.
+      items:
+        $ref: "#/ProjectChangeCommitUnlinkedRecord"
     leftUncommitted:
       type: array
       items:
         $ref: "./conversations.yaml#/CommitLeftUncommittedItem"
+    refusedCommands:
+      type: array
+      description: Commands the machine refused during the request. Absent on requests finished before refusals were recorded.
+      items:
+        $ref: "./conversations.yaml#/CommitRefusedCommand"
 
 ProjectChangeCommitRequests:
   type: object

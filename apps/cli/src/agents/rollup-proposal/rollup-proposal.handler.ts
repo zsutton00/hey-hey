@@ -14,8 +14,12 @@ import type {
   RollupProposalPromptInput,
 } from './rollup-proposal-prompt';
 import { buildRollupProposalPrompt } from './rollup-proposal-prompt';
-import { Configuration, TasksApi } from '@hey-hey/contracts/api';
-import { type TaskResponseDto } from '@hey-hey/contracts/api/models';
+import { Configuration, TasksApi, WorkItemTypesApi } from '@hey-hey/contracts/api';
+import { withAgentSectionText } from '../entity-context/agent-section-text';
+import {
+  type TaskResponseDto,
+  type WorkItemTypeDefinitionDto,
+} from '@hey-hey/contracts/api/models';
 
 type EnrichedPayload = LocalRollupProposalPromptPayload & {
   _enriched?: RollupProposalPromptInput;
@@ -34,6 +38,46 @@ interface TaskReadScope {
 
 const toTaskSections = (sections: TaskResponseDto['sections']) =>
   (sections ?? []).map((s) => ({ key: s.key, content: s.materializedMarkdown }));
+
+/** Agents read whole sections here; image bytes become a short note. */
+const withAgentSections = async (
+  configuration: Configuration,
+  scope: Omit<TaskReadScope, 'client'>,
+  tasks: readonly TaskResponseDto[],
+): Promise<TaskResponseDto[]> => {
+  const typesApi = new WorkItemTypesApi(configuration);
+  const definitions = new Map<string, Promise<WorkItemTypeDefinitionDto | undefined>>();
+  const definitionFor = (typeKey: string) => {
+    if (!definitions.has(typeKey)) {
+      definitions.set(
+        typeKey,
+        typesApi
+          .organizationsOrganizationIdProjectsProjectIdWorkItemTypesTypeKeyGet({
+            organizationId: scope.organizationId,
+            projectId: scope.projectId,
+            typeKey,
+          })
+          .then((response) => response.data.data?.definition)
+          .catch((error: unknown) => {
+            const status =
+              isAxiosError(error) && error.response ? String(error.response.status) : 'no response';
+            throw new Error(
+              `Rollup proposal could not read work-item type ${typeKey}: HTTP ${status}.`,
+              { cause: error },
+            );
+          }),
+      );
+    }
+    return definitions.get(typeKey)!;
+  };
+  return Promise.all(
+    tasks.map(async (task) =>
+      task.sections
+        ? { ...task, sections: withAgentSectionText(task.sections, await definitionFor(task.type)) }
+        : task,
+    ),
+  );
+};
 
 const readTask = async (scope: TaskReadScope, taskId: string): Promise<TaskResponseDto> => {
   let task: TaskResponseDto | undefined;
@@ -108,13 +152,18 @@ export const rollupProposalHandler: PromptTypeHandler<LocalRollupProposalPromptP
     }
 
     const accessToken = await deps.auth.getAccessToken();
+    const configuration = new Configuration({ accessToken, basePath: deps.apiBaseUrl });
     const scope: TaskReadScope = {
-      client: new TasksApi(new Configuration({ accessToken, basePath: deps.apiBaseUrl })),
+      client: new TasksApi(configuration),
       organizationId,
       projectId,
     };
     const taskData = await readTask(scope, payload.taskId);
-    const ancestorData = await readAncestors(scope, taskData);
+    const ancestorData = await withAgentSections(
+      configuration,
+      scope,
+      await readAncestors(scope, taskData),
+    );
 
     deps.logger.debug('rollup_proposal.prepare.fetched', {
       runId: run.agentic_session_id,

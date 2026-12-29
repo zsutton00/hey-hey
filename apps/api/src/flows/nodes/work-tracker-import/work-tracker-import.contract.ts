@@ -43,9 +43,7 @@ export const workTrackerConfigurationSchema: z.ZodType<WorkTrackerImportConfigur
       machineId: z.string().uuid(),
       provider: z.nativeEnum(WorkTrackerImportConfiguration.ProviderEnum),
       resolvedFrontierModel: z.string().trim().min(1),
-      reasoningEffort: z.nativeEnum(
-        WorkTrackerImportConfiguration.ReasoningEffortEnum,
-      ),
+      reasoningEffort: z.string().min(1),
       fastMode: z.boolean().optional(),
     })
     .strict();

@@ -1,7 +1,6 @@
 import {
   AgentSessionConfigV2TypeEnum,
   AgentSessionConfigV2VersionEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   type AgentSessionConfigV2,
   type AgentSessionDto,
 } from "@hey-hey/ui-common/api";
@@ -9,14 +8,6 @@ import type { SurfaceSelection } from "@hey-hey/ui-common/components";
 
 /** Browser-memory key for the runtime a fresh local onboarding setup starts from. */
 export const LOCAL_ONBOARDING_SURFACE_ID = "onboarding";
-
-function isEffort(
-  value: string,
-): value is ConversationStartRunRequestDtoReasoningEffortEnum {
-  return Object.values(ConversationStartRunRequestDtoReasoningEffortEnum).some(
-    (effort) => effort === value,
-  );
-}
 
 /** The versioned coding configuration persisted on the onboarding session. */
 export const toOnboardingSessionConfig = (
@@ -49,8 +40,7 @@ export const savedOnboardingRuntime = (
   return {
     provider: session.provider,
     model: config.model,
-    reasoningEffort:
-      config.effort && isEffort(config.effort) ? config.effort : null,
+    reasoningEffort: config.effort || null,
     ...(config.fastMode !== undefined ? { fastMode: config.fastMode } : {}),
   };
 };

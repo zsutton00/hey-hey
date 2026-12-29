@@ -16,6 +16,7 @@ import {
 } from "../../../api";
 import { toOpenApiProjectId } from "../../../clients/contractIdentifierAdapters";
 import { useCreateAgentSession } from "../../../data/hooks/useCreateAgentSession";
+import { useProjectAccess } from "../../ProjectAccess";
 
 export interface AlignmentCheckContentProps {
   organizationId: string;
@@ -36,6 +37,7 @@ export const AlignmentCheckContent: React.FC<AlignmentCheckContentProps> = ({
   onSessionCreated,
   buildSessionPath,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [error, setError] = useState<string | null>(null);
 
   const { mutate: createSession, isPending: creating } = useCreateAgentSession({
@@ -108,15 +110,17 @@ export const AlignmentCheckContent: React.FC<AlignmentCheckContentProps> = ({
         </Box>
       )}
 
-      <Button
-        variant="outlined"
-        size="small"
-        startIcon={isLoading ? <CircularProgress size={16} /> : <SyncIcon />}
-        onClick={handleCheckAlignment}
-        disabled={isLoading || designDocIds.length === 0}
-      >
-        {creating ? "Starting…" : "Check Alignment"}
-      </Button>
+      {startAgentSessions && (
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={isLoading ? <CircularProgress size={16} /> : <SyncIcon />}
+          onClick={handleCheckAlignment}
+          disabled={isLoading || designDocIds.length === 0}
+        >
+          {creating ? "Starting…" : "Check Alignment"}
+        </Button>
+      )}
     </Stack>
   );
 };

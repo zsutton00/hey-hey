@@ -12,8 +12,6 @@ const legacyApiEnumExports = [
   'export type { WebSocketConversationUpdatedEventAllOfChangeTypeEnum as WebSocketConversationUpdatedEventChangeTypeEnum } from "./web-socket-conversation-updated-event-all-of.js";',
   'export { AgentProviderId as ConversationStartRunRequestDtoProviderEnum } from "./agent-provider-id.js";',
   'export type { AgentProviderId as ConversationStartRunRequestDtoProviderEnum } from "./agent-provider-id.js";',
-  'export { StartRunPromptPayloadReasoningEffortEnum as ConversationStartRunRequestDtoReasoningEffortEnum } from "./start-run-prompt-payload.js";',
-  'export type { StartRunPromptPayloadReasoningEffortEnum as ConversationStartRunRequestDtoReasoningEffortEnum } from "./start-run-prompt-payload.js";',
   'export { CodingPromptUserMessageAllOfTypeEnum as CodingPromptUserMessageTypeEnum } from "./coding-prompt-user-message-all-of.js";',
   'export type { CodingPromptUserMessageAllOfTypeEnum as CodingPromptUserMessageTypeEnum } from "./coding-prompt-user-message-all-of.js";',
   'export { CodingPromptUserMessageAllOfNextActionEnum as CodingPromptUserMessageNextActionEnum } from "./coding-prompt-user-message-all-of.js";',

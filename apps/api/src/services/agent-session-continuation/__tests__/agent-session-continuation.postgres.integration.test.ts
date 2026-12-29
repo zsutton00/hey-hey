@@ -19,6 +19,7 @@ import { ControllerBindingCookieService } from '../../controller-authorization/c
 import { EvalRunService } from '../../eval-runs/eval-run.service';
 import { ProjectReportLaunchService } from '../../project-reports/project-report-launch.service';
 import { ProposalAgentFixService } from '../../proposal/proposal-agent-fix.service';
+import { SuggestionDecisionService } from '../../suggestion-decision.service';
 import { ConversationWorkflowService } from '../../workflows/conversation-workflow.service';
 import { FlowExecutionService } from '../../workflows/flow-execution.service';
 import { NodeExecutionService } from '../../workflows/node-execution.service';
@@ -1295,6 +1296,7 @@ describeDatabase('Starting on a session with no computer, over HTTP', () => {
         { provide: ProjectReportLaunchService, useValue: assertNothing },
         { provide: EvalRunService, useValue: assertNothing },
         { provide: ProposalAgentFixService, useValue: assertNothing },
+        { provide: SuggestionDecisionService, useValue: unused },
         { provide: ConversationWorkflowService, useValue: unused },
         { provide: WorkflowExecutionService, useValue: unused },
         { provide: NodeExecutionService, useValue: unused },

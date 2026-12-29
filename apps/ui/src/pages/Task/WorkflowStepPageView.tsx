@@ -58,6 +58,7 @@ import type {
   NormalizedWorkflowStepEdge,
   WorkflowWorkItem,
 } from "../../utils/workflowStepEdges";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 type WorkflowStepPageActiveTab =
   "step" | "conversations" | "data-debug" | "admin";
@@ -204,6 +205,7 @@ export const WorkflowStepPageView: React.FC<WorkflowStepPageViewProps> = ({
   onCancelDelete,
   onConfirmDelete,
 }) => {
+  const { changeContent } = useProjectAccess();
   const stepCount = graphData?.steps.length ?? 0;
   const edgeCount = graphData?.edges.length ?? 0;
   const tabs: DetailPageTab[] = [
@@ -501,17 +503,19 @@ export const WorkflowStepPageView: React.FC<WorkflowStepPageViewProps> = ({
           <AdminTab
             metadataItems={adminMetadataItems}
             actions={
-              <Button
-                startIcon={<DeleteIcon />}
-                onClick={onDeleteClick}
-                variant="outlined"
-                color="error"
-                disabled={isDeletingStep}
-                size="small"
-                data-testid="workflow-step-delete-button"
-              >
-                Delete
-              </Button>
+              changeContent ? (
+                <Button
+                  startIcon={<DeleteIcon />}
+                  onClick={onDeleteClick}
+                  variant="outlined"
+                  color="error"
+                  disabled={isDeletingStep}
+                  size="small"
+                  data-testid="workflow-step-delete-button"
+                >
+                  Delete
+                </Button>
+              ) : undefined
             }
           />
         )}

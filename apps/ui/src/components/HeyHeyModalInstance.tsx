@@ -5,6 +5,7 @@ import { AdvancedSearch } from "@hey-hey/ui-common/components/AdvancedSearch";
 import type { SearchEntity } from "@hey-hey/ui-common/components/AdvancedSearch";
 import { CreateDocumentContent } from "@hey-hey/ui-common/components/DesignDoc";
 import { EntityIcon } from "@hey-hey/ui-common/components/Entity";
+import { ProjectAccessProvider } from "@hey-hey/ui-common/components/ProjectAccess";
 import { EntityPreview } from "@hey-hey/ui-common/components/shared/EntityPreview";
 import { EntityViewerLoader } from "@hey-hey/ui-common/components/EntityViewer";
 import { SuggestedActionTaskModal } from "@hey-hey/ui-common/components/Modals";
@@ -319,7 +320,12 @@ export function HeyHeyModalInstance({
 
   return (
     <ProjectContext.Provider value={projectContextValue}>
-      {renderModal()}
+      <ProjectAccessProvider
+        organizationId={currentOrgId}
+        projectId={projectId}
+      >
+        {renderModal()}
+      </ProjectAccessProvider>
     </ProjectContext.Provider>
   );
 }

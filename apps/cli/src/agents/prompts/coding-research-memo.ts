@@ -4,6 +4,7 @@ import type {
   CodingResearchUncertainty,
   CodingResearchUpdate,
 } from '@hey-hey/contracts/api/models';
+import { withoutImageData } from '../entity-context/agent-section-text';
 
 interface ResearchMemoEvidence {
   frame: Record<string, unknown>;
@@ -44,7 +45,7 @@ export const renderCodingResearchMemo = (
           '',
           '## Reconciliation updates',
           '```json',
-          JSON.stringify(evidence.updates, null, 2),
+          JSON.stringify(withoutImageData(evidence.updates), null, 2),
           '```',
           '',
           '## Implementation-readiness evidence',

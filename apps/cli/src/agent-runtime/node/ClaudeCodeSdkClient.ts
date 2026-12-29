@@ -1,4 +1,7 @@
-import type { RunAttachmentContent } from '../../shared/runtime/utils/run-attachment-format';
+import {
+  runAttachmentImageLabel,
+  type RunAttachmentContent,
+} from '../../shared/runtime/utils/run-attachment-format';
 /**
  * Claude Code SDK Client.
  *
@@ -109,7 +112,10 @@ export type ClaudeCodeSandboxSettings = {
 
 export interface ClaudeCodeWorkspaceContainment {
   readonly additionalDirectories: readonly string[];
-  readonly settings: { readonly sandbox: ClaudeCodeSandboxSettings };
+  readonly settings: {
+    readonly sandbox: ClaudeCodeSandboxSettings;
+    readonly permissions?: { readonly allow: readonly string[] } | undefined;
+  };
   readonly settingSources: readonly string[];
 }
 
@@ -654,11 +660,15 @@ export class ClaudeCodeSdkClient {
     }
 
     const askTools = config.alwaysAskTools ?? [];
+    const permissions = {
+      ...config.workspaceContainment?.settings.permissions,
+      ...(askTools.length > 0 ? { ask: [...askTools] } : {}),
+    };
     args.push(
       '--settings',
       JSON.stringify({
         ...config.workspaceContainment?.settings,
-        ...(askTools.length > 0 ? { permissions: { ask: [...askTools] } } : {}),
+        ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
         fastMode: config.fastMode,
         ...(config.toolExecutionHooks
           ? {
@@ -1180,20 +1190,25 @@ export function claudeTurnContent(
   if (attachments.length === 0) return prompt;
   return [
     { type: 'text' as const, text: prompt },
-    ...attachments.map((content) =>
+    ...attachments.flatMap((content) =>
       content.kind === 'text'
-        ? {
-            type: 'text' as const,
-            text: 'File: ' + content.fileName + '\n' + content.text,
-          }
-        : {
-            type: 'image' as const,
-            source: {
-              type: 'base64' as const,
-              media_type: content.mediaType,
-              data: content.data,
+        ? [
+            {
+              type: 'text' as const,
+              text: 'File: ' + content.fileName + '\n' + content.text,
             },
-          },
+          ]
+        : [
+            { type: 'text' as const, text: runAttachmentImageLabel(content) },
+            {
+              type: 'image' as const,
+              source: {
+                type: 'base64' as const,
+                media_type: content.mediaType,
+                data: content.data,
+              },
+            },
+          ],
     ),
   ];
 }

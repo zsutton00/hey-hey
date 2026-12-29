@@ -13,6 +13,7 @@ import {
 } from "../../../api";
 import type { FieldComponentProps, FieldConfig } from "./types";
 import { useAccessRequestDecision } from "./useAccessRequestDecision";
+import { useProjectAccess } from "../../ProjectAccess";
 type ServiceScopeFieldConfig = Omit<FieldConfig, "payload"> & {
   payload: AgentRequestServiceScopePayload;
 };
@@ -30,6 +31,7 @@ const namesFor = (
 export const AgentServiceScopeRequestField: React.FC<
   AgentServiceScopeRequestFieldProps
 > = ({ config, context, disabled = false, isSubmitted = false }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { organizationId, projectId, agentSessionId } = context;
   const { services, isLoading, error } = useServices(organizationId, {
     projectId,
@@ -210,28 +212,30 @@ export const AgentServiceScopeRequestField: React.FC<
           {deliveryError}
         </Alert>
       ) : null}
-      <Stack direction="row" spacing={1}>
-        <Button
-          variant="contained"
-          disabled={disabledButtons || approveBlocked}
-          onClick={() =>
-            void submit("approve", {
-              servicePlaceChoices: Object.values(choices),
-            })
-          }
-          data-testid="agent-service-scope-approve"
-        >
-          Approve
-        </Button>
-        <Button
-          variant="outlined"
-          disabled={disabledButtons}
-          onClick={() => void submit("deny")}
-          data-testid="agent-service-scope-deny"
-        >
-          Deny
-        </Button>
-      </Stack>
+      {startAgentSessions && (
+        <Stack direction="row" spacing={1}>
+          <Button
+            variant="contained"
+            disabled={disabledButtons || approveBlocked}
+            onClick={() =>
+              void submit("approve", {
+                servicePlaceChoices: Object.values(choices),
+              })
+            }
+            data-testid="agent-service-scope-approve"
+          >
+            Approve
+          </Button>
+          <Button
+            variant="outlined"
+            disabled={disabledButtons}
+            onClick={() => void submit("deny")}
+            data-testid="agent-service-scope-deny"
+          >
+            Deny
+          </Button>
+        </Stack>
+      )}
     </Stack>
   );
 };

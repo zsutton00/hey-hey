@@ -4,16 +4,16 @@ import type { AgentRequestReviewFileScopePayload } from "../../../api";
 import { useServices } from "../../../data/hooks/useServices";
 import { useSubmitControllerAuthorizedPermissionDecision } from "../../../data/hooks/useSubmitControllerAuthorizedPermissionDecision";
 import type { FieldComponentProps, FieldConfig } from "./types";
+import { useProjectAccess } from "../../ProjectAccess";
 
 type ReviewFileScopeFieldConfig = Omit<FieldConfig, "payload"> & {
   payload: AgentRequestReviewFileScopePayload;
 };
 
-export interface AgentReviewFileScopeRequestFieldProps
-  extends Omit<
-    FieldComponentProps<AgentRequestReviewFileScopePayload>,
-    "config"
-  > {
+export interface AgentReviewFileScopeRequestFieldProps extends Omit<
+  FieldComponentProps<AgentRequestReviewFileScopePayload>,
+  "config"
+> {
   config: ReviewFileScopeFieldConfig;
 }
 
@@ -22,12 +22,13 @@ type DeliveryState = "idle" | "submitting" | "delivered" | "failed";
 export const AgentReviewFileScopeRequestField: React.FC<
   AgentReviewFileScopeRequestFieldProps
 > = ({ config, context, disabled = false, isSubmitted = false }) => {
+  const { startAgentSessions } = useProjectAccess();
   const { organizationId, projectId, agentSessionId } = context;
   const { submit: submitControllerDecision } =
     useSubmitControllerAuthorizedPermissionDecision(
       organizationId,
       projectId,
-      agentSessionId
+      agentSessionId,
     );
   const { services, isLoading, error } = useServices(organizationId, {
     projectId,
@@ -41,10 +42,10 @@ export const AgentReviewFileScopeRequestField: React.FC<
   const files = React.useMemo(() => Array.from(request.files), [request.files]);
   const serviceNames = React.useMemo(
     () => new Map(services.map((service) => [service.id, service.name])),
-    [services]
+    [services],
   );
   const hasUnresolvedService = files.some(
-    (file) => !serviceNames.has(file.serviceId)
+    (file) => !serviceNames.has(file.serviceId),
   );
   const settled = payload.decision !== undefined && payload.decision !== null;
   const disabledButtons =
@@ -59,7 +60,7 @@ export const AgentReviewFileScopeRequestField: React.FC<
       if (disabledButtons) return;
       if (!agentSessionId) {
         setDeliveryError(
-          "Missing agent session id — cannot route the Review file decision."
+          "Missing agent session id — cannot route the Review file decision.",
         );
         setDeliveryState("failed");
         return;
@@ -81,7 +82,7 @@ export const AgentReviewFileScopeRequestField: React.FC<
         setDeliveryError(
           submissionError instanceof Error
             ? submissionError.message
-            : "Failed to route the Review file decision."
+            : "Failed to route the Review file decision.",
         );
         setDeliveryState("failed");
       }
@@ -94,7 +95,7 @@ export const AgentReviewFileScopeRequestField: React.FC<
       request.idempotencyToken,
       request.sessionId,
       submitControllerDecision,
-    ]
+    ],
   );
 
   if (isLoading) {
@@ -148,24 +149,26 @@ export const AgentReviewFileScopeRequestField: React.FC<
           {deliveryError}
         </Alert>
       ) : null}
-      <Stack direction="row" spacing={1}>
-        <Button
-          variant="contained"
-          disabled={disabledButtons || Boolean(error) || hasUnresolvedService}
-          onClick={() => void submit("approve")}
-          data-testid="agent-review-file-scope-approve"
-        >
-          Approve files
-        </Button>
-        <Button
-          variant="outlined"
-          disabled={disabledButtons}
-          onClick={() => void submit("deny")}
-          data-testid="agent-review-file-scope-deny"
-        >
-          Deny
-        </Button>
-      </Stack>
+      {startAgentSessions && (
+        <Stack direction="row" spacing={1}>
+          <Button
+            variant="contained"
+            disabled={disabledButtons || Boolean(error) || hasUnresolvedService}
+            onClick={() => void submit("approve")}
+            data-testid="agent-review-file-scope-approve"
+          >
+            Approve files
+          </Button>
+          <Button
+            variant="outlined"
+            disabled={disabledButtons}
+            onClick={() => void submit("deny")}
+            data-testid="agent-review-file-scope-deny"
+          >
+            Deny
+          </Button>
+        </Stack>
+      )}
     </Stack>
   );
 };

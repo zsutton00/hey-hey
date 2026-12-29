@@ -1,7 +1,5 @@
-import {
-  ConversationStartRunRequestDtoProviderEnum,
-  type ConversationStartRunRequestDtoReasoningEffortEnum,
-} from "../../api";
+import { ConversationStartRunRequestDtoProviderEnum } from "../../api";
+import { isReasoningEffortId } from "./reasoningEffort";
 import type { ModelServiceTier } from "./capabilityCatalog";
 import { listProviders } from "./capabilityCatalog";
 import { reconcileSurfaceSelection } from "./surfaceSelectionMemory";
@@ -16,7 +14,7 @@ export type ModelSelectionFavoriteId = string & {
 export interface ModelSelectionConfiguration {
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum | null;
+  reasoningEffort: string | null;
   serviceTier?: ModelServiceTier;
 }
 
@@ -48,15 +46,6 @@ const isProvider = (
   value === ConversationStartRunRequestDtoProviderEnum.Opencode ||
   value === ConversationStartRunRequestDtoProviderEnum.Antigravity;
 
-const isEffort = (
-  value: unknown,
-): value is ConversationStartRunRequestDtoReasoningEffortEnum =>
-  value === "low" ||
-  value === "medium" ||
-  value === "high" ||
-  value === "xhigh" ||
-  value === "max";
-
 const parseFavorite = (value: unknown): ModelSelectionFavorite | null => {
   if (!isRecord(value)) return null;
   if (
@@ -67,7 +56,8 @@ const parseFavorite = (value: unknown): ModelSelectionFavorite | null => {
     !isProvider(value.provider) ||
     typeof value.model !== "string" ||
     value.model.length === 0 ||
-    (value.reasoningEffort !== null && !isEffort(value.reasoningEffort)) ||
+    (value.reasoningEffort !== null &&
+      !isReasoningEffortId(value.reasoningEffort)) ||
     (value.serviceTier !== undefined && value.serviceTier !== "priority")
   ) {
     return null;

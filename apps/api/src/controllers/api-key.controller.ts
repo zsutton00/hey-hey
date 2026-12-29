@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Controller,
   Get,
@@ -127,6 +128,7 @@ export class ApiKeyWithSecretDto extends ApiKeyResponseDto {
 }
 
 @ApiTags('API Keys')
+@NotProjectChange('accountAction')
 @Controller('api/v1/organizations/:organizationId/api-keys')
 @UseGuards(JwtAuthGuard, OrganizationGuard)
 @ApiBearerAuth()

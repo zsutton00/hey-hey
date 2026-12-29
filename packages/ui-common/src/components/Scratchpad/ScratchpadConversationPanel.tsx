@@ -31,6 +31,7 @@ import {
 import { bindGraphConversationAgentSessionMachine } from "../InteractionComponent/bindGraphConversationAgentSessionMachine";
 import type { ScratchpadItem } from "./types";
 import type { AgentSessionDto } from "../../api";
+import { useProjectAccess } from "../ProjectAccess";
 
 interface ScratchpadConversationPanelProps {
   items: ScratchpadItem[];
@@ -39,6 +40,7 @@ interface ScratchpadConversationPanelProps {
 export const ScratchpadConversationPanel: React.FC<
   ScratchpadConversationPanelProps
 > = ({ items }) => {
+  const { startAgentSessions } = useProjectAccess();
   const location = useLocation();
   const userIdentity = useUserIdentity();
   const pathService = usePathService();
@@ -247,27 +249,29 @@ export const ScratchpadConversationPanel: React.FC<
   if (agentSession) {
     return (
       <>
-        <RuntimeModelSelector
-          testIdPrefix="scratchpad-conversation"
-          catalogSource={catalogSource}
-          provider={displayedSelection?.provider ?? null}
-          model={displayedSelection?.model ?? null}
-          reasoningEffort={displayedSelection?.reasoningEffort ?? null}
-          fastMode={displayedSelection?.fastMode ?? false}
-          onProviderChange={(provider) =>
-            updateSelection((current) => ({ ...current, provider }))
-          }
-          onModelChange={(model) =>
-            updateSelection((current) => ({ ...current, model }))
-          }
-          onReasoningEffortChange={(reasoningEffort) =>
-            updateSelection((current) => ({ ...current, reasoningEffort }))
-          }
-          onFastModeChange={(fastMode) =>
-            updateSelection((current) => ({ ...current, fastMode }))
-          }
-          machineSelection={machineSelection}
-        />
+        {startAgentSessions && (
+          <RuntimeModelSelector
+            testIdPrefix="scratchpad-conversation"
+            catalogSource={catalogSource}
+            provider={displayedSelection?.provider ?? null}
+            model={displayedSelection?.model ?? null}
+            reasoningEffort={displayedSelection?.reasoningEffort ?? null}
+            fastMode={displayedSelection?.fastMode ?? false}
+            onProviderChange={(provider) =>
+              updateSelection((current) => ({ ...current, provider }))
+            }
+            onModelChange={(model) =>
+              updateSelection((current) => ({ ...current, model }))
+            }
+            onReasoningEffortChange={(reasoningEffort) =>
+              updateSelection((current) => ({ ...current, reasoningEffort }))
+            }
+            onFastModeChange={(fastMode) =>
+              updateSelection((current) => ({ ...current, fastMode }))
+            }
+            machineSelection={machineSelection}
+          />
+        )}
         <EntityConversationChat
           organizationId={organizationId}
           projectId={projectId}
@@ -281,6 +285,10 @@ export const ScratchpadConversationPanel: React.FC<
         />
       </>
     );
+  }
+
+  if (!startAgentSessions) {
+    return null;
   }
 
   return (

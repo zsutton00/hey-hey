@@ -17,6 +17,7 @@ import {
   type TestItemCitation,
   type TestRequirementCitation,
 } from "../../api";
+import { useDiagramElementOwners } from "../../data/hooks/useDiagramElementOwners";
 import { useEntityNames } from "../../data/hooks/useEntityNames";
 import {
   FeatureUnavailableError,
@@ -54,7 +55,24 @@ export interface TestRequirementCitationsSectionProps {
    * written. When provided, every entry is marked Changed or Unchanged.
    */
   changedKeys?: ReadonlySet<string>;
+  /** Entries (by `checkedItemKey`) to mark as added or removed in a review. */
+  diffMarks?: ReadonlyMap<string, CheckedItemDiffMark>;
 }
+
+export type CheckedItemDiffMark = "added" | "removed";
+
+const DiffChip: React.FC<{ mark: CheckedItemDiffMark | undefined }> = ({
+  mark,
+}) =>
+  mark ? (
+    <Chip
+      size="small"
+      color={mark === "added" ? "success" : "error"}
+      label={mark === "added" ? "Added" : "Removed"}
+      data-testid="test-checked-item-diff"
+      data-diff={mark}
+    />
+  ) : null;
 
 const ChangeChip: React.FC<{
   changedKeys: ReadonlySet<string> | undefined;
@@ -173,8 +191,9 @@ const ITEM_PART_TEXT: Record<TestItemCitation["part"], string> = {
 /**
  * Lists what a Test checks. A requirement links to the Feature that owns it
  * and shows the requirement's current statement, so the wording lives only on
- * the Feature. A whole item (a Mockup's or Diagram's content, or a Feature's
- * description) links to the item. The snapshot Hey Hey stores in each entry is
+ * the Feature. Any other item (the content of a Mockup, a Diagram or one Diagram
+ * element, or a Feature's description) links to the item, and an element also to
+ * its Diagram. The snapshot Hey Hey stores in each entry is
  * never shown, and edits write it back untouched.
  */
 export const TestRequirementCitationsSection: React.FC<
@@ -187,6 +206,7 @@ export const TestRequirementCitationsSection: React.FC<
   disabled = false,
   mentionConfig,
   changedKeys,
+  diffMarks,
 }) => {
   const parsed = useMemo(
     () => readTestRequirementCitations(content),
@@ -207,6 +227,15 @@ export const TestRequirementCitationsSection: React.FC<
     organizationId,
     entities: itemLookups,
   });
+  const itemIds = useMemo(
+    () => itemEntries.map((entry) => entry.itemId),
+    [itemEntries],
+  );
+  const elementOwners = useDiagramElementOwners(
+    organizationId,
+    projectId,
+    itemIds,
+  );
   const [pickedFeatureId, setPickedFeatureId] = useState<string | null>(null);
   const [pickedRequirementId, setPickedRequirementId] = useState("");
 
@@ -321,6 +350,7 @@ export const TestRequirementCitationsSection: React.FC<
                 ) : null}
               </Box>
               <ChangeChip changedKeys={changedKeys} entry={citation} />
+              <DiffChip mark={diffMarks?.get(checkedItemKey(citation))} />
               {onChange ? (
                 <IconButton
                   size="small"
@@ -338,6 +368,7 @@ export const TestRequirementCitationsSection: React.FC<
 
       {itemEntries.map((entry) => {
         const name = itemNames.get(`${EntityType.Task}:${entry.itemId}`);
+        const diagram = elementOwners.get(entry.itemId);
         return (
           <Box
             key={checkedItemKey(entry)}
@@ -362,11 +393,20 @@ export const TestRequirementCitationsSection: React.FC<
                     : "Loading item…"}
                 </Typography>
               )}
-              <Typography variant="body2">
-                {ITEM_PART_TEXT[entry.part]}
-              </Typography>
+              {diagram ? (
+                <Box data-testid="test-checked-item-diagram">
+                  <MarkdownRenderer
+                    mentionConfig={mentionConfig}
+                  >{`Diagram element in @[task:${diagram.id}|${diagram.name}]`}</MarkdownRenderer>
+                </Box>
+              ) : (
+                <Typography variant="body2">
+                  {ITEM_PART_TEXT[entry.part]}
+                </Typography>
+              )}
             </Box>
             <ChangeChip changedKeys={changedKeys} entry={entry} />
+            <DiffChip mark={diffMarks?.get(checkedItemKey(entry))} />
             {onChange ? (
               <IconButton
                 size="small"

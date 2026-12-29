@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TestRunProgressStore, type FinishedTestRun } from './test-run-progress';
@@ -19,11 +19,24 @@ import { PlatformMcpForwarder } from '../platform-mcp-proxy/forwarder';
 import { PendingQuestionStore } from '../../run/pending-question-store';
 import { Turn } from '../../turn/turn';
 import { NOOP_LOGGER } from '../../server/logger';
+import type { AgenticSession } from '../../session/types';
 import type { RunCreatePayloadTestRunner } from '@hey-hey/contracts/agent-bridge';
-import type { RequirementTestSetupPayload } from '@hey-hey/contracts/api/models';
+import type { RequirementTestSetupPayload, TestReportPayload } from '@hey-hey/contracts/api/models';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
+import { createTestPlatformAuthContext } from '../../server/monitors/test-owners.test-support';
+import {
+  TaskMonitorKind,
+  taskMonitorKindConfiguration,
+} from '../task-monitor/kinds/task-monitor-kind';
+import {
+  fetchServingMonitorKinds,
+  shippedTestMonitorKind,
+} from '../task-monitor/kinds/task-monitor-kind.test-support';
+import { TaskMonitorNodeResultReader } from '../task-monitor/kinds/task-monitor-node-result-reader';
 
 import { buildTestRunReports } from './test-runner-result';
+import { TestRunMedia } from './test-run-media';
+import { RunAttachmentStore } from '../../server/run-attachment-store';
 
 const test = {
   testId: 'baa5a4ad-2782-4a1c-b789-353d8de84f71',
@@ -117,6 +130,7 @@ describe('Test runner reporting', () => {
           commit: 'd'.repeat(40),
           testVersion: test.testVersion,
           wordingFingerprint,
+          origin: 'WRITTEN' as const,
         },
       },
     };
@@ -146,6 +160,127 @@ describe('Test runner reporting', () => {
     expect(wrongVersion.report.outcome).toBe('FAILED');
     expect(wrongVersion.report).not.toHaveProperty('script');
     expect(wrongVersion.report.summary).toContain(run.conclusion.script.commit);
+  });
+
+  describe('where the script came from', () => {
+    const current = `sha256:${'1'.repeat(64)}`;
+    const older = `sha256:${'2'.repeat(64)}`;
+    const recorded = 'a'.repeat(40);
+    const newer = 'b'.repeat(40);
+    const path = 'tests/checkout.spec.ts';
+    const olderVersion = '2026-11-20T00:00:00.000Z';
+
+    const reportFor = (
+      script: FinishedTestRun['conclusion']['script'],
+      { recordedCommit = recorded as string | null, regenerate = false } = {},
+    ) =>
+      buildTestRunReports({
+        ...finished,
+        test: {
+          ...test,
+          regenerate,
+          freshness: {
+            revision: 'checked',
+            wordingFingerprint: current,
+            changedItems: [],
+            scriptState: 'CURRENT',
+            scriptVersion: test.testVersion,
+            scriptPath: path,
+            ...(recordedCommit ? { scriptCommit: recordedCommit } : {}),
+          },
+        },
+        conclusion: { ...checkoutRun, script },
+      }).report;
+
+    it('uses a script fixed since the last report and records its newer commit', () => {
+      const script = {
+        path,
+        commit: newer,
+        testVersion: test.testVersion,
+        wordingFingerprint: current,
+        origin: 'FOUND' as const,
+      };
+      const report = reportFor(script);
+      expect(report).toMatchObject({ outcome: 'PASSED', script });
+      expect(report.summary).not.toContain('older');
+    });
+
+    it.each([
+      [{ wordingFingerprint: older }, 'older Test version'],
+      [{}, 'unverified'],
+    ])(
+      'notes a found script with other wording even when the check before the run called it current (%o)',
+      (wording, note) => {
+        const script = {
+          path,
+          commit: newer,
+          testVersion: olderVersion,
+          ...wording,
+          origin: 'FOUND' as const,
+        };
+        const report = reportFor(script);
+        expect(report).toMatchObject({ outcome: 'PASSED', script });
+        expect(report.summary).toContain(note);
+      },
+    );
+
+    it('records a script left uncommitted without failing the Test', () => {
+      const script = {
+        path,
+        testVersion: test.testVersion,
+        wordingFingerprint: current,
+        origin: 'WRITTEN' as const,
+      };
+      const report = reportFor(script);
+      expect(report).toMatchObject({ outcome: 'PASSED', script });
+      expect(report).not.toHaveProperty('script.commit');
+      expect(report.summary).toContain('not saved to a branch');
+    });
+
+    it('accepts a brought-over script only when there was a recorded commit to bring it from', () => {
+      const script = {
+        path,
+        commit: newer,
+        testVersion: olderVersion,
+        wordingFingerprint: older,
+        origin: 'BROUGHT_OVER' as const,
+      };
+      expect(reportFor(script)).toMatchObject({ outcome: 'PASSED', script });
+      const unexplained = reportFor(script, { recordedCommit: null });
+      expect(unexplained.outcome).toBe('FAILED');
+      expect(unexplained).not.toHaveProperty('script');
+    });
+
+    it('fails a run that was asked to regenerate and reused the script instead', () => {
+      const report = reportFor(
+        {
+          path,
+          commit: recorded,
+          testVersion: test.testVersion,
+          wordingFingerprint: current,
+          origin: 'FOUND',
+        },
+        { regenerate: true },
+      );
+      expect(report.outcome).toBe('FAILED');
+    });
+
+    it('finishes a run saved before the origin was recorded', async () => {
+      storage = await mkdtemp(join(tmpdir(), 'heyhey-test-saved-'));
+      const store = new TestRunProgressStore(() => storage!);
+      await store.capture('run', test);
+      const folder = join(storage, 'test-run-progress');
+      const [file] = await readdir(folder);
+      const script = { path, commit: recorded, testVersion: test.testVersion };
+      await writeFile(
+        join(folder, file!),
+        JSON.stringify({ ...finished, conclusion: { ...checkoutRun, script } }),
+      );
+
+      const saved = (await store.read('run')) as FinishedTestRun;
+      expect(saved.conclusion.script).toEqual(script);
+      expect(buildTestRunReports(saved).report.outcome).toBe('PASSED');
+    });
   });
 
   it('fails a run that passes every action but omits the final assertion', () => {
@@ -369,6 +504,7 @@ it.each([
             commit: 'd'.repeat(40),
             testVersion: '2026-11-22T00:00:00.000Z',
             wordingFingerprint: 'sha256:' + 'c'.repeat(64),
+            origin: 'FOUND',
           },
         },
       },
@@ -435,8 +571,11 @@ it.each([
 
 const billingId = '32a9849a-9cfd-4a91-a0e4-9dfb6910dea1';
 
-/** A prepared Test run whose agent has just shown the setup card for Billing API. */
-async function showSetupCardInTestRun({ monitored = false } = {}) {
+/** A prepared Test run that has recorded nothing yet. */
+async function startTestRun({
+  monitored = false,
+  places = {},
+}: { monitored?: boolean; places?: Partial<AgenticSession> } = {}) {
   const platformCalls: { name: string; arguments: Record<string, unknown> }[] = [];
   const refusals: string[] = [];
   storage = await mkdtemp(join(tmpdir(), 'heyhey-test-setup-needed-'));
@@ -461,7 +600,12 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
     {
       projectId: 'project',
       conversationId: 'conversation',
-      session: { ...session, provider_session_id: 'provider-session' },
+      session: {
+        ...session,
+        ...places,
+        agentic_session_id: '7d0f4b52-6f0f-4c7e-9a53-0a4c4d1d2f10',
+        provider_session_id: 'provider-session',
+      },
     },
     {
       poster,
@@ -584,12 +728,6 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
     );
   startTurn('setup-turn', prepared.payload, testRunnerHandler.buildPrompt(prepared.payload));
 
-  const offer = testRunnerHandler.submissionTools.find(
-    (tool) => tool.name === 'offer_requirement_test_setup',
-  );
-  await offer!.execute({ run, runId: run.runId, args: { serviceId: billingId } });
-  const [post] = posted.mock.calls[0]!;
-  const card = post.dto.data?.uiElements?.[0]?.payload as RequirementTestSetupPayload;
   const cardNow = () => {
     const data = posted.mock.calls.at(-1)![0].dto.data as {
       uiElements: { payload: RequirementTestSetupPayload }[];
@@ -598,7 +736,14 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
   };
   const proxy = makeCreateReportProxy();
   vi.mocked(proxy.create).mockImplementation(async () => ({ content: [], reportId: 'report' }));
-  const reportTool = new CreateReportTool(proxy);
+  const reportTool = new CreateReportTool(
+    proxy,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new TestRunMedia({ loadCurrentMachineId: async () => 'machine-1' }),
+  );
   let turns = 0;
   const nextTurn = () => startTurn(`turn-${++turns}`, prepared.payload, '');
   const submit = (payload: Record<string, unknown>) =>
@@ -647,8 +792,16 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
 
   return {
     run,
-    card,
+    /** The script this run generated and committed. */
+    script: {
+      path: 'specs/checkout.spec.ts',
+      commit: 'd'.repeat(40),
+      testVersion: test.testVersion,
+      wordingFingerprint,
+      origin: 'WRITTEN',
+    },
     cardNow,
+    tool,
     posted,
     updateMessage,
     platformCalls,
@@ -664,7 +817,194 @@ async function showSetupCardInTestRun({ monitored = false } = {}) {
   };
 }
 
+describe('where a run works', () => {
+  const services = [{ id: billingId, path: '/code/billing' }] as AgenticSession['services'];
+  const worktree = {
+    repoPath: '/code/billing',
+    worktreePath: '/code/billing/.worktrees/tests',
+    branch: 'tests/nightly',
+  };
+
+  it.each([
+    {
+      place: 'the main folder on its branch',
+      places: { services, mainFolderBranches: { [billingId]: 'main' } },
+      told: 'main folder `/code/billing`, on branch `main`',
+    },
+    {
+      place: 'a main folder with no branch checked out',
+      places: { services, mainFolderBranches: { [billingId]: null } },
+      told: 'main folder `/code/billing`, no branch checked out',
+    },
+    {
+      place: 'a main folder whose branch could not be read',
+      places: { services },
+      told: 'main folder `/code/billing`, its branch could not be read',
+    },
+    {
+      place: "a Test monitor's branch",
+      monitored: true,
+      places: {
+        services,
+        worktree: { enabled: true as const, branch: worktree.branch },
+        worktreeState: { [billingId]: worktree },
+      },
+      told: 'worktree `/code/billing/.worktrees/tests`, on branch `tests/nightly`',
+    },
+  ])('tells the runner it works in $place', async ({ places, monitored = false, told }) => {
+    const cli = await startTestRun({ places, monitored });
+    expect(cli.prompt).toContain(`\`${billingId}\`: ${told}`);
+    cli.run.activeTurn?.abort();
+  });
+
+  it('returns a report that does not say where its script came from', async () => {
+    const cli = await startTestRun();
+    await cli.runChecks('PASSED');
+    const { origin: _origin, ...script } = cli.script;
+    await expect(cli.submit({ ...ran, script })).rejects.toThrow('where the script came from');
+    expect(cli.reports()).toEqual([]);
+    cli.run.activeTurn?.abort();
+  });
+});
+
+/** A Test run whose agent has just shown the setup card for Billing API. */
+async function showSetupCardInTestRun(options?: { monitored?: boolean }) {
+  const cli = await startTestRun(options);
+  await cli.tool('offer_requirement_test_setup').execute({
+    run: cli.run,
+    runId: cli.run.runId,
+    args: { serviceId: billingId },
+  });
+  return { ...cli, card: cli.cardNow() };
+}
+
 const noRun = { target: null, failureReason: null, evidence: [] };
+const ran = { ...noRun, target: 'local' };
+const blocker = {
+  reason: "This session's sandbox can't launch a browser.",
+  step: 'Run `pnpm test` in the billing repository and paste the output here.',
+};
+
+/** The Test monitor's verdict on a settled Turn that left this node result. */
+function settleInTestMonitor(payload: unknown) {
+  const reportId = 'c2a4f0de-8f5b-4a31-9a0e-1f6f2b7d9a10';
+  const agentSessionId = '7d0f4b52-6f0f-4c7e-9a53-0a4c4d1d2f10';
+  const authContext = createTestPlatformAuthContext(null, 'token');
+  const results = new TaskMonitorNodeResultReader({
+    apiBaseUrl: 'https://platform.example.test',
+    fetchImpl: fetchServingMonitorKinds({}, undefined, [{ reportId, agentSessionId, payload }]),
+    authContext,
+    logger: NOOP_LOGGER,
+  });
+  const published = shippedTestMonitorKind();
+  const kind = new TaskMonitorKind(
+    {
+      runtime: {} as never,
+      authContext,
+      apiBaseUrl: 'https://platform.example.test',
+      fetchImpl: vi.fn<typeof fetch>(),
+      logger: NOOP_LOGGER,
+      results,
+    },
+    taskMonitorKindConfiguration(published.key, published),
+  );
+
+  return kind.judgeSettled({
+    organizationId: '10000000-0000-4000-8000-000000000001',
+    projectId: 'project',
+    nodeId: test.testId,
+    agentSessionId,
+    turnReportIds: [reportId],
+  });
+}
+
+it('saves no result for a run something other than setup blocked, then continues from the reply', async () => {
+  const cli = await startTestRun();
+
+  // A run that never started is no failure, however it is worded.
+  await expect(cli.submit({ ...noRun, failureReason: blocker.reason })).rejects.toThrow('blocked');
+  await cli.submit({ ...noRun, blocked: blocker });
+  expect(cli.reports()).toEqual([]);
+
+  cli.nextTurn();
+  await cli.runChecks('PASSED');
+  await cli.tool('record_test_check').execute({
+    run: cli.run,
+    runId: cli.run.runId,
+    args: { checkId: 'expected-outcome', outcome: 'PASSED', detail: 'The order number shows.' },
+  });
+  await cli.submit({ ...ran, script: cli.script });
+  expect(cli.reports()).toMatchObject([
+    { reportType: 'TEST_REPORT', payload: { outcome: 'PASSED' } },
+    { reportType: 'MONITOR_NODE_RESULT', payload: { outcome: 'ACCEPTED' } },
+  ]);
+  cli.run.activeTurn?.abort();
+});
+
+it('tells the Test monitor why a blocked Test did not run, and leaves its Test result alone', async () => {
+  const cli = await startTestRun({ monitored: true });
+  // Nobody may be there to answer, so a choice between setups has to reach the monitor.
+  const choice = {
+    reason: 'Two testing setups fit this Test.',
+    step: 'Say which to use: Playwright in Web E2E, or Vitest in Billing API.',
+  };
+  expect(cli.prompt).not.toContain('ask_test_runner_question');
+
+  await cli.submit({ ...noRun, blocked: choice });
+
+  expect(cli.reports()).toMatchObject([
+    {
+      reportType: 'MONITOR_NODE_RESULT',
+      payload: { nodeId: test.testId, outcome: 'NOT_RUN', ...choice },
+    },
+  ]);
+  await expect(settleInTestMonitor(cli.reports()[0]!['payload'])).resolves.toEqual({
+    accept: false,
+    outcome: 'NOT_RUN',
+    ...choice,
+  });
+  cli.run.activeTurn?.abort();
+});
+
+it('asks the person which setup to use in a single run', async () => {
+  const cli = await startTestRun();
+
+  expect(cli.prompt).toContain('ask_test_runner_question');
+  cli.run.activeTurn?.abort();
+});
+
+it('records Setup needed for the missing setup, not the blocker, when the person stops', async () => {
+  const cli = await showSetupCardInTestRun();
+  const settle = vi.spyOn(cli.run, 'admitTestSetupRun').mockResolvedValue();
+  await cli.answer({
+    choice: 'existing',
+    testingServiceId: billingId,
+    description: 'Run pnpm test.',
+  });
+  await cli.submit({ ...noRun, blocked: blocker, setup: { command: 'pnpm test' } });
+  await cli.answer({ choice: 'skipped' });
+
+  await vi.waitFor(() => expect(settle).toHaveBeenCalledOnce());
+  const { testId, requestId, guidance } = settle.mock.calls[0]![0];
+  const stopped = await testRunnerHandler.prepare(
+    cli.run.session,
+    {
+      promptType: 'test_runner',
+      testRun: { targetItemId: testId, setupRequestId: requestId, guidance },
+    },
+    cli.config,
+  );
+  const reason = 'No Service is recorded as testing Billing API.';
+  expect(testRunnerHandler.buildPrompt(stopped.payload)).toContain(reason);
+
+  await cli.submit({ ...noRun, setupNeeded: reason });
+  expect(cli.reports()).toMatchObject([
+    { payload: { outcome: 'SETUP_NEEDED', failureReason: reason } },
+    { payload: { outcome: 'SETUP_NEEDED', reason } },
+  ]);
+  expect(cli.platformCalls.filter(({ name }) => name === 'create_edge')).toEqual([]);
+  cli.run.activeTurn?.abort();
+});
 
 it('lets the agent record what tests a Service only after a Test has passed or failed with that setup', async () => {
   const cli = await showSetupCardInTestRun();
@@ -702,38 +1042,21 @@ it('lets the agent record what tests a Service only after a Test has passed or f
   expect(cli.reports()).toEqual([]);
   expect(cli.cardNow()).not.toHaveProperty('run');
 
-  // A run that cannot start proves nothing and asks whether to keep fixing it.
-  const reason = 'Automatic sign-in failed.';
-  await cli.submit({ ...noRun, failureReason: reason, setup: { command: 'pnpm test' } });
+  // A blocked run proves nothing: the card gives the person's step and no result is saved.
+  await cli.submit({ ...noRun, blocked: blocker, setup: { command: 'pnpm test' } });
   expect(cli.platformCalls).toEqual([]);
-  expect(cli.cardNow()).toMatchObject({ run: { outcome: 'SETUP_NEEDED', detail: reason } });
-  expect(cli.cardNow()).not.toHaveProperty('answer');
-  expect(cli.reports()).toMatchObject([
-    { payload: { outcome: 'SETUP_NEEDED', failureReason: reason } },
-    { reportType: 'MONITOR_NODE_RESULT', payload: { outcome: 'SETUP_NEEDED', reason } },
-  ]);
-
-  // Restarting the checklist and reporting again before answering shows the card again,
-  // still carrying the original blocker so the person can keep fixing or stop.
-  cli.nextTurn();
-  await cli.registerChecklist();
-  await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
-  await expect(cli.submit(noRun)).rejects.toThrow('still waiting');
+  expect(cli.reports()).toEqual([]);
   expect(cli.cardNow()).toMatchObject({
-    lead: expect.stringContaining('Still waiting'),
-    run: { outcome: 'SETUP_NEEDED', detail: reason },
+    run: { outcome: 'NOT_RUN', detail: blocker.reason, step: blocker.step },
   });
   expect(cli.cardNow()).not.toHaveProperty('answer');
 
-  // Once it runs, a failed check is still proof.
-  await cli.answer({ choice: 'needs_setup' });
+  // Once it runs, a failed check is still proof. A reply in the conversation keeps the setup
+  // chosen on the card, so the agent does not have to name the testing Service again.
+  cli.nextTurn();
   await cli.runChecks('FAILED');
-  const ran = { target: 'local', failureReason: null, evidence: [] };
   await expect(cli.submit(ran)).rejects.toThrow('setup');
-  await cli.submit({
-    ...ran,
-    setup: { command: 'pnpm test', testingServiceId: billingId, description: 'Run pnpm test.' },
-  });
+  await cli.submit({ ...ran, setup: { command: 'pnpm test' } });
 
   // Saving the report records nothing; the agent records the setup as its own last step.
   expect(cli.platformCalls).toEqual([]);
@@ -798,7 +1121,7 @@ it('runs a blocked Test again with the corrected setup', async () => {
       cli.config,
     );
   await cli.answer({ choice: 'needs_setup' });
-  await cli.submit({ ...noRun, setupNeeded: 'Automatic sign-in failed.' });
+  await cli.submit({ ...noRun, setupNeeded: 'Billing API has no test runner.' });
 
   const corrected = await proofRun('Sign in with the project setup.');
 
@@ -848,6 +1171,9 @@ describe('a recorded test setup that cannot be used', () => {
         setupNeeded: missing,
       }),
     ).rejects.toThrow('Submit failureReason instead');
+    await expect(store.block('run', { ...noRun, blocked: blocker })).rejects.toThrow(
+      'Submit failureReason instead',
+    );
 
     const failedRun = await store.finish('run', {
       target: 'http://localhost:3000',
@@ -867,5 +1193,116 @@ describe('a recorded test setup that cannot be used', () => {
         setupNeeded: missing,
       }),
     ).rejects.toThrow('not both');
+  });
+});
+
+describe('a run that saved a video and screenshots', () => {
+  const png = Buffer.from('\x89PNG\r\n\x1a\nscreenshot', 'latin1');
+  const webm = Buffer.from('\x1a\x45\xdf\xa3video', 'latin1');
+  const mp4 = Buffer.from('\x00\x00\x00\x20ftypisomvideo', 'latin1');
+
+  /** Writes a runner's output folder and returns its folder and the files' absolute paths. */
+  const saveOutput = async (files: Record<string, Buffer>) => {
+    const folder = join(storage!, 'runner-output');
+    const paths: string[] = [];
+    for (const [name, bytes] of Object.entries(files)) {
+      const filePath = join(folder, name);
+      await mkdir(join(filePath, '..'), { recursive: true });
+      await writeFile(filePath, bytes);
+      paths.push(filePath);
+    }
+    return { folder, paths };
+  };
+  const reportOf = (cli: Awaited<ReturnType<typeof startTestRun>>) =>
+    cli.reports()[0]!['payload'] as TestReportPayload;
+
+  it.each([
+    {
+      runner: 'Cypress',
+      outcome: 'FAILED' as const,
+      output: {
+        'videos/checkout.cy.ts.mp4': mp4,
+        'screenshots/checkout.cy.ts/Checkout -- pays (failed).png': png,
+      },
+      media: [
+        { fileName: 'checkout.cy.ts.mp4', mediaType: 'video/mp4' },
+        { fileName: 'Checkout -- pays (failed).png', mediaType: 'image/png' },
+      ],
+    },
+    {
+      runner: 'Playwright',
+      outcome: 'PASSED' as const,
+      output: {
+        'checkout-chromium/video.webm': webm,
+        'checkout-chromium/test-finished-1.png': png,
+      },
+      media: [
+        { fileName: 'video.webm', mediaType: 'video/webm' },
+        { fileName: 'test-finished-1.png', mediaType: 'image/png' },
+      ],
+    },
+  ])(
+    'keeps its own copy of $runner output that outlives the output folder',
+    async ({ outcome, output, media }) => {
+      const cli = await startTestRun();
+      const { folder, paths } = await saveOutput(output);
+      await cli.runChecks(outcome);
+      await cli.submit({ ...ran, script: cli.script, media: paths });
+      await rm(folder, { recursive: true });
+
+      const runId = cli.run.session.agentic_session_id;
+      const report = reportOf(cli);
+      expect(report.media).toMatchObject({ runId, machineId: 'machine-1', files: media });
+      expect(JSON.stringify(cli.reports())).not.toContain(storage);
+      const kept = await Promise.all(
+        report.media!.files.map(async ({ mediaId }) =>
+          readFile((await new RunAttachmentStore().findById(runId, mediaId!))!),
+        ),
+      );
+      expect(kept).toEqual(Object.values(output));
+    },
+  );
+
+  it('still records the report when a file cannot be kept, and tells the agent which', async () => {
+    const cli = await startTestRun();
+    const { folder, paths } = await saveOutput({
+      'video.webm': webm,
+      'fake.png': Buffer.from('not an image'),
+      'trace.zip': Buffer.from('PK'),
+    });
+    await cli.runChecks('PASSED');
+    const result = await cli.submit({
+      ...ran,
+      script: cli.script,
+      media: [join(folder, 'deleted.png'), ...paths],
+    });
+
+    expect(reportOf(cli).media!.files).toEqual([
+      { mediaId: null, fileName: 'deleted.png', mediaType: 'image/png' },
+      { mediaId: expect.any(String), fileName: 'video.webm', mediaType: 'video/webm' },
+      { mediaId: null, fileName: 'fake.png', mediaType: 'image/png' },
+    ]);
+    const told = JSON.stringify(result.content);
+    expect(told).toContain('deleted.png');
+    expect(told).toContain('fake.png');
+    expect(told).toContain('trace.zip');
+  });
+
+  it('reuses the copies when the same result is submitted again', async () => {
+    const cli = await startTestRun();
+    const { folder, paths } = await saveOutput({ 'video.webm': webm });
+    await cli.runChecks('PASSED');
+    const submission = { ...ran, script: cli.script, media: paths };
+    await cli.submit(submission);
+    await rm(folder, { recursive: true });
+    cli.nextTurn();
+    await cli.submit(submission);
+
+    const [first, second] = cli
+      .reports()
+      .filter(({ reportType }) => reportType === 'TEST_REPORT')
+      .map(({ payload }) => (payload as TestReportPayload).media);
+    expect(first!.files[0]!.mediaId).not.toBeNull();
+    expect(second).toEqual(first);
   });
 });

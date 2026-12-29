@@ -144,6 +144,41 @@ describe("getTaskContentFromSections", () => {
 });
 
 describe("taskContentToSectionInputs", () => {
+  it("clears a removed image section on update without touching other sections", () => {
+    const selection = resolvedSelection(
+      buildDefinition("ANY_CUSTOM_TYPE", [
+        { key: "description", label: "Description" },
+        {
+          key: "screenshot",
+          label: "Screenshot",
+          kind: "json",
+          schemaRef: "#/components/schemas/ImageSectionContent",
+        },
+      ]),
+    );
+    const stored = JSON.stringify({ mimeType: "image/png", data: "iVBORw0K" });
+
+    const update = taskContentToSectionInputs(
+      { description: "Body", screenshot: "" },
+      {
+        selection,
+        previousContent: { description: "Body", screenshot: stored },
+      },
+    );
+    expect(update).toEqual([
+      { key: "description", content: "Body", order: 0 },
+      { key: "screenshot", content: null, order: 1 },
+    ]);
+
+    // On create, an empty image section stays absent rather than cleared.
+    expect(
+      taskContentToSectionInputs(
+        { description: "Body", screenshot: "" },
+        { selection, includeEmpty: false },
+      ),
+    ).toEqual([{ key: "description", content: "Body", order: 0 }]);
+  });
+
   it("round-trips strict html/css content and rejects malformed source", () => {
     const selection = resolvedSelection(
       buildDefinition("ANY_CUSTOM_TYPE", [

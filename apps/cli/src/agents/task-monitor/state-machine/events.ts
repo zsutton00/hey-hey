@@ -246,6 +246,22 @@ export const taskMonitorEventFromVerifiedCommand = (
   }
 };
 
+/**
+ * The monitor's usage-limit wait changed (recorded, continued or dropped). The wait lives outside
+ * the machine's saved payload, so the event changes nothing; accepting it advances the revision so
+ * the complete monitor state is published again.
+ */
+export interface TaskMonitorUsageLimitWaitChangedEvent {
+  readonly type: 'USAGE_LIMIT_WAIT_CHANGED';
+  readonly taskMonitorId: string;
+}
+
+/** A session stopped on a usage limit with no known reset time, so the monitor pauses. */
+export interface TaskMonitorUsageLimitPauseEvent {
+  readonly type: 'USAGE_LIMIT_PAUSE';
+  readonly taskMonitorId: string;
+}
+
 export interface TaskMonitorExactActionRequiredEvent {
   readonly type: 'EXACT_ACTION_REQUIRED';
   readonly taskMonitorId: string;
@@ -871,7 +887,9 @@ export type TaskMonitorMachineEvent =
   | TaskMonitorOperationAbsentEvent
   | TaskMonitorReconciliationFailedEvent
   | TaskMonitorTaskStartedProjectedEvent
-  | TaskMonitorTaskStartedProjectionFailedEvent;
+  | TaskMonitorTaskStartedProjectionFailedEvent
+  | TaskMonitorUsageLimitWaitChangedEvent
+  | TaskMonitorUsageLimitPauseEvent;
 
 interface AddressedTaskMonitorInput {
   readonly identity: {
@@ -1005,6 +1023,13 @@ export const taskMonitorAgentEventFromInput = (
   };
 };
 
+/** The usage-limit wait owner asks the machine to republish its state or to pause. */
+export interface VerifiedTaskMonitorUsageLimitWaitInput extends AddressedTaskMonitorInput {
+  readonly source: 'USAGE_LIMIT_WAIT';
+  readonly taskMonitorId: string;
+  readonly change: 'CHANGED' | 'PAUSE';
+}
+
 interface VerifiedTaskMonitorConversationInput extends AddressedTaskMonitorInput {
   readonly source: 'CONVERSATION_MESSAGE';
   readonly taskMonitorId: string;
@@ -1022,6 +1047,7 @@ export type VerifiedTaskMonitorInput =
   | VerifiedTaskMonitorHumanDecisionInput
   | VerifiedTaskMonitorPermissionDeadlineInput
   | VerifiedTaskMonitorConversationInput
+  | VerifiedTaskMonitorUsageLimitWaitInput
   | VerifiedTaskMonitorAgentEventInput;
 
 export const taskMonitorEventFromVerifiedInput = (
@@ -1032,7 +1058,9 @@ export const taskMonitorEventFromVerifiedInput = (
   | TaskMonitorLaunchFailureReportedEvent
   | TaskMonitorHumanDecisionEvent
   | TaskMonitorPermissionEscalatedEvent
-  | TaskMonitorConversationMessageReceivedEvent => {
+  | TaskMonitorConversationMessageReceivedEvent
+  | TaskMonitorUsageLimitWaitChangedEvent
+  | TaskMonitorUsageLimitPauseEvent => {
   switch (input.source) {
     case 'PROVIDER_INTERVENTION':
       return {
@@ -1108,6 +1136,11 @@ export const taskMonitorEventFromVerifiedInput = (
         projectId: input.projectId,
         conversationId: input.conversationId,
       };
+    case 'USAGE_LIMIT_WAIT':
+      return {
+        type: input.change === 'PAUSE' ? 'USAGE_LIMIT_PAUSE' : 'USAGE_LIMIT_WAIT_CHANGED',
+        taskMonitorId: input.taskMonitorId,
+      };
   }
 };
 
@@ -1129,6 +1162,8 @@ export type TaskMonitorMachineEffectOutcome = Exclude<
   | TaskMonitorRunSettledEvent
   | TaskMonitorLaunchFailureReportedEvent
   | TaskMonitorConversationMessageReceivedEvent
+  | TaskMonitorUsageLimitWaitChangedEvent
+  | TaskMonitorUsageLimitPauseEvent
 >;
 
 export type { TaskMonitorMachineEffect } from './effects';
@@ -1218,6 +1253,8 @@ export const taskMonitorEventActors = {
   RECONCILIATION_FAILED: 'runtime',
   TASK_STARTED_PROJECTED: 'runtime',
   TASK_STARTED_PROJECTION_FAILED: 'runtime',
+  USAGE_LIMIT_WAIT_CHANGED: 'runtime',
+  USAGE_LIMIT_PAUSE: 'runtime',
 } as const satisfies Record<TaskMonitorMachineEvent['type'], LocalTaskMonitorEventActor>;
 
 export type TaskMonitorEventType = TaskMonitorMachineEvent['type'];

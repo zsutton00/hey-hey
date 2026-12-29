@@ -4,14 +4,25 @@ import {
   Alert,
   Box,
   Button,
+  CircularProgress,
   DialogContent,
   Link,
   Stack,
   Typography,
 } from "@mui/material";
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ImageUploadPolicyContext } from "../../contexts/ImageUploadPolicyContext";
 import {
   IMAGE_SECTION_ACCEPT,
+  describeImageResize,
+  describeImageShrink,
+  describeLargeImage,
   encodeImageFile,
   imageSectionDataUrl,
   readImageSection,
@@ -110,26 +121,40 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
   const value = useMemo(() => readImageSection(content), [content]);
   const src =
     value.status === "valid" ? imageSectionDataUrl(value.image) : undefined;
+  const resizeNotice =
+    value.status === "valid" ? describeImageResize(value.image) : undefined;
+  const largeNotice =
+    value.status === "valid" ? describeLargeImage(value.image) : undefined;
+  const uploadPolicy = useContext(ImageUploadPolicyContext);
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string>();
+  const [shrinkNotice, setShrinkNotice] = useState<string>();
+  const [encoding, setEncoding] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   const acceptFile = useCallback(
     async (file: File | undefined) => {
       if (!file || !onChange) return;
-      const encoded = await encodeImageFile(file);
+      setShrinkNotice(undefined);
+      setEncoding(true);
+      const encoded = await encodeImageFile(file, uploadPolicy).finally(() =>
+        setEncoding(false),
+      );
       if (encoded.status === "error") {
         // Keep the existing draft content untouched on an invalid selection.
         setError(encoded.message);
         return;
       }
       setError(undefined);
+      setShrinkNotice(
+        encoded.shrunk ? describeImageShrink(encoded.shrunk) : undefined,
+      );
       onChange(serializeImageSection(encoded.image));
     },
-    [onChange],
+    [onChange, uploadPolicy],
   );
 
-  const editable = Boolean(onChange) && !disabled;
+  const editable = Boolean(onChange) && !disabled && !encoding;
 
   const preview =
     value.status === "invalid" ? (
@@ -138,7 +163,27 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
         image.
       </Alert>
     ) : src ? (
-      <ImagePreview src={src} label={label} />
+      <Stack spacing={0.5} alignItems="flex-start">
+        <ImagePreview src={src} label={label} />
+        {largeNotice && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            data-testid="image-section-large"
+          >
+            {largeNotice}
+          </Typography>
+        )}
+        {resizeNotice && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            data-testid="image-section-resized"
+          >
+            {resizeNotice}
+          </Typography>
+        )}
+      </Stack>
     ) : onChange ? null : (
       <Typography variant="body2" color="text.secondary">
         {emptyText}
@@ -191,7 +236,7 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
         >
           <Stack spacing={1} alignItems="center">
             <Typography variant="body2" color="text.secondary">
-              Drag a PNG, JPEG, or WebP image here (up to 1 MB)
+              Drag a PNG, JPEG, or WebP image here. {uploadPolicy.hint}
             </Typography>
             <Button
               variant="outlined"
@@ -222,6 +267,7 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
               disabled={!editable}
               onClick={() => {
                 setError(undefined);
+                setShrinkNotice(undefined);
                 onChange("");
               }}
             >
@@ -229,6 +275,24 @@ export const ImageSectionRenderer: React.FC<ImageSectionRendererProps> = ({
             </Button>
           </Stack>
         </>
+      )}
+      {encoding && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          data-testid="image-section-encoding"
+        >
+          <CircularProgress size={16} />
+          <Typography variant="body2" color="text.secondary">
+            Preparing image…
+          </Typography>
+        </Stack>
+      )}
+      {shrinkNotice && (
+        <Alert severity="info" data-testid="image-section-shrunk">
+          {shrinkNotice}
+        </Alert>
       )}
       {error && (
         <Alert severity="error" data-testid="image-section-error">

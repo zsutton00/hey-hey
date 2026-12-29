@@ -147,13 +147,11 @@ WorkflowEdgePredicate:
   type: string
   minLength: 1
   maxLength: 200
-  pattern: '^(?=.*[A-Za-z0-9_\.:/=()!<>&|+\-])[A-Za-z0-9_ .:/=()!<>&|+\-]+$'
+  pattern: '^.*\S.*$'
   description: >
-    Non-blank branch label or predicate carried by a CONDITIONAL workflow
-    edge or an optionally conditional LOOP workflow edge. Values are limited
-    to printable ASCII identifier, comparison, boolean, grouping, path, and
-    arithmetic characters so every service applies the same portable
-    predicate syntax.
+    Branch label carried by a CONDITIONAL workflow edge or an optionally
+    conditional LOOP workflow edge. Plain text on a single line, including
+    ordinary punctuation; it must not be blank.
 
 WorkflowEdgeActionLabel:
   type: string

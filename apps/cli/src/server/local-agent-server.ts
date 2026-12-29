@@ -114,6 +114,7 @@ export class LocalAgentServerBootstrap {
     const agentRuntime = new AgentApplicationRuntime({
       runStore: infrastructure.runStore,
       oauthClient: infrastructure.oauthClient,
+      keyPairStore: infrastructure.keyPairStore,
       signInInstruction: infrastructure.signInInstruction,
       apiBaseUrl: infrastructure.normalizedApiBaseUrl,
       logger: infrastructure.logger.child({ component: 'agents' }),
@@ -388,6 +389,7 @@ export class LocalAgentServerBootstrap {
         agentOutputEvents,
         taskMonitorStateMachineInputAdapter,
         machineStore,
+        machineRuntime,
       );
       infrastructure.logger.debug('local.bootstrap.task_monitor_admission.started');
       await platformRuntime.start();

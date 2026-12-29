@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Body,
   Controller,
@@ -18,6 +19,7 @@ import {
 import { MachineEnrollmentConfirmationService } from '../services/machine-pairing/machine-enrollment-confirmation.service';
 
 @ApiTags('Machines')
+@NotProjectChange('accountAction')
 @Controller('api/v1/machines/enrollments')
 export class MachineEnrollmentConfirmationController {
   constructor(

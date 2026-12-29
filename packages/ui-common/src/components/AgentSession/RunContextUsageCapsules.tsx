@@ -9,6 +9,7 @@ import { RunContextUsageModal } from "./RunContextUsageModal";
 import { useCompactRun } from "../../data/hooks/useCompactRun";
 import { useRunCompactionControl } from "./runtime/hooks/useRunCompactionControl";
 import type { AgentProvider } from "./runtime/types";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface ProviderSessionChoice {
   id: string;
@@ -173,6 +174,7 @@ export const RunContextUsageCapsules = ({
     { status: "ready" | "loading" } | { status: "error"; message: string };
   order?: number;
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const theme = useTheme();
   const [open, setOpen] = useState(false);
   const messages = useConversationMessages(
@@ -253,7 +255,7 @@ export const RunContextUsageCapsules = ({
           runId={runId}
           providerSessions={sessions}
           provider={provider}
-          compaction={compaction}
+          compaction={startAgentSessions ? compaction : undefined}
         />
       ) : null}
     </>

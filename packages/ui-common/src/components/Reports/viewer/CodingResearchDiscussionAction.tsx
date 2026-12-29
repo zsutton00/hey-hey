@@ -15,6 +15,7 @@ import {
   getCodingResearchFocalNode,
   type CodingResearchFrameModel,
 } from "./codingResearchReportModel";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const DISCUSSION_SENTENCE =
   "The user wants to discuss the updates that were proposed.";
@@ -44,9 +45,10 @@ export interface CodingResearchDiscussionActionProps {
 export const CodingResearchDiscussionAction: React.FC<
   CodingResearchDiscussionActionProps
 > = ({ frameModel, report, testId }) => {
+  const { startAgentSessions } = useProjectAccess();
   const focalNode = getCodingResearchFocalNode(frameModel);
 
-  if (!report.projectId || !focalNode) {
+  if (!startAgentSessions || !report.projectId || !focalNode) {
     return null;
   }
 

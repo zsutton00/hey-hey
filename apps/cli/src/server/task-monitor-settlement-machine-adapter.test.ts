@@ -69,6 +69,7 @@ const harness = (activeRunAgentSessionId: string | null = SESSION_ID) => {
       { findByInstanceId } as never,
       { admitVerified } as never,
       NOOP_LOGGER,
+      { recordLimit: vi.fn() } as never,
     ),
   };
 };

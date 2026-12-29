@@ -1,3 +1,4 @@
+import { activeMembersAllowing } from 'src/auth/services/project-access.service';
 import type { ProposalReconciliationService } from './proposal-reconciliation.service';
 import { readProposalDependencyPresentation } from './future-dependency-presentation';
 import { Logger, NotFoundException } from '@nestjs/common';
@@ -321,20 +322,27 @@ async function resolveProposalPolicies(
       try {
         const policy = policyForProject(policies, seed.projectId);
         const members = await tx.projectMember.findMany({
-          where: {
-            projectId: seed.projectId,
-            user: {
-              isActive: true,
-              memberships: {
-                some: { organizationId: seed.organizationId, isActive: true },
-              },
-            },
-          },
+          where: activeMembersAllowing(
+            'approveProposals',
+            seed.organizationId,
+            seed.projectId,
+          ),
           select: { userId: true },
         });
         const eligibleIds = members.map(
           (member: { userId: string }) => member.userId,
         );
+        // Nobody here may approve right now. The proposals stay readable.
+        if (eligibleIds.length === 0) {
+          for (const proposal of group) {
+            resolved.set(proposal.id, {
+              requiredApprovals: null,
+              explanation: unavailableApprovalExplanation(),
+            });
+          }
+          return;
+        }
+
         await Promise.all(
           group.map(async (proposal) => {
             try {

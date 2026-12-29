@@ -35,6 +35,7 @@ import {
   writeSurfaceSelection,
 } from "./surfaceSelectionMemory";
 import { useSurfaceSelection } from "./useSurfaceSelection";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface RefinerChatProps {
   organizationId: string;
@@ -73,6 +74,7 @@ export const RefinerChat: React.FC<RefinerChatProps> = ({
   onConversationReady,
   onRunBrowserContextChange,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const scopeKey = `${entityType}:${entityId}`;
   const currentScopeKeyRef = useRef(scopeKey);
   currentScopeKeyRef.current = scopeKey;
@@ -257,7 +259,7 @@ export const RefinerChat: React.FC<RefinerChatProps> = ({
     ],
   );
 
-  const runtimeControls = (
+  const runtimeControls = startAgentSessions && (
     <Box
       data-testid="editor-refiner-runtime-controls"
       sx={{ minWidth: 0, width: "100%", maxWidth: "100%", overflow: "hidden" }}

@@ -20,6 +20,7 @@ import {
   useWorkItemStatusVocabularies,
 } from "@hey-hey/ui-common/data";
 import { TabContainer } from "./TabContainer";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 interface TaskTabProps {
   hasGenerationAssistant?: boolean;
@@ -56,6 +57,7 @@ export const TaskTab: React.FC<TaskTabProps> = ({
   onTaskGenerationError,
   enableFilters = false,
 }) => {
+  const { changeContent, startAgentSessions } = useProjectAccess();
   const { t } = useTranslation();
   const { currentOrgId } = useUserIdentity() || {};
   const [searchTerm, setSearchTerm] = useState("");
@@ -106,7 +108,7 @@ export const TaskTab: React.FC<TaskTabProps> = ({
       <Box display="flex" justifyContent="space-between" alignItems="center">
         <CardHeader title={t(KEYS.tasks.title)} />
         <Stack direction="row" spacing={1}>
-          {onDiscussTasks && (
+          {startAgentSessions && onDiscussTasks && (
             <Button
               onClick={onDiscussTasks}
               variant="outlined"
@@ -116,21 +118,23 @@ export const TaskTab: React.FC<TaskTabProps> = ({
               {t("tasks.discussTasks", "Discuss Tasks")}
             </Button>
           )}
-          <Button
-            onClick={onNewTask}
-            variant="contained"
-            startIcon={<AddIcon />}
-            sx={{
-              backgroundColor: "actionable.main",
-              color: "actionable.contrastText",
-              "&:hover": {
-                backgroundColor: "actionable.dark",
-              },
-            }}
-            data-testid="task-list-new-task-button"
-          >
-            Create Task
-          </Button>
+          {changeContent && (
+            <Button
+              onClick={onNewTask}
+              variant="contained"
+              startIcon={<AddIcon />}
+              sx={{
+                backgroundColor: "actionable.main",
+                color: "actionable.contrastText",
+                "&:hover": {
+                  backgroundColor: "actionable.dark",
+                },
+              }}
+              data-testid="task-list-new-task-button"
+            >
+              Create Task
+            </Button>
+          )}
         </Stack>
       </Box>
 

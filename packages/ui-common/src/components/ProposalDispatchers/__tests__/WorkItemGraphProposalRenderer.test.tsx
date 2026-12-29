@@ -189,7 +189,10 @@ vi.mock("../ProposalStateIndicator", async (importOriginal) => {
         return <actual.ProposalStateIndicator {...props} />;
       }
       return (
-        <button disabled={props.disabled} data-testid="confirm-graph">
+        <button
+          disabled={props.disabled || props.approveDisabled}
+          data-testid="confirm-graph"
+        >
           Confirm
         </button>
       );

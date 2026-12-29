@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type {
@@ -7,6 +8,7 @@ import type {
 import { TypeSafeJevService } from '../services/typesafe-jev/typesafe-jev.service';
 
 @ApiTags('Jev')
+@NotProjectChange('noProjectData')
 @Controller('api/v1/jev')
 export class TypeSafeJevController {
   constructor(private readonly typeSafeJevService: TypeSafeJevService) {}

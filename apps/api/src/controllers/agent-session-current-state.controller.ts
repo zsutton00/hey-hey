@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import { ProjectAccessGuard } from '../auth/guards/project-access.guard';
 import {
   BadRequestException,
@@ -23,6 +24,7 @@ import { validate as isUuid } from 'uuid';
 import { AgentSessionCurrentStateReadService } from 'src/services/agent-session-current-state-read.service';
 
 @ApiTags('AgentSessions')
+@NotProjectChange('read')
 @Controller(
   'api/v1/organizations/:organizationId/projects/:projectId/agent-sessions',
 )

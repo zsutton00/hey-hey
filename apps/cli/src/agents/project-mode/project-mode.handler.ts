@@ -1,3 +1,4 @@
+import { requirementTestTools } from '../requirement-tests/coding-session-tools';
 import { changedFileReportingDuty } from '../completion-reconciliation/message-mapper';
 import { reportChangedFilesTool } from '../submission-tools/report-changed-files-tool';
 import { projectModeSettingsJsonSchema } from '@hey-hey/contracts/agent-bridge/custom/project-mode-contract.schema';
@@ -64,6 +65,7 @@ const handlerDefinition: UserLaunchablePromptTypeHandler<RunCreatePayloadProject
     reportChangedFilesTool,
     requestAgentSessionServiceScopeTool,
     requestAgentSessionWorktreeAttachTool,
+    ...requirementTestTools,
   ],
   projectAssistant: PROJECT_MODE_PROJECT_ASSISTANT_POLICY,
 

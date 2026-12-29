@@ -28,6 +28,7 @@ import { log } from "../../../utils/logger";
 import type { LogCategory } from "../../../utils/logger";
 import { WorkGenerationConversation } from "../../shared/WorkGenerationConversation";
 import { FeatureSelector } from "../../Selectors/FeatureSelector";
+import { useProjectAccess } from "../../ProjectAccess";
 
 const LOG_CATEGORY: LogCategory = "general";
 
@@ -71,6 +72,7 @@ export const TaskGenerationContent: React.FC<TaskGenerationContentProps> = ({
   organizationId,
   status: _status,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const hasStartedRef = useRef(false);
   const [activeConversation, setActiveConversation] =
     useState<ConversationResponseDto | null>(null);
@@ -162,6 +164,7 @@ export const TaskGenerationContent: React.FC<TaskGenerationContentProps> = ({
   // Auto-start conversation when ready
   useEffect(() => {
     if (
+      startAgentSessions &&
       isFetched &&
       !existingConversation &&
       !activeConversation &&
@@ -186,6 +189,7 @@ export const TaskGenerationContent: React.FC<TaskGenerationContentProps> = ({
       });
     }
   }, [
+    startAgentSessions,
     isFetched,
     existingConversation,
     activeConversation,

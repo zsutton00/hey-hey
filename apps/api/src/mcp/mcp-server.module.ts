@@ -4,7 +4,9 @@ import {
   NestModule,
   UseGuards,
 } from '@nestjs/common';
+import { DiscoveryModule } from '@nestjs/core';
 import { McpModule, McpTransportType } from '@rekog/mcp-nest';
+import { AgentToolProjectRoleGate } from './agent-tool-project-role.gate';
 import { McpRequestLoggingMiddleware } from './middleware/mcp-request-logging.middleware';
 import { Public } from '../auth/decorators/public.decorator';
 import { OptionalAuthGuard } from '../auth/guards/optional-auth.guard';
@@ -30,6 +32,7 @@ import { ListFeaturesToolsProvider } from './tools/list-features-tools.provider'
 import { ListGoalsToolsProvider } from './tools/list-goals-tools.provider';
 import { EdgeToolsProvider } from './tools/edge-tools.provider';
 import { GetFullEntityToolsProvider } from './tools/get-full-entity-tools.provider';
+import { SectionAssetToolsProvider } from './tools/section-asset-tools.provider';
 import { ExternalRecordsApiModule } from '../modules/external-records/external-records-api.module';
 import { ExternalRecordCurrentSourceToolsProvider } from './tools/external-record-current-source-tools.provider';
 import { GetEntityIdentitiesToolsProvider } from './tools/get-entity-identities-tools.provider';
@@ -57,12 +60,14 @@ import {
       transport: [McpTransportType.SSE, McpTransportType.STREAMABLE_HTTP],
       decorators: [Public(), UseGuards(OptionalAuthGuard)],
     }),
+    DiscoveryModule,
     ServiceModule,
     AuthModule,
     ExternalRecordsApiModule,
   ],
   controllers: [McpHealthController, McpCatalogController],
   providers: [
+    AgentToolProjectRoleGate,
     McpHealthService,
     SearchCacheService,
     SearchReceiptStore,
@@ -82,6 +87,7 @@ import {
     ListGoalsToolsProvider,
     EdgeToolsProvider,
     GetFullEntityToolsProvider,
+    SectionAssetToolsProvider,
     GetEntityIdentitiesToolsProvider,
     ExternalRecordCurrentSourceToolsProvider,
     GetReportSchemaToolsProvider,

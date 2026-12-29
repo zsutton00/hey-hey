@@ -35,6 +35,17 @@ export interface TaskMonitorRequestedLaunchConfig {
   readonly worktree?: TaskMonitorWorktree | undefined;
 }
 
+type TaskMonitorNodeOutcome = NonNullable<TaskMonitorExecutionPlanNode['outcome']>;
+
+/** A node's outcome as the machine persists it. */
+type TaskMonitorSavedNodeOutcome =
+  | Exclude<TaskMonitorNodeOutcome, { status: 'NOT_RUN' }>
+  | {
+      readonly status: 'NOT_RUN';
+      readonly reason: string;
+      readonly step?: string | undefined;
+    };
+
 export interface TaskMonitorExecutionNode {
   readonly testFreshnessAction?: TaskMonitorExecutionPlanNode['launchConfiguration']['testFreshnessAction'];
   readonly acceptedFreshnessRevision?: string | undefined;
@@ -46,7 +57,7 @@ export interface TaskMonitorExecutionNode {
   readonly reasoningEffort: TaskMonitorLaunchConfig['reasoningEffort'];
   readonly fastMode?: TaskMonitorLaunchConfig['fastMode'];
   readonly agentSessionId: string | null;
-  readonly outcome?: TaskMonitorExecutionPlanNode['outcome'];
+  readonly outcome?: TaskMonitorSavedNodeOutcome | undefined;
 }
 
 export interface TaskMonitorTerminalPolicy {
@@ -226,7 +237,8 @@ export interface TaskMonitorPendingIntervention {
 export interface TaskMonitorMonitorRuling {
   readonly coordinatorAttemptId: string;
   readonly ruling?:
-    import('../task-monitor-permission-decision').TaskMonitorPermissionDecision | undefined;
+    | import('../task-monitor-permission-decision').TaskMonitorPermissionDecision
+    | undefined;
   readonly action: TaskMonitorPermissionDecision['action'];
 }
 
@@ -351,5 +363,6 @@ export interface TaskMonitorCoordinatorDecisionRecord {
   readonly action: TaskMonitorCoordinationDecision['action'] | null;
   readonly decision?: TaskMonitorCoordinationDecision | undefined;
   readonly evaluation?:
-    import('./effects').ApplyTaskMonitorSupervisionDecisionEffect['evaluation'] | undefined;
+    | import('./effects').ApplyTaskMonitorSupervisionDecisionEffect['evaluation']
+    | undefined;
 }

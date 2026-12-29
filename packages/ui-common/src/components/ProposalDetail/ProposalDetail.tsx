@@ -7,6 +7,7 @@ import { RefinerChat } from "../AgentSession/RefinerChat";
 import { ConversationPanelLayout, useConversationPanel } from "../Conversation";
 import type { OnAppliedProposal } from "../ProposalDispatchers";
 import { getProposalDisplayTitle } from "../ProposalDispatchers/getProposalDisplayTitle";
+import { useProjectAccess } from "../ProjectAccess";
 import { ProposalReview } from "./ProposalReview";
 
 type ProposalMode = "read" | "edit";
@@ -59,7 +60,9 @@ const ProposalDetailFrame: React.FC<{
   organizationId: string;
   projectId: string;
 }> = ({ content, proposal, organizationId, projectId }) => {
-  const [mode, setMode] = useState<ProposalMode>("read");
+  const [requestedMode, setMode] = useState<ProposalMode>("read");
+  const { changeContent } = useProjectAccess();
+  const mode = changeContent ? requestedMode : "read";
 
   const { isExpanded } = useConversationPanel();
 
@@ -79,7 +82,7 @@ const ProposalDetailFrame: React.FC<{
 
   return (
     <>
-      {mode === "read" ? (
+      {!changeContent ? null : mode === "read" ? (
         <CapsuleAction
           id={PROPOSAL_MODE_ACTION_ID}
           label="Edit"

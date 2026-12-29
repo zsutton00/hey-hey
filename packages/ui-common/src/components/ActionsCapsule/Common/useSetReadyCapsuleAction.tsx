@@ -3,7 +3,7 @@ import type { TaskResponseDto } from "../../../api/api";
  * Hook for status transition CapsuleAction integration
  *
  * Provides status transition actions for work items based on current status:
- * - REFINING_ACCEPTANCE_CRITERIA → ACTIVE (Set Active)
+ * - any refining/generating status → BACKLOG (Set Ready), for types that define them
  * - BACKLOG → ACTIVE (Set Active)
  * - ACTIVE → COMPLETE (Complete)
  * Works for both tasks and initiatives.
@@ -97,8 +97,9 @@ export type UseSetReadyCapsuleActionResult =
   UseSetReadyCapsuleActionExpandResult | UseSetReadyCapsuleActionClickResult;
 
 /**
- * Standard tasks: any refining/generating status moves to Backlog (Set Ready);
  * Backlog moves to Active (Set Active); Active moves to Completed (Complete).
+ * Types that still define refining/generating statuses move from any of them to
+ * Backlog (Set Ready); Tasks and Bugs do not define them.
  */
 const REFINING_TO_BACKLOG_STATUSES: TaskResponseDto["status"][] = [
   WorkStatus.RefiningDescription,
@@ -140,7 +141,7 @@ STATUS_TRANSITIONS[WorkStatus.Active] = {
  * Complete integration hook for status transition CapsuleAction registration.
  *
  * Handles status transitions based on current work item status:
- * - Tasks: REFINING_ACCEPTANCE_CRITERIA → BACKLOG (Set Ready), BACKLOG → ACTIVE, ACTIVE → COMPLETE
+ * - Tasks: BACKLOG → ACTIVE, ACTIVE → COMPLETE
  * - Features: any REFINING/GENERATING status → ACTIVE (Set Ready); no further transitions
  * Works for both tasks and initiatives.
  *

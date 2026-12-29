@@ -2,6 +2,7 @@ import { usePlatformAdminAccess } from "@hey-hey/ui-common/data";
 import { WebPathService } from "@hey-hey/ui-common";
 import type { ReasoningEffort } from "@hey-hey/ui-common/agent-sessions-runtime";
 import {
+  AgentSessionStatus,
   EntityType,
   WorkflowName,
   ValidationLaunchContextScopeEnum,
@@ -12,7 +13,7 @@ import {
   CodingSession,
   DataStateBoundary,
   LocalRuntimeUnavailableAlert,
-  useValidationLauncher,
+  StartValidationDialog,
   ValidationSession,
   type ConversationScrollPolicy,
 } from "@hey-hey/ui-common/components";
@@ -36,6 +37,8 @@ import { useAcknowledgeAgentSessionOutputAttentionOnOpen } from "../useAcknowled
 import { AgenticAgentSessionBreadcrumbs } from "./AgenticAgentSessionBreadcrumbs";
 import { buildAgentSessionPageComposition } from "./agentSessionPageComposition";
 import { useAgenticAgentSessionPageState } from "./useAgenticAgentSessionPageState";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
+import { useTranslation } from "react-i18next";
 
 interface AgenticAgentSessionPageProps {
   routeFamily: "project" | "plan" | "task";
@@ -64,6 +67,8 @@ export const AgenticAgentSessionPage = ({
   agentSessionId: agentSessionIdOverride,
   preview = false,
 }: AgenticAgentSessionPageProps) => {
+  const { isReadOnly, startAgentSessions } = useProjectAccess();
+  const { t } = useTranslation();
   const { isPlatformAdmin } = usePlatformAdminAccess();
   const [routeActiveDebugTab, setRouteActiveDebugTab] = useQueryState(
     "debugTab",
@@ -123,6 +128,7 @@ export const AgenticAgentSessionPage = ({
     sessionModel,
     sessionReasoningEffort,
     sessionMachineId,
+    sourceProposalId,
     pendingInitialPromptDraft,
     pendingInitialPromptAttachments,
     onInitialPromptAccepted,
@@ -136,14 +142,21 @@ export const AgenticAgentSessionPage = ({
     agentSessionId: agentSessionIdOverride,
     preview,
   });
+  // Only someone who can run sessions sets one up, so a reader sees that it is waiting.
+  const showNotStarted =
+    isReadOnly &&
+    (mode === "setup" ||
+      (mode === "active" &&
+        agentSession?.status === AgentSessionStatus.NotStarted));
   const layoutMainScrollOwner = useLayoutMainScrollOwner();
   const mainContentRef = layoutMainScrollOwner?.mainContentRef ?? null;
+  const coveredTop = layoutMainScrollOwner?.coveredTop;
   const codingSessionScrollPolicy = useMemo<ConversationScrollPolicy>(
     () =>
       mainContentRef
-        ? { mode: "owned", ownerRef: mainContentRef }
+        ? { mode: "owned", ownerRef: mainContentRef, coveredTop }
         : { mode: "disabled" },
-    [mainContentRef],
+    [mainContentRef, coveredTop],
   );
   useAcknowledgeAgentSessionOutputAttentionOnOpen({
     organizationId,
@@ -166,18 +179,10 @@ export const AgenticAgentSessionPage = ({
   );
 
   const navigate = useNavigate();
-  const { launch: launchValidation } = useValidationLauncher({
-    organizationId: organizationId ?? "",
-    projectId: projectId ?? "",
-    onSessionCreated: (session) => {
-      navigate(
-        WebPathService.agentSession({
-          projectId: projectId ?? "",
-          agentSessionId: session.id,
-        }),
-      );
-    },
-  });
+  // Set while the start window is open, with the computer chosen in setup.
+  const [startingValidation, setStartingValidation] = useState<{
+    machineId: string | null;
+  } | null>(null);
 
   if (
     !hasRequiredRouteParams ||
@@ -235,13 +240,7 @@ export const AgenticAgentSessionPage = ({
 
   const validationTaskId = aboutTaskId ?? taskData?.id;
   const onLaunchValidation = validationTaskId
-    ? async () => {
-        await launchValidation({
-          scope: ValidationLaunchContextScopeEnum.Task,
-          entityId: validationTaskId,
-          taskId: validationTaskId,
-        });
-      }
+    ? (machineId: string | null) => setStartingValidation({ machineId })
     : undefined;
 
   if (mode === "setup" && setupRead.error) {
@@ -421,7 +420,18 @@ export const AgenticAgentSessionPage = ({
                 exit="exit"
                 style={{ width: "100%" }}
               >
-                {mode === "setup" ? (
+                {showNotStarted ? (
+                  <Alert
+                    severity="info"
+                    data-testid="agent-session-not-started"
+                  >
+                    {t(
+                      "agentSession.notStarted",
+                      "This session hasn't started yet.",
+                    )}
+                  </Alert>
+                ) : null}
+                {mode === "setup" && startAgentSessions ? (
                   <AgenticSetupSection
                     organizationId={organizationId}
                     projectId={projectId}
@@ -437,16 +447,44 @@ export const AgenticAgentSessionPage = ({
                   />
                 ) : null}
 
+                {startAgentSessions &&
+                startingValidation &&
+                validationTaskId ? (
+                  <StartValidationDialog
+                    organizationId={organizationId}
+                    projectId={projectId}
+                    target={{
+                      scope: ValidationLaunchContextScopeEnum.Task,
+                      entityId: validationTaskId,
+                      taskId: validationTaskId,
+                    }}
+                    preferredMachineId={startingValidation.machineId}
+                    session={null}
+                    sourceProposalId={sourceProposalId ?? undefined}
+                    onStarted={(session) => {
+                      setStartingValidation(null);
+                      navigate(
+                        WebPathService.agentSession({
+                          projectId,
+                          agentSessionId: session.id,
+                        }),
+                      );
+                    }}
+                    onClose={() => setStartingValidation(null)}
+                  />
+                ) : null}
+
                 {mode === "validation" ? (
                   <ValidationSession
                     organizationId={organizationId}
                     projectId={projectId}
                     agentSession={agentSession}
                     taskData={taskData}
+                    onFinish={() => navigate(-1)}
                   />
                 ) : null}
 
-                {mode === "active" ? (
+                {mode === "active" && !showNotStarted ? (
                   provider &&
                   (serviceId ||
                     nodeDecisionWorkflowName === WorkflowName.FeatureSync) ? (
@@ -469,6 +507,7 @@ export const AgenticAgentSessionPage = ({
                           ReasoningEffort | undefined
                       }
                       machineId={sessionMachineId ?? undefined}
+                      sourceProposalId={sourceProposalId ?? undefined}
                       initialPromptDraft={pendingInitialPromptDraft}
                       initialPromptAttachments={pendingInitialPromptAttachments}
                       onInitialPromptAccepted={onInitialPromptAccepted}

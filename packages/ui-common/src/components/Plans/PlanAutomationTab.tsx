@@ -5,6 +5,7 @@ import type { WorkItemResponseDto } from "../../data/collections/workItems";
 import { useWorkItems } from "../../data/hooks/useWorkItems";
 import { EntityListItem } from "../Entity";
 import { TASK_MONITOR_TYPE } from "./PlanStageTaskMonitorCreateOrReopen.utils";
+import { useProjectAccess } from "../ProjectAccess";
 
 export interface PlanAutomationTabProps {
   organizationId: string;
@@ -14,7 +15,7 @@ export interface PlanAutomationTabProps {
 }
 
 export const selectUniqueTaskMonitors = (
-  workItems: readonly WorkItemResponseDto[]
+  workItems: readonly WorkItemResponseDto[],
 ): WorkItemResponseDto[] => {
   const monitorsById = new Map<string, WorkItemResponseDto>();
 
@@ -65,6 +66,7 @@ export const PlanAutomationTab: React.FC<PlanAutomationTabProps> = ({
   planId,
   buildTaskMonitorPath,
 }) => {
+  const { changeContent } = useProjectAccess();
   const { workItems, error, isFetched, isLoading, refetch, remove } =
     useWorkItems(organizationId, "task", projectId, undefined, {
       taskType: TASK_MONITOR_TYPE,
@@ -75,7 +77,7 @@ export const PlanAutomationTab: React.FC<PlanAutomationTabProps> = ({
   const [mutationError, setMutationError] = useState<Error | null>(null);
   const monitors = useMemo(
     () => selectUniqueTaskMonitors(workItems),
-    [workItems]
+    [workItems],
   );
 
   const handleDelete = useCallback(
@@ -88,7 +90,7 @@ export const PlanAutomationTab: React.FC<PlanAutomationTabProps> = ({
           setMutationError(toMutationError(mutationFailure));
         });
     },
-    [refetch, remove]
+    [refetch, remove],
   );
 
   if (isLoading || !isFetched) {
@@ -122,7 +124,7 @@ export const PlanAutomationTab: React.FC<PlanAutomationTabProps> = ({
           entityKindIcon="task"
           createdAt={monitor.createdAt}
           href={buildTaskMonitorPath(monitor.id)}
-          onDelete={() => handleDelete(monitor.id)}
+          onDelete={changeContent ? () => handleDelete(monitor.id) : undefined}
         />
       ))}
     </Stack>

@@ -33,6 +33,7 @@ import type {
 import { AddressedMachineAdmission } from '../state-machine';
 import type { CommittedEffect } from '../state-machine/types';
 import { NOOP_LOGGER, type ServerLogger } from './logger';
+import type { UsageLimitWaitOwner } from '../agents/task-monitor/usage-limit-wait-owner';
 
 export { AddressedMachineAdmission } from '../state-machine';
 
@@ -132,13 +133,38 @@ const deliveryUncertain = {
 
 /** Owns Task Monitor transport translation and acknowledgement mapping. */
 export class TaskMonitorStateMachineInputAdapter {
+  private usageLimitWaits: UsageLimitWaitOwner | null = null;
+
   public constructor(
     private readonly admission: TaskMonitorAddressedAdmission,
     private readonly logger: ServerLogger = NOOP_LOGGER,
     private readonly stateStore?: TaskMonitorStateStore,
   ) {}
 
+  /** Resume is answered by the usage-limit wait while a monitor waits on one. */
+  public connectUsageLimitWaits(waits: UsageLimitWaitOwner): void {
+    this.usageLimitWaits = waits;
+  }
+
   public async admit(input: MonitorCommandBody): Promise<MonitorCommandAcknowledgement> {
+    if (input.command.cause === 'RESUME' && this.usageLimitWaits) {
+      const resume = await this.usageLimitWaits.resume(input);
+      if (resume.kind === 'CONTINUING') {
+        this.logger.info('task_monitor.state_machine_input.usage_limit_resume', {
+          instanceId: input.target.workItemId,
+          commandId: input.commandId,
+        });
+        return { status: 'ADMITTED', commandId: input.commandId, replayed: false };
+      }
+      if (resume.kind === 'ADMIT_CONTINUE') {
+        return this.admitCommand(resume.command);
+      }
+    }
+
+    return this.admitCommand(input);
+  }
+
+  private async admitCommand(input: MonitorCommandBody): Promise<MonitorCommandAcknowledgement> {
     const identity = {
       machineType: input.target.workItemType,
       instanceId: input.target.workItemId,
@@ -244,6 +270,40 @@ export class TaskMonitorStateMachineInputAdapter {
         findMonitoredRequest(instance.snapshot.context, request.runId, request.providerActionId) !==
           null)
     );
+  }
+
+  /**
+   * The other requests for the same tool from the same Run that are waiting on a person. Requests
+   * the monitor still holds are not listed: it remains their one holder.
+   */
+  public async listMatchingHumanHeldPermissionRequests(
+    taskMonitorId: string,
+    answered: { readonly runId: string; readonly providerActionId: string },
+  ): Promise<readonly { providerActionId: string; providerSessionId: string }[]> {
+    if (!this.stateStore) {
+      throw new Error('Task Monitor permission-decision routing requires the durable state store.');
+    }
+    const instance = await this.stateStore.findByInstanceId(taskMonitorId);
+    if (instance?.snapshot.identity.machineType !== 'TASK_MONITOR') {
+      return [];
+    }
+    const { context } = instance.snapshot;
+    const match = findMonitoredRequest(context, answered.runId, answered.providerActionId);
+    if (!match) {
+      return [];
+    }
+
+    return [context.pendingIntervention, ...(context.queuedInterventions ?? [])]
+      .filter((request) => request !== null)
+      .filter(
+        (request) =>
+          request.runId === answered.runId &&
+          request.providerActionId !== answered.providerActionId &&
+          request.action === match.request.action &&
+          findMonitoredRequest(context, request.runId, request.providerActionId)?.hold ===
+            'HUMAN_HELD',
+      )
+      .map(({ providerActionId, providerSessionId }) => ({ providerActionId, providerSessionId }));
   }
 
   public async admitPermissionDecision(

@@ -63,6 +63,7 @@ import {
   PLAN_TASK_MONITOR_CREATE_INTENT,
   type PlanTab,
 } from "./planSessionRoutes";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface PlanPageProps {
   organizationId: string;
@@ -85,6 +86,7 @@ export const PlanPage = ({
   automationContent,
   automationHeightMode = "auto",
 }: PlanPageProps) => {
+  const { changeContent } = useProjectAccess();
   const navigate = useNavigate();
   const navigateAfterArchive = useArchiveNavigation(projectId);
   const location = useLocation();
@@ -129,12 +131,13 @@ export const PlanPage = ({
   const [manageOpen, setManageOpen, manageOpenOwnerKey] = useModalState(false);
   const layoutMainScrollOwner = useLayoutMainScrollOwner();
   const mainContentRef = layoutMainScrollOwner?.mainContentRef ?? null;
+  const coveredTop = layoutMainScrollOwner?.coveredTop;
   const planGenerationScrollPolicy = useMemo<ConversationScrollPolicy>(
     () =>
       mainContentRef
-        ? { mode: "owned", ownerRef: mainContentRef }
+        ? { mode: "owned", ownerRef: mainContentRef, coveredTop }
         : { mode: "disabled" },
-    [mainContentRef],
+    [mainContentRef, coveredTop],
   );
   const routeTab = new URLSearchParams(location.search).get("tab");
   const tabs: { value: PlanTab; label: string }[] = [
@@ -480,7 +483,7 @@ export const PlanPage = ({
                     configuration={aggregate.configuration}
                   />
                 )}
-                {!preview && (
+                {!preview && changeContent && (
                   <Button color="error" onClick={() => setManageOpen(true)}>
                     Archive or delete Plan
                   </Button>

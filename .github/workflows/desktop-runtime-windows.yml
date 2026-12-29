@@ -67,7 +67,25 @@ env:
     src/core/websockets/__tests__/websocket-bridge.redis.integration.test.ts
 
 jobs:
+  # Only the check is conditional: a skipped job would also skip every job after it.
+  version-available:
+    if: inputs.operation != 'promote'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Require an unused production version
+        if: inputs.installer_version != '' && inputs.update_channel == 'production'
+        env:
+          DESKTOP_VERSION: ${{ inputs.installer_version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/windows-channel.mjs check-github "$DESKTOP_VERSION" "$GITHUB_REPOSITORY"
+
   contracts:
+    needs: version-available
     if: inputs.operation != 'promote'
     uses: ./.github/workflows/generate-contracts.yml
 

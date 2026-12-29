@@ -1165,6 +1165,43 @@ describe('PlatformWebSocketManager (per Agent Session)', () => {
     }
   });
 
+  it('knows what each platform connection accepts before replaying to it', async () => {
+    const warn = vi.spyOn(NOOP_LOGGER, 'warn');
+    const client = new PlatformWebSocketManager({
+      serverUrl: 'http://test',
+      oauthClient: fakeOAuthClient('org-1'),
+      logger: NOOP_LOGGER,
+      keyPairStore: createPlatformKeyPairStore(),
+    });
+    const supported = () => client.supportsExecutionStateDetail('TASK_MONITOR_USAGE_LIMIT_WAIT');
+    const seenByReplay: boolean[] = [];
+    client.onReconnect(() => seenByReplay.push(supported()));
+    client.subscribe('conv-1');
+    await flush();
+    currentSocket.connected = true;
+    currentSocket.emit('connect');
+    await flush();
+    const signIn = (list: { supportedExecutionStateDetails?: unknown }) =>
+      currentSocket.emit('authenticated', { status: 'success', ...list });
+    const loggedCauses = () =>
+      warn.mock.calls
+        .filter(([event]) => event === 'platform-ws.supported-execution-state-details.unavailable')
+        .map(([, detail]) => (detail as { code: string }).code);
+
+    signIn({ supportedExecutionStateDetails: ['A_LATER_DETAIL', 'TASK_MONITOR_USAGE_LIMIT_WAIT'] });
+    signIn({ supportedExecutionStateDetails: ['A_LATER_DETAIL'] });
+    signIn({});
+    signIn({ supportedExecutionStateDetails: 'TASK_MONITOR_USAGE_LIMIT_WAIT' });
+    signIn({ supportedExecutionStateDetails: ['TASK_MONITOR_USAGE_LIMIT_WAIT'] });
+
+    expect(seenByReplay).toEqual([true, false, false, false, true]);
+    expect(loggedCauses()).toEqual(['LIST_MISSING', 'LIST_UNREADABLE']);
+    expect(client.getConnectionState()).toBe('connected');
+
+    client.disconnect();
+    expect(supported()).toBe(false);
+  });
+
   it('fires onReconnect exactly once after a post-reconnect authenticated ack', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

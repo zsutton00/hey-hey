@@ -110,7 +110,7 @@ describe('session-runner-config', () => {
       JSON.stringify({
         agentInvocation: {
           model: '  ',
-          reasoningEffort: 'max',
+          reasoningEffort: '  ',
         },
       }),
       'utf8',
@@ -121,6 +121,20 @@ describe('session-runner-config', () => {
     expect(loaded.warnings).toEqual([]);
     expect(loaded.model).toBeUndefined();
     expect(loaded.reasoningEffort).toBeUndefined();
+  });
+
+  it('keeps any reasoningEffort the catalog reported', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'heyhey-runner-config-'));
+    const configPath = path.join(tempDir, 'agent-invocation.json');
+    await writeFile(
+      configPath,
+      JSON.stringify({ agentInvocation: { model: 'gpt-6-astra', reasoningEffort: 'persistent' } }),
+      'utf8',
+    );
+
+    const loaded = await loadAgentSessionRunnerConfig({ configPath });
+
+    expect(loaded.reasoningEffort).toBe('persistent');
   });
 
   it('resolves path from environment overrides', () => {

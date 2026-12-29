@@ -1,25 +1,19 @@
 import { Stack } from "@mui/material";
 import React from "react";
-import { EntityType, type CodingResearchUncertainty } from "../../../api";
-import { useModal } from "../../../contexts/ModalContext";
-import {
-  UncertaintyItem,
-  buildUncertaintyDiscussContext,
-} from "../../Uncertainties";
+import type { CodingResearchUncertainty } from "../../../api";
+import { ConversationUncertainty } from "../../Uncertainties/ConversationUncertainty";
 import { ConversationCardRelatedRows } from "../../Conversation/Card";
-import { useOptionalConversationContext } from "../../Conversation/Components/ConversationContext";
 
 export interface CodingResearchUncertaintiesSectionProps {
   uncertainties: CodingResearchUncertainty[];
   reportTestId: string;
+  /** The saved report, whose uncertainties never change. */
+  reportId?: string;
 }
 
 export const CodingResearchUncertaintiesSection: React.FC<
   CodingResearchUncertaintiesSectionProps
-> = ({ uncertainties, reportTestId }) => {
-  const modal = useModal();
-  const conversation = useOptionalConversationContext();
-
+> = ({ uncertainties, reportTestId, reportId }) => {
   if (uncertainties.length === 0) {
     return null;
   }
@@ -39,31 +33,22 @@ export const CodingResearchUncertaintiesSection: React.FC<
             data-testid={`${reportTestId}-coding-research-uncertainties-${category}`}
           >
             <Stack spacing={1}>
-              {uncertainties
-                .filter((uncertainty) => uncertainty.category === category)
-                .map((uncertainty, index) => (
-                  <UncertaintyItem
-                    key={`${category}-${index}`}
+              {uncertainties.map((uncertainty, position) => {
+                if (uncertainty.category !== category) {
+                  return null;
+                }
+
+                const index = uncertainties
+                  .slice(0, position)
+                  .filter((earlier) => earlier.category === category).length;
+
+                return (
+                  <ConversationUncertainty
+                    key={position}
                     testId={`${reportTestId}-coding-research-uncertainty-${category}-${index}`}
-                    severity={uncertainty.severity}
-                    category={uncertainty.category}
-                    statement={uncertainty.statement}
+                    cardId={reportId && `${reportId}:${position}`}
+                    uncertainty={uncertainty}
                     showAnswerBand={false}
-                    onDiscuss={
-                      conversation?.agentSessionId && modal
-                        ? () =>
-                            modal.openModal({
-                              type: "discuss",
-                              organizationId:
-                                conversation.project.organizationId,
-                              projectId: conversation.project.id,
-                              entityId: conversation.agentSessionId!,
-                              entityType: EntityType.AgentSession,
-                              contextPreview:
-                                buildUncertaintyDiscussContext(uncertainty),
-                            })
-                        : undefined
-                    }
                   >
                     {uncertainty.references.length > 0 ? (
                       <ConversationCardRelatedRows
@@ -78,8 +63,9 @@ export const CodingResearchUncertaintiesSection: React.FC<
                         }))}
                       />
                     ) : null}
-                  </UncertaintyItem>
-                ))}
+                  </ConversationUncertainty>
+                );
+              })}
             </Stack>
           </Stack>
         ))}

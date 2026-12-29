@@ -1,8 +1,9 @@
 import {
   IMAGE_SECTION_CONTENT_SCHEMA_REF,
-  IMAGE_SECTION_MAX_DECODED_BYTES,
+  storedImageContent,
   validateImageSectionContent,
 } from '../image-section-content.validator';
+import { HOSTED_IMAGE_SIZE_LIMITS } from '../image-size-limits';
 import { TaskSectionSchemaValidatorRegistry } from '../task-section-schema-validator.registry';
 
 const PNG_SIGNATURE = Buffer.from([
@@ -58,7 +59,7 @@ describe('image section content schema', () => {
   });
 
   it('accepts an image of exactly the decoded byte cap', () => {
-    const data = image(PNG_SIGNATURE, IMAGE_SECTION_MAX_DECODED_BYTES);
+    const data = image(PNG_SIGNATURE, HOSTED_IMAGE_SIZE_LIMITS.maxImageBytes);
 
     expect(
       validateImageSectionContent({ mimeType: 'image/png', data }).success,
@@ -70,7 +71,7 @@ describe('image section content schema', () => {
       'oversized image',
       {
         mimeType: 'image/png',
-        data: image(PNG_SIGNATURE, IMAGE_SECTION_MAX_DECODED_BYTES + 1),
+        data: image(PNG_SIGNATURE, HOSTED_IMAGE_SIZE_LIMITS.maxImageBytes + 1),
       },
       'exceeds 1000000 bytes',
     ],
@@ -126,5 +127,19 @@ describe('image section content schema', () => {
     ].map((content) => registry.validate(definition, content).success);
 
     expect(results).toEqual([true, false, true]);
+  });
+});
+
+describe('resize details on image content', () => {
+  const resizedFrom = { mimeType: 'image/png', bytes: 2_100_000 };
+  const content = { mimeType: 'image/png', data: image(PNG_SIGNATURE) };
+
+  it('accepts them on a proposed image and leaves them out of what is stored', () => {
+    expect(
+      validateImageSectionContent({ ...content, resizedFrom }).success,
+    ).toBe(true);
+    expect(storedImageContent({ ...content, resizedFrom })).toBe(
+      JSON.stringify(content),
+    );
   });
 });

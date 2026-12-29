@@ -38,6 +38,8 @@ export interface ProposalItemStatus {
   /** Approval can precede application for a future revision. */
   reviewAccepted?: boolean;
   state: ProposalItemState;
+  /** A failed decision request left the proposal open to another decision. */
+  undecided?: boolean;
   error?: string;
   diagnostic?: ProposalApprovalFailureDiagnostic;
 }

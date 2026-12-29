@@ -4,6 +4,7 @@ import type {
   FeatureRequirementContractCitation,
   FeatureRequirementDesignCitation,
   FeatureRequirementFulfillmentCitation,
+  FeatureRequirementTestsNotWanted,
 } from '@hey-hey/contracts/api/models';
 import type { FeatureRequirementsSection } from '@hey-hey/contracts/api/models';
 import { featureRequirementsJsonSchema } from '../../generated/feature-requirements.schema';
@@ -29,6 +30,7 @@ export interface FeatureRequirementDraftRecord {
   id: string;
   statement: string;
   group?: string;
+  testsNotWanted?: FeatureRequirementTestsNotWanted;
   designedBy: Array<
     FeatureRequirementDesignCitation & { entityTitle?: string }
   >;

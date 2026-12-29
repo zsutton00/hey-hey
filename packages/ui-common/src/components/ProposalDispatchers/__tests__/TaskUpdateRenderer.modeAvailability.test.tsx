@@ -24,6 +24,25 @@ import type {
 } from "../../../api";
 import { TaskUpdateRenderer } from "../TaskUpdateRenderer";
 import type { UpdateTaskProposalUpdates } from "../types";
+import {
+  cardCitation,
+  checkedItems,
+  mockupCitation,
+  receiptCitation,
+  testTypeDefinition,
+} from "./fixtures/testCheckedItems";
+
+vi.mock("../../../data/hooks/useFeatureDocumentContent", async () => {
+  const { featureContent } = await import("./fixtures/testCheckedItems");
+  return { useFeatureDocumentContent: featureContent };
+});
+vi.mock("../../../data/hooks/useEntityNames", async () => {
+  const { entityNames } = await import("./fixtures/testCheckedItems");
+  return { useEntityNames: entityNames };
+});
+vi.mock("../../../data/hooks/useDiagramElementOwners", () => ({
+  useDiagramElementOwners: () => new Map(),
+}));
 
 const getTaskMock = vi.hoisted(() => vi.fn());
 
@@ -382,4 +401,76 @@ it("preserves complete before and after input lists for Eval Case updates", asyn
     );
   }
   expect(screen.queryByTestId("diff-renderer")).toBeNull();
+});
+
+describe("What an edited Test checks", () => {
+  const renderEdit = (before: string, after: string, applied = false) =>
+    render(
+      <MemoryRouter>
+        <TaskUpdateRenderer
+          proposal={{
+            ...makeProposal(),
+            edges: [],
+            updates: { sections: [{ key: "requirements", content: after }] },
+          }}
+          existing={{
+            ...existing,
+            type: "TEST",
+            sections: [{ key: "requirements", materializedMarkdown: before }],
+          }}
+          status={{ state: applied ? "applied" : "pending" }}
+          onApply={() => {}}
+          overrides={applied ? { startExpanded: true } : undefined}
+          workItemTypeDefinition={testTypeDefinition}
+        />
+      </MemoryRouter>,
+    );
+
+  it("marks the entries removed and added, and leaves the rest unmarked", () => {
+    renderEdit(
+      checkedItems(cardCitation, mockupCitation),
+      checkedItems(receiptCitation, mockupCitation),
+    );
+
+    const [before, after] = screen.getAllByTestId(
+      "test-requirement-citations-version",
+    );
+    const removed = within(before).getByTestId("test-requirement-citation");
+    expect(removed).toHaveTextContent("A shopper can pay by card");
+    expect(
+      within(removed).getByTestId("test-checked-item-diff"),
+    ).toHaveAttribute("data-diff", "removed");
+    const added = within(after).getByTestId("test-requirement-citation");
+    expect(added).toHaveTextContent("A receipt is emailed");
+    expect(within(added).getByTestId("test-checked-item-diff")).toHaveAttribute(
+      "data-diff",
+      "added",
+    );
+    expect(screen.getAllByTestId("test-checked-item-diff")).toHaveLength(2);
+    expect(screen.queryByTestId("diff-renderer")).toBeNull();
+  });
+
+  it("shows no change when only the stored snapshots differ", () => {
+    const { snapshot: _snapshot, ...withoutSnapshot } = cardCitation;
+    renderEdit(checkedItems(cardCitation), checkedItems(withoutSnapshot));
+
+    expect(screen.queryByTestId("test-requirement-citation")).toBeNull();
+    expect(screen.queryByTestId("diff-renderer")).toBeNull();
+  });
+
+  it("keeps showing the list once the edit is applied", () => {
+    const list = checkedItems(cardCitation);
+    renderEdit(list, list, true);
+
+    expect(screen.getByTestId("test-requirement-citation")).toHaveTextContent(
+      "A shopper can pay by card",
+    );
+  });
+
+  it("warns about an unreadable list and claims nothing was added", () => {
+    renderEdit("{broken", checkedItems(cardCitation));
+
+    expect(screen.getByTestId("test-requirements-unavailable")).toBeVisible();
+    expect(screen.queryByTestId("test-checked-item-diff")).toBeNull();
+  });
 });

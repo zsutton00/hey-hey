@@ -52,6 +52,8 @@ import type { ApprovalProgress } from "../../permissions";
 import type { ProposalRenderOverrides } from "./proposalRenderOverrides";
 import { useAppliedProposalTarget } from "./useAppliedProposalTarget";
 import { ProposalTitle } from "./ProposalTitle";
+import { ApprovedItemNextStep } from "./ApprovedItemNextStep";
+import { getCreatedItem } from "./createdItem";
 import { useProposalHeaderTypeResolution } from "./proposalHeaderType";
 import { useServices } from "../../data/hooks/useServices";
 import type { CreateTaskProposalUpdates } from "./types";
@@ -62,6 +64,7 @@ import {
 import { resolveProposalWorkItemSections } from "./workItemProposalSections";
 import { HtmlCssSectionRenderer } from "../shared/HtmlCssSectionRenderer";
 import { StructuredMockupSectionRenderer } from "../shared/StructuredMockupSectionRenderer";
+import { TestRequirementCitationsSection } from "../shared/TestRequirementCitationsSection";
 import { JsonSectionRenderer } from "../shared/JsonSectionRenderer";
 import { ModeFilesSectionRenderer } from "../shared/ModeFilesSectionRenderer";
 import {
@@ -77,6 +80,8 @@ import {
   adaptFeatureRequirementsSection,
   isCanonicalFeatureRequirementsDefinition,
 } from "../../utils/featureRequirementsSection";
+import { TEST_REQUIREMENT_CITATIONS_SCHEMA_REF } from "../../utils/testItem";
+import { useProjectAccess } from "../ProjectAccess";
 
 type PatchState = "idle" | "patching" | "done" | "failed";
 
@@ -148,8 +153,11 @@ export const TaskCreateRenderer: React.FC<{
     { kind: "task", taskType: proposal.updates.type },
   );
 
-  const { entityId: resolvedEntityId, resolving: resolvingEntityId } =
-    useAppliedProposalTarget(proposal, status.state === "applied");
+  const {
+    entityId: resolvedEntityId,
+    createdEntityId,
+    resolving: resolvingEntityId,
+  } = useAppliedProposalTarget(proposal, status.state === "applied");
 
   const proposalParentTaskId = proposal.updates.parentTaskId ?? null;
   const proposedTag = proposal.updates.tag ?? null;
@@ -287,6 +295,7 @@ export const TaskCreateRenderer: React.FC<{
 
   // Keep the spinner on while the proposal PATCH (parent override) or the
   // post-apply tag PATCH is still in flight.
+  const { takePartInApproval } = useProjectAccess();
   const effectiveStatus: ProposalItemStatus =
     proposalPatchState === "patching"
       ? { state: "applying" }
@@ -494,6 +503,14 @@ export const TaskCreateRenderer: React.FC<{
                   content={section.proposedValue}
                   mentionConfig={modeMentionConfig}
                 />
+              ) : section.definition.schemaRef ===
+                TEST_REQUIREMENT_CITATIONS_SCHEMA_REF ? (
+                <TestRequirementCitationsSection
+                  content={section.proposedValue}
+                  organizationId={proposal.organizationId}
+                  projectId={proposal.projectId}
+                  mentionConfig={modeMentionConfig}
+                />
               ) : section.kind === "json" &&
                 !(
                   section.key === "requirements" &&
@@ -605,6 +622,7 @@ export const TaskCreateRenderer: React.FC<{
         value={selectedParentTaskId}
         onChange={handleParentChange}
         disabled={
+          !takePartInApproval ||
           disabled ||
           effectiveStatus.state === "applying" ||
           effectiveStatus.state === "applied"
@@ -627,6 +645,7 @@ export const TaskCreateRenderer: React.FC<{
               handleTagChange(event as unknown as SelectChangeEvent<FeatureTag>)
             }
             disabled={
+              !takePartInApproval ||
               disabled ||
               status.state === "applying" ||
               status.state === "applied"
@@ -711,6 +730,17 @@ export const TaskCreateRenderer: React.FC<{
               resolvingEntityId
             }
             approvalProgress={approvalProgress}
+            renderApplied={(completed) => (
+              <ApprovedItemNextStep
+                proposal={proposal}
+                created={
+                  createdEntityId
+                    ? getCreatedItem(proposal, createdEntityId)
+                    : null
+                }
+                fallback={completed}
+              />
+            )}
           />
         </Box>
       )}

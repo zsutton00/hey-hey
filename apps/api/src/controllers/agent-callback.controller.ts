@@ -1,3 +1,4 @@
+import { NotProjectChange } from '../auth/project-operation';
 import {
   Controller,
   Post,
@@ -41,6 +42,7 @@ export interface AgentCallbackResponse {
 }
 
 @ApiTags('agent-callbacks')
+@NotProjectChange('noProjectData')
 @Controller('api/callbacks/agents')
 @UseGuards(ApiKeyGuard)
 @ApiBearerAuth('api-key')

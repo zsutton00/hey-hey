@@ -43,7 +43,6 @@ import type {
   LocalWorktreeConfig as RuntimeLocalWorktreeConfig,
 } from './runtime-types';
 import {
-  StartRunPromptPayloadReasoningEffortEnum as GENERATED_LOCAL_REASONING_EFFORT,
   AgentProviderId as GENERATED_LOCAL_RUN_PROVIDER,
   LocalRunMode as GENERATED_LOCAL_RUN_MODE,
   LocalRunWorkspaceLayout as GENERATED_LOCAL_RUN_WORKSPACE_LAYOUT,
@@ -326,14 +325,17 @@ export interface MonitorRunEnsuredResponse {
   targetConversationId: string | undefined;
 }
 
-const LOCAL_REASONING_EFFORT = {
-  low: GENERATED_LOCAL_REASONING_EFFORT.Low,
-  medium: GENERATED_LOCAL_REASONING_EFFORT.Medium,
-  high: GENERATED_LOCAL_REASONING_EFFORT.High,
-} as const;
+/** A provider's own effort identifier, exactly as its model catalog reports it. */
+export type LocalReasoningEffort = string;
 
-export const LocalReasoningEffort = GENERATED_LOCAL_REASONING_EFFORT;
-export type LocalReasoningEffort = (typeof LocalReasoningEffort)[keyof typeof LocalReasoningEffort];
+/** Names for the efforts Hey Hey itself defaults to; never used to validate a catalog effort. */
+export const LocalReasoningEffort = {
+  Low: 'low',
+  Medium: 'medium',
+  High: 'high',
+  Xhigh: 'xhigh',
+  Max: 'max',
+} as const;
 
 type LocalStartupPlanQuestionAnswer = GeneratedLocalStartupPlanQuestionAnswer;
 

@@ -6776,7 +6776,7 @@ describe('AgentSessionService', () => {
             .EntityConversation,
           version: AgentSessionConfigEntityConversationV1.VersionEnum.V1,
           model: 'gpt-5.6-luna',
-          effort: AgentSessionConfigEntityConversationV1.EffortEnum.High,
+          effort: 'high',
           ...(projectAssistant === undefined ? {} : { projectAssistant }),
         };
         const storedConfig: Prisma.JsonValue = JSON.parse(

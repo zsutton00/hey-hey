@@ -7,6 +7,7 @@ import type {
 import type { LocalPromptProposalInput } from '@hey-hey/contracts/agent-bridge';
 import { jsonOnlyInstructions } from '../prompts/common';
 import { formatReconciliationContext } from './reconciliation-context';
+import { withoutImageData } from '../entity-context/agent-section-text';
 
 /**
  * In reconcile mode the proposed changes are already in the change under
@@ -26,7 +27,7 @@ const formatProposal = (proposal: LocalPromptProposalInput, reconciling: boolean
     lines.push('');
     lines.push('### Proposed Changes');
     lines.push('```json');
-    lines.push(JSON.stringify(proposal.updates));
+    lines.push(JSON.stringify(withoutImageData(proposal.updates)));
     lines.push('```');
   }
 

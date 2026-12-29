@@ -31,6 +31,7 @@ import {
 import { type SurfaceSelection } from "./surfaceSelectionMemory";
 import { useCliRequired } from "./runtime/hooks/useCliRequired";
 import { useAgentSessionInteractionAccess } from "./operations/useAgentSessionInteractionAccess";
+import { useProjectAccess } from "../ProjectAccess";
 
 const AGENT_SEARCH_PAYLOAD_VERSION = 1;
 
@@ -82,6 +83,7 @@ const EntitySearchActive: React.FC<EntitySearchActiveProps> = ({
   entityTypes,
   initialUserMessage,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [localConversationId, setLocalConversationId] = useState<string | null>(
     null,
   );
@@ -340,7 +342,7 @@ const EntitySearchActive: React.FC<EntitySearchActiveProps> = ({
     );
   }
 
-  if (!lifecycle.runId) {
+  if (!lifecycle.runId && startAgentSessions) {
     return <LoadingPanel />;
   }
 

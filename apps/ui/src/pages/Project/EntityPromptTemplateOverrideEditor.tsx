@@ -31,6 +31,7 @@ import {
   EntityPromptTemplateProposalActions,
   type EntityPromptTemplatePendingOperation,
 } from "./EntityPromptTemplateProposalActions";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface EntityPromptTemplateOverrideEditorProps {
   disabled?: boolean;
@@ -261,6 +262,7 @@ export const EntityPromptTemplateOverrideEditor: React.FC<
   onPendingOperationChange,
   onProposalCreated,
 }) => {
+  const { changeContent } = useProjectAccess();
   const [content, setContent] = useState(
     rejectedContent ?? template.effective.content,
   );
@@ -455,14 +457,16 @@ export const EntityPromptTemplateOverrideEditor: React.FC<
                   <CurrentTemplateContent
                     content={template.effective.content}
                   />
-                  <Button
-                    variant="outlined"
-                    onClick={handleEdit}
-                    disabled={disabled}
-                    data-testid="entity-prompt-template-edit"
-                  >
-                    Edit
-                  </Button>
+                  {changeContent && (
+                    <Button
+                      variant="outlined"
+                      onClick={handleEdit}
+                      disabled={disabled}
+                      data-testid="entity-prompt-template-edit"
+                    >
+                      Edit
+                    </Button>
+                  )}
                 </>
               )}
 

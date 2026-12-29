@@ -8,7 +8,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod/v4';
 import { writeJsonFileAtomic } from '../agent-runtime/credentials/storage/fileUtils';
@@ -35,11 +35,16 @@ const testSetupQuestion = z.strictObject({
 
 /** The latest run of a Test with the setup chosen on a test setup card. */
 const testSetupRun = z.strictObject({
-  outcome: z.enum(['PASSED', 'FAILED', 'SETUP_NEEDED']),
+  outcome: z.enum(['PASSED', 'FAILED', 'SETUP_NEEDED', 'NOT_RUN']),
   testName: z.string(),
+  /** The Test and its guidance, so Stop for now can hand the same run back to the runner. */
+  testId: z.uuid().optional(),
+  guidance: text.optional(),
   testingServiceId: z.uuid().optional(),
   command: text.optional(),
   detail: text.optional(),
+  /** What the person can do so a run that something blocked can start. */
+  step: text.optional(),
 });
 
 const toolQuestion = z.strictObject({
@@ -77,6 +82,11 @@ const pendingQuestion = z.strictObject({
   provenSetup: z.strictObject({ testingServiceId: z.uuid(), description: text }).optional(),
   /** A blocked run asked the question again, so its next answer starts another turn. */
   reopened: z.boolean().optional(),
+  /**
+   * The card waits for Keep fixing it with me or Stop for now on a blocked run. `answer` still
+   * holds the chosen setup, so a person who replies in chat instead keeps it.
+   */
+  awaitingBlockedRun: z.boolean().optional(),
   /** Whether the agent recorded the proven setup, and why not when it failed. */
   recording: z
     .discriminatedUnion('state', [
@@ -126,9 +136,41 @@ export class PendingQuestionStore {
 
   constructor(private readonly dataDirectory: () => string = resolveBaseDir) {}
 
+  private directory(): string {
+    return join(this.dataDirectory(), 'pending-questions');
+  }
+
   private pathFor(requestId: string): string {
     const key = createHash('sha256').update(requestId).digest('hex');
-    return join(this.dataDirectory(), 'pending-questions', `${key}.json`);
+    return join(this.directory(), `${key}.json`);
+  }
+
+  /** Every question a Run has asked. A file that cannot be read is returned apart, with why. */
+  async readForRun(runId: string): Promise<{
+    questions: PendingQuestion[];
+    unreadable: { file: string; reason: string }[];
+  }> {
+    const files = await readdir(this.directory()).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return [];
+      }
+      throw error;
+    });
+
+    const questions: PendingQuestion[] = [];
+    const unreadable: { file: string; reason: string }[] = [];
+    for (const file of files.filter((name) => name.endsWith('.json'))) {
+      try {
+        const body = await readFile(join(this.directory(), file), 'utf8');
+        const question = pendingQuestion.parse(JSON.parse(body));
+        if (question.runId === runId) {
+          questions.push(question);
+        }
+      } catch (error) {
+        unreadable.push({ file, reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { questions, unreadable };
   }
 
   async read(requestId: string): Promise<PendingQuestion | null> {

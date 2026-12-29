@@ -3,7 +3,6 @@ import { useApolloClient } from "@apollo/client/react";
 import { useQueryClient } from "@tanstack/react-query";
 import type {
   ConversationStartRunRequestDtoProviderEnum,
-  ConversationStartRunRequestDtoReasoningEffortEnum,
   ProposalAgentFixRequest,
   ProposalItemMergeItem,
   ProposalResponseDto,
@@ -19,7 +18,7 @@ export interface AgentFixLaunchSelection {
   machineId: string;
   provider: ConversationStartRunRequestDtoProviderEnum;
   model: string;
-  reasoningEffort: ConversationStartRunRequestDtoReasoningEffortEnum;
+  reasoningEffort: string;
   fastMode?: boolean;
 }
 

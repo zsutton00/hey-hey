@@ -699,6 +699,13 @@ const retiredOnEntry = {
 /** Independent intervention-region policy composed by the Task Monitor machine. */
 export const taskMonitorInterventionStates = {
   initial: 'CLEAR',
+  // A card can be posted for a request that is not at the front: one handed over while queued, or
+  // answered before its post finished. The report is accepted so it is not retried forever, which
+  // would keep every later effect, the answer's delivery included, from running.
+  on: {
+    INTERVENTION_PROJECTED: { guard: 'matchesTaskMonitor' },
+    INTERVENTION_PROJECTION_FAILED: { guard: 'matchesTaskMonitor' },
+  },
   states: {
     CLEAR: {
       // The next queued request opens once the previous one is answered.

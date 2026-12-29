@@ -37,8 +37,8 @@ const getChangesParameters = z.object({
     .boolean()
     .optional()
     .describe(
-      'true: only records already linked to a commit; false: only records ' +
-        'not yet linked to any commit. Omit for both.',
+      'true: only committed records, linked to a commit or marked committed ' +
+        'without a link; false: only uncommitted records. Omit for both.',
     ),
   placeKind: z
     .enum(['MAIN_FOLDER', 'WORKTREE'])
@@ -95,6 +95,7 @@ type ChangeRecordSummary = {
   tasks: Array<{ id: string; name: string | null }>;
   agentSessions: Array<{ id: string; name: string | null }>;
   serviceIds: string[];
+  committed: boolean;
   commits: Array<{ hash: string; branch: string | null; origin?: string }>;
 };
 
@@ -114,7 +115,8 @@ export class GetChangesToolsProvider {
     description:
       "List the project's change records: each agent turn's recorded edits, " +
       'with its summary, files, the checkout places it edited in, its task ' +
-      'and agent session, and the commits already linked to it. Filter by ' +
+      'and agent session, whether it is committed, and the commits linked ' +
+      'to it. Filter by ' +
       'Service, place (placeKind, branch, worktreePath), committed state, ' +
       'session, task and a createdAfter/createdBefore time range. Newest ' +
       'first; page with limit, offset and hasMore. Read-only.',
@@ -279,6 +281,7 @@ function toSummary(
     tasks: entities('TASK'),
     agentSessions: entities('AGENT_SESSION'),
     serviceIds: entities('SERVICE').map((entity) => entity.id),
+    committed: record.committed,
     commits: record.commits.map((commit) => ({
       hash: commit.hash,
       branch: commit.branch ?? null,

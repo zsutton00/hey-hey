@@ -18,7 +18,7 @@ const GETTING_STARTED_ID = 'e39a7dfd-9a36-466e-848a-23d9082404ea';
 describe('Help content source', () => {
   it('loads the source-controlled Help catalog as an acyclic ordered tree', async () => {
     const nodes = await loadHelpContentSource();
-    expect(nodes).toHaveLength(35);
+    expect(nodes).toHaveLength(36);
     expect(
       nodes
         .filter((node) => node.parentId === null)
@@ -41,9 +41,9 @@ describe('Help content source', () => {
         .map((node) => node.slug),
     ).toEqual([
       'features-ready',
-      'turn-question-into-work',
+      'build-out-your-project',
       'create-a-task',
-      'first-agent-session',
+      'first-coding-session',
     ]);
     expect(nodes.flatMap((node) => node.demos)).toHaveLength(4);
   });

@@ -32,6 +32,45 @@ export type RunnerRawEventEmitter = (input: {
   providerFacts?: NormalizedProviderFacts;
 }) => void;
 
+/** Persist one request's decision and show it on that request's card or row. */
+export const recordPermissionDecisionShown = async ({
+  runStore,
+  emitRawEvent,
+  agenticSessionId,
+  dispatch,
+  requestId,
+  decidedAt,
+}: {
+  runStore: RunStore;
+  emitRawEvent: RunnerRawEventEmitter;
+  agenticSessionId: string;
+  dispatch: AgentPermissionDecisionDispatch;
+  requestId: string;
+  decidedAt: string;
+}): Promise<void> => {
+  const decision = {
+    requestId,
+    decision: dispatch.decision,
+    decidedAt,
+    ...(dispatch.routing.userId ? { userId: dispatch.routing.userId } : {}),
+  };
+  await runStore.appendEvent(agenticSessionId, {
+    run_id: agenticSessionId,
+    actor: 'app',
+    event_type: 'agent_output',
+    state_version: 1,
+    payload: { messageType: 'permission_decision_ui', ...decision },
+  });
+  emitRawEvent({
+    source: 'local',
+    eventType: 'permission_decision_ui',
+    timestamp: decidedAt,
+    sessionId: dispatch.routing.sessionId,
+    agentId: null,
+    payload: decision,
+  });
+};
+
 /**
  * Persist the user's permission decision and emit the submitted and UI events
  * that follow it, all stamped with one decision timestamp.

@@ -196,6 +196,24 @@ describe("entityIcons", () => {
   });
 });
 
+describe("the Test color", () => {
+  it.each(["CANONICAL", "CANONICAL_OVERRIDE", undefined] as const)(
+    "colors a Test as a Test, not as an unknown type (source: %s)",
+    (source) => {
+      const colors = { background: "test.main", color: "test.contrastText" };
+
+      expect(getEntityColors("TEST")).toEqual(colors);
+      expect(
+        resolveWorkItemIconPresentation(
+          "TEST",
+          definition("TEST", "science"),
+          source,
+        )?.colors,
+      ).toEqual(colors);
+    },
+  );
+});
+
 describe("independent registry colors", () => {
   it("allows a custom color without an authored icon", () => {
     expect(

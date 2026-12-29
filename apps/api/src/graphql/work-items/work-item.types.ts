@@ -298,6 +298,10 @@ export class WorkItemNode {
   /** Launch configuration; its shape is owned by the REST contract. */
   @Field(() => JSONScalar, { nullable: true })
   config?: unknown;
+
+  /** Mockups only: the choice that they don't want Tests, in the REST contract's shape. */
+  @Field(() => JSONScalar, { nullable: true })
+  testsNotWanted?: unknown;
 }
 
 /** Work items linked to one item. */

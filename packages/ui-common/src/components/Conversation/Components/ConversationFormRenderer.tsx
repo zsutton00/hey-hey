@@ -200,6 +200,7 @@ export const ConversationFormRenderer: React.FC<ConversationFormRendererProps> =
         latestTurnToolCalls,
         onFocusComposer,
       );
+      fieldContext.messageStatus = conversationMessage.message.status;
       fieldContext.codingPlanVersionMessageId =
         latestCodingPlanVersionMessageId(messages);
       fieldContext.onGoalPmAction = onGoalPmAction;

@@ -30,6 +30,7 @@ import { CardHeader } from "../CardHeader";
 import type { WorkflowAboutType } from "./resolveWorkflowName";
 import { ConversationArchiveList } from "./ConversationArchiveList";
 import { TabContainer } from "./TabContainer";
+import { useProjectAccess } from "@hey-hey/ui-common/components/ProjectAccess";
 
 export interface ConversationListTabProps {
   organizationId: string;
@@ -87,6 +88,7 @@ export const ConversationListTab: React.FC<ConversationListTabProps> = ({
   onCreateNewConversation,
   confirmBeforeNewConversation = false,
 }) => {
+  const { startAgentSessions } = useProjectAccess();
   const [searchTerm, setSearchTerm] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [isDiscussOpen, setIsDiscussOpen] = useState(false);
@@ -258,7 +260,7 @@ export const ConversationListTab: React.FC<ConversationListTabProps> = ({
       <Stack spacing={2}>
         <Box display="flex" justifyContent="space-between" alignItems="center">
           <CardHeader title="Conversations" />
-          {onCreateNewConversation !== null && (
+          {startAgentSessions && onCreateNewConversation !== null && (
             <EntityActionButton
               variant="contained"
               verb="start"

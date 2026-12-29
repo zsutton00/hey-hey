@@ -19,10 +19,11 @@ const openapiRoot = execFileSync(
   { encoding: 'utf8' },
 ).trim();
 const populatedMonitor = JSON.parse(
+  // The fixture still holds a saved Plan node, which the Task kind now refuses.
   readFileSync(
     join(openapiRoot, 'specs/fixtures/task-monitor-contract.json'),
     'utf8',
-  ),
+  ).replaceAll('"method": "plan"', '"method": "open"'),
 ).notStarted as TaskMonitorExecutionDefinition;
 
 type ExecutionNode = TaskMonitorExecutionDefinition['executionPlan'][number];
@@ -88,7 +89,7 @@ describe('task monitor kind', () => {
     expect(TASK_KIND).toMatchObject({
       key: 'task',
       allowedNodeTypes: ['STANDARD'],
-      allowedLaunchMethods: ['plan', 'open', 'quick'],
+      allowedLaunchMethods: ['open', 'quick'],
       start: { type: 'STATUS_TRANSITION', status: 'ACTIVE' },
       done: { type: 'ITEM_STATUS', status: 'COMPLETED' },
       supervision: { type: 'COORDINATOR_REVIEW' },
@@ -196,7 +197,7 @@ describe('task monitor kind', () => {
     },
   );
 
-  it('accepts the shipped Task kind without Setup needed and the shipped Test kind with it', () => {
+  it('accepts the shipped Task kind without the optional verdicts and the shipped Test kind with them', () => {
     const parsed = workItemTypeCapabilitiesSchema.parse({
       monitorKinds: shippedTaskMonitorKinds(),
     });
@@ -209,6 +210,7 @@ describe('task monitor kind', () => {
     expect(verdictsOf('test')).toEqual([
       'ACCEPTED',
       'FAILED',
+      'NOT_RUN',
       'BLOCKED',
       'SETUP_NEEDED',
     ]);

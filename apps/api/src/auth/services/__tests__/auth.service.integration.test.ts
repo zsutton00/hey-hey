@@ -461,6 +461,7 @@ describeDatabase('AuthService registration browser session handoff', () => {
         {} as never,
         {} as never,
         {} as never,
+        {} as never,
         { submitPrepared } as never,
       );
       // JSON is the untrusted request boundary; deliberately omit the required
