@@ -538,7 +538,7 @@ export class AntigravityAgentSessionRunner implements AgentSessionRunner {
           this.allowedRuleKeys.add(rule);
         }
         const config = { cwd: boundary?.cwd ?? launchDirectory, mcpServers };
-        const containment = boundary?.antigravityContainment(readOnlyFilesystem);
+        const containment = await boundary?.antigravityLaunch(readOnlyFilesystem);
         logger.debug('antigravity.run.launching', {
           runId: args.session.agentic_session_id,
           contained: Boolean(containment),

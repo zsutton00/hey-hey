@@ -21,7 +21,12 @@ import { Turn } from '../../turn/turn';
 import { NOOP_LOGGER } from '../../server/logger';
 import type { AgenticSession } from '../../session/types';
 import type { RunCreatePayloadTestRunner } from '@hey-hey/contracts/agent-bridge';
-import type { RequirementTestSetupPayload, TestReportPayload } from '@hey-hey/contracts/api/models';
+import type { Run } from '../../run/run';
+import type {
+  AgentQuestionPayload,
+  RequirementTestSetupPayload,
+  TestReportPayload,
+} from '@hey-hey/contracts/api/models';
 import type { PromptTypeHandlerDeps } from '../prompt-type-handler';
 import { createTestPlatformAuthContext } from '../../server/monitors/test-owners.test-support';
 import {
@@ -1130,6 +1135,123 @@ it('runs a blocked Test again with the corrected setup', async () => {
     test: { guidance: 'Sign in with the project setup.' },
   });
   cli.run.activeTurn?.abort();
+});
+
+describe("running the Test's script outside the sandbox", () => {
+  const startScriptRun = async (options: { monitored?: boolean } = {}) => {
+    const folder = await mkdtemp(join(tmpdir(), 'heyhey-testing-service-'));
+    const cli = await startTestRun({
+      ...options,
+      places: { services: [{ id: billingId, path: folder }] as AgenticSession['services'] },
+    });
+    cli.run.createAbortController();
+    const runScript = async (args: Record<string, unknown>) =>
+      JSON.stringify(
+        await cli.tool('run_test_script').execute({ run: cli.run, runId: cli.run.runId, args }),
+      );
+    const ask = async (command: string) => {
+      const asked = await runScript({
+        serviceId: billingId,
+        command,
+        reason: 'It starts another sandbox.',
+      });
+      expect(cli.posted).not.toHaveBeenCalled();
+      await cli.run.toolQuestion.showAfterTurn(cli.run, 'COMPLETED');
+      return /tool-question:[0-9a-f-]+/u.exec(asked)![0];
+    };
+    const card = () => {
+      const { data } = cli.posted.mock.calls.at(-1)![0].dto as unknown as {
+        data: { uiElements: { payload: AgentQuestionPayload }[] };
+      };
+      return data.uiElements[0]!.payload;
+    };
+    const choose = async (option: 0 | 1) => {
+      const { requestId, idempotencyToken, questions } = card();
+      const { question, options } = questions[0]!;
+      await cli.run.toolQuestion.accept(
+        { ...scopeOf(cli.run), admitQuestionAnswer: async () => {} },
+        {
+          requestId,
+          idempotencyToken,
+          answers: { [question]: options[option]!.label },
+          userId: 'user-1',
+        },
+      );
+    };
+    const finish = async () => {
+      cli.run.abort();
+      await rm(folder, { recursive: true });
+    };
+    return { ...cli, folder, runScript, ask, card, choose, finish };
+  };
+  const scopeOf = ({ runId, organizationId, projectId }: Run) => ({
+    runId,
+    organizationId,
+    projectId,
+  });
+
+  it('shows the command, and runs it once only after the person approves', async () => {
+    const { folder, ask, card, choose, runScript, finish } = await startScriptRun();
+    const command = 'echo "order 123" | tee -a ran; echo "no receipt" >&2; exit 3';
+    const approvalId = await ask(command);
+
+    expect(card().commandApproval).toMatchObject({
+      reason: 'It starts another sandbox.',
+      command,
+      folder,
+    });
+    await expect(runScript({ approvalId })).rejects.toThrow('has not approved');
+    expect(await readdir(folder)).toEqual([]);
+
+    await choose(0);
+    const result = await runScript({ approvalId });
+    expect(result).toContain('order 123');
+    expect(result).toContain('no receipt');
+    expect(result).toContain('exited with code 3');
+
+    await expect(runScript({ approvalId })).rejects.toThrow('already used');
+    expect(await readFile(join(folder, 'ran'), 'utf8')).toBe('order 123\n');
+    await finish();
+  });
+
+  it('runs nothing when the person declines', async () => {
+    const { folder, ask, choose, runScript, finish } = await startScriptRun();
+    const approvalId = await ask('touch ran');
+    await choose(1);
+
+    await expect(runScript({ approvalId })).rejects.toThrow('has not approved');
+    expect(await readdir(folder)).toEqual([]);
+    await finish();
+  });
+
+  it('asks nothing and runs nothing in a Test monitor', async () => {
+    const { folder, posted, runScript, finish } = await startScriptRun({ monitored: true });
+    const result = await runScript({
+      serviceId: billingId,
+      command: 'touch ran',
+      reason: 'It starts another sandbox.',
+    });
+
+    expect(result).toContain('blocked');
+    expect(posted).not.toHaveBeenCalled();
+    expect(await readdir(folder)).toEqual([]);
+    await finish();
+  });
+
+  it('stops the script and everything it started when the run is stopped', async () => {
+    const { folder, run, ask, choose, runScript, finish } = await startScriptRun();
+    const approvalId = await ask('sh -c "sleep 3; touch survived" & echo started > ready; wait');
+    await choose(0);
+    const running = runScript({ approvalId });
+    await vi.waitFor(() => readFile(join(folder, 'ready')));
+
+    run.abort();
+
+    expect(await running).toContain('stopped by SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(await readdir(folder)).toEqual(['ready']);
+    await finish();
+  });
 });
 
 describe('a recorded test setup that cannot be used', () => {

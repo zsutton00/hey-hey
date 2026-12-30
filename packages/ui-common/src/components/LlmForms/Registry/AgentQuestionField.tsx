@@ -11,9 +11,10 @@ import {
 } from "@mui/material";
 import React from "react";
 import { type AgentQuestion, type AgentQuestionPayload } from "../../../api";
-import { useSubmitControllerAuthorizedQuestionAnswer } from "../../../data/hooks/useSubmitControllerAuthorizedQuestionAnswer";
 import { NumberedOptionCard, QuestionFrame } from "../../Uncertainties";
+import { CommandApprovalCard } from "./CommandApprovalCard";
 import type { FieldComponentProps, FieldConfig } from "./types";
+import { useAnswerAgentQuestion } from "./useAnswerAgentQuestion";
 import { useProjectAccess } from "../../ProjectAccess";
 
 const OTHER_OPTION = "__other__";
@@ -62,33 +63,43 @@ const toggleSelection = (
   return { ...selection, selected };
 };
 
-export const AgentQuestionField: React.FC<AgentQuestionFieldProps> = ({
+export const AgentQuestionField: React.FC<AgentQuestionFieldProps> = (
+  props,
+) => {
+  const { config, context, disabled = false, isSubmitted = false } = props;
+  const { commandApproval } = config.payload;
+
+  if (commandApproval) {
+    return (
+      <CommandApprovalCard
+        payload={config.payload}
+        approval={commandApproval}
+        context={context}
+        disabled={disabled || isSubmitted}
+      />
+    );
+  }
+  return <Questionnaire {...props} />;
+};
+
+const Questionnaire: React.FC<AgentQuestionFieldProps> = ({
   config,
   context,
   disabled = false,
   isSubmitted = false,
 }) => {
   const { startAgentSessions } = useProjectAccess();
-  const { organizationId, projectId, agentSessionId } = context;
   const payload = config.payload;
-  const { submit } = useSubmitControllerAuthorizedQuestionAnswer(
-    organizationId,
-    projectId,
-    agentSessionId,
-  );
   const [selections, setSelections] = React.useState<QuestionSelection[]>(() =>
     payload.questions.map(emptySelection),
   );
-  const [submittedAnswers, setSubmittedAnswers] = React.useState<Record<
-    string,
-    string
-  > | null>(null);
-  const [isSending, setIsSending] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const {
+    answers: resolvedAnswers,
+    isSending,
+    error,
+    send,
+  } = useAnswerAgentQuestion(payload, context);
 
-  // The persisted answers are the source of truth; the local copy covers the
-  // window before the message update round-trips.
-  const resolvedAnswers = payload.answers ?? submittedAnswers;
   const answers = payload.questions.map((_, index) =>
     resolveQuestionAnswer(selections[index] ?? emptySelection()),
   );
@@ -107,37 +118,18 @@ export const AgentQuestionField: React.FC<AgentQuestionFieldProps> = ({
     );
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
     if (isLocked || !isComplete) {
       return;
     }
-    const answerRecord = Object.fromEntries(
-      payload.questions.map((question, index) => [
-        question.question,
-        answers[index] as string,
-      ]),
+    void send(
+      Object.fromEntries(
+        payload.questions.map((question, index) => [
+          question.question,
+          answers[index] as string,
+        ]),
+      ),
     );
-
-    setError(null);
-    setIsSending(true);
-    try {
-      await submit({
-        requestId: payload.requestId,
-        sessionId: payload.sessionId,
-        agentType: payload.agentType,
-        answers: answerRecord,
-        idempotencyToken: payload.idempotencyToken,
-      });
-      setSubmittedAnswers(answerRecord);
-    } catch (submitError) {
-      setError(
-        submitError instanceof Error
-          ? submitError.message
-          : "Failed to send answers.",
-      );
-    } finally {
-      setIsSending(false);
-    }
   };
 
   if (resolvedAnswers) {
@@ -277,9 +269,7 @@ export const AgentQuestionField: React.FC<AgentQuestionFieldProps> = ({
           variant="contained"
           sx={{ alignSelf: "flex-start" }}
           disabled={isLocked || !isComplete}
-          onClick={() => {
-            void handleSubmit();
-          }}
+          onClick={handleSubmit}
           data-testid={`agent-question-submit-${payload.requestId}`}
         >
           Submit answers

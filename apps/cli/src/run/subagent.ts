@@ -25,6 +25,8 @@ import { applyCodexSessionReviewerPolicy } from '../agents/providers/codex/codex
 /** Executes a launcher-resolved prompt in one isolated provider session. */
 
 import path from 'node:path';
+import { CLAUDE_WRITE_PATH_FIELDS } from '../agents/sandbox/file-tool-check';
+import { usesSharedSandbox } from '../agents/sandbox/rollout';
 import { RunWorkspaceWriteBoundary } from '../agents/workspace-write-boundary';
 import {
   ClaudeCodeSdkClient,
@@ -511,6 +513,32 @@ const readChildContext = async (input: {
     return null;
   }
 };
+
+const CLAUDE_FILE_CHANGING_TOOLS = ['Bash', ...Object.keys(CLAUDE_WRITE_PATH_FIELDS)];
+
+/** The write limits of one child session, which live only as long as it does. */
+const createChildBoundary = (input: {
+  provider: 'claude' | 'codex';
+  session: AgenticSession;
+  cwd: string;
+  roots: ReadonlySet<string>;
+  logger: ServerLogger;
+}): Promise<RunWorkspaceWriteBoundary> =>
+  RunWorkspaceWriteBoundary.create(
+    {
+      ok: true,
+      runMode: 'default',
+      repositoryPathForRunStarted: input.cwd,
+      cwd: input.cwd,
+      allowedRepositoryRoots: [...input.roots],
+      bindingRepositoryPath: input.cwd,
+      workspaceRoot: null,
+    },
+    // The previous sandbox keeps a child's launch files in its own temporary folder.
+    usesSharedSandbox(input.provider)
+      ? { evaluationWorkspace: input.session.workspaceBound === true, logger: input.logger }
+      : undefined,
+  );
 
 export class SubAgent {
   private providerSessionId?: string;
@@ -1103,19 +1131,20 @@ export class SubAgent {
       mcpServerCount: Object.keys(mcpServers).length,
     });
 
-    let readOnlyBoundary: RunWorkspaceWriteBoundary | undefined;
+    // Until Claude has moved to the shared sandbox, only read-only children are limited.
+    const canChangeFiles = CLAUDE_FILE_CHANGING_TOOLS.some((tool) => allowedBuiltinSet.has(tool));
+    let boundary: RunWorkspaceWriteBoundary | undefined;
     try {
-      if (readOnlyFilesystem) {
-        readOnlyBoundary = await RunWorkspaceWriteBoundary.create({
-          ok: true,
-          runMode: 'default',
-          repositoryPathForRunStarted: cwd,
+      if (readOnlyFilesystem || (canChangeFiles && usesSharedSandbox('claude'))) {
+        boundary = await createChildBoundary({
+          provider: 'claude',
+          session,
           cwd,
-          allowedRepositoryRoots: [...allowedRepoRoots],
-          bindingRepositoryPath: cwd,
-          workspaceRoot: null,
+          roots: allowedRepoRoots,
+          logger,
         });
-        requestContext.log(logger, 'debug', 'local.subagent.read_only.enforced', {
+        requestContext.log(logger, 'debug', 'local.subagent.write_limits.enforced', {
+          readOnlyFilesystem,
           runId,
           adapterId: config.adapterId,
           provider: providerId,
@@ -1133,11 +1162,9 @@ export class SubAgent {
       await client.startSession(
         {
           ...startSessionConfig,
-          ...(readOnlyBoundary
-            ? {
-                builtinTools: [...config.builtinAllowedTools],
-                workspaceContainment: readOnlyBoundary.claudeReadOnlyContainment(),
-              }
+          ...(readOnlyFilesystem ? { builtinTools: [...config.builtinAllowedTools] } : {}),
+          ...(boundary
+            ? { workspaceContainment: await boundary.claudeLaunch(readOnlyFilesystem) }
             : {}),
         },
         sessionSignal ? { signal: sessionSignal } : undefined,
@@ -1188,7 +1215,6 @@ export class SubAgent {
         });
       }
 
-      await readOnlyBoundary?.dispose();
       this.retainProviderSessionId(client.getSessionId());
       providerSessionId = this.providerSessionId;
       this.args.onContextReader?.(null);
@@ -1199,6 +1225,7 @@ export class SubAgent {
           error,
         });
       });
+      await boundary?.dispose();
     }
 
     return {
@@ -1661,11 +1688,28 @@ export class SubAgent {
       reviewer: codexPermissionPlan.sandboxMode === 'read-only' ? 'user' : 'user-configured',
     });
 
+    let boundary: RunWorkspaceWriteBoundary | undefined;
     try {
       emitProcessingStatus(
         { kind: 'loading.update', loadingText: 'Starting...', phase: 'starting' },
         client.getSessionId(),
       );
+
+      if (enforceWorkspaceContainment && usesSharedSandbox('codex')) {
+        boundary = await createChildBoundary({
+          provider: 'codex',
+          session,
+          cwd: codexPermissionPlan.cwd,
+          roots: allowedRepoRoots,
+          logger,
+        });
+      }
+      const executor = await boundary?.codexExecutorConnection(
+        process.env,
+        codexPermissionPlan.sandboxMode === 'read-only',
+      );
+      // Codex's own sandbox goes off only once its executor is running in the shared one.
+      const providerSandbox = executor ? 'danger-full-access' : codexPermissionPlan.sandboxMode;
 
       await client.startSession(
         {
@@ -1675,7 +1719,8 @@ export class SubAgent {
             : {}),
           cwd: codexPermissionPlan.cwd,
           ...(toolFree || session.inert || config.mcpOnly ? { disableMcpServers: true } : {}),
-          ...(codexPermissionPlan.sandboxMode ? { sandbox: codexPermissionPlan.sandboxMode } : {}),
+          ...(providerSandbox ? { sandbox: providerSandbox } : {}),
+          ...(executor ? { executor } : {}),
           ...(codexPermissionPlan.extraWritableDirs.length > 0
             ? { extraWritableDirs: codexPermissionPlan.extraWritableDirs }
             : {}),
@@ -1741,6 +1786,7 @@ export class SubAgent {
           error,
         });
       });
+      await boundary?.dispose();
     }
 
     return {

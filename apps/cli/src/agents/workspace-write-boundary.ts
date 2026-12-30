@@ -6,12 +6,22 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { debuglog } from 'node:util';
 import type { ResolvedRunWorkspace } from './run-scope';
+import type { ServerLogger } from '../server/logger';
 import { resolvePlatformDataRoot } from '../session/paths';
+import { canonicalizePotentialPath, dedupe, isWithinRoot } from './sandbox/canonical-path';
+import { writeClaudeShell } from './sandbox/claude-shell';
+import { CodexExecutor, type CodexExecutorConnection } from './sandbox/codex-executor';
+import { FileToolCheck } from './sandbox/file-tool-check';
+import { usesSharedSandbox, type SandboxedProvider } from './sandbox/rollout';
+import { SandboxLauncher } from './sandbox/sandbox-launcher';
+import { createSandboxWriteRules, protectedProjectFiles } from './sandbox/write-rules';
+
+export { canonicalizePotentialPath } from './sandbox/canonical-path';
 
 /**
- * Claude is contained by its own native sandbox (configured here from the Run
- * roots) plus the runner's write-target checks — never by the CLI's outer
- * launcher — so it keeps its sessions in the user's real Claude config dir.
+ * Claude's process is never wrapped, so it keeps its sessions in the user's real
+ * Claude config dir. Its shell commands run either in its own native sandbox or,
+ * once Claude has moved on this system, in the shared one.
  */
 export interface ClaudeWorkspaceContainment {
   readonly additionalDirectories: readonly string[];
@@ -20,6 +30,23 @@ export interface ClaudeWorkspaceContainment {
     readonly permissions: { readonly allow: readonly string[] };
   };
   readonly settingSources: readonly string[];
+}
+
+/** What a Claude process is launched with. */
+export interface ClaudeLaunchContainment {
+  readonly additionalDirectories: readonly string[];
+  readonly settings: {
+    readonly sandbox: ClaudeSandboxConfiguration | { readonly enabled: false };
+    readonly permissions: { readonly allow: readonly string[] };
+    readonly disableAllHooks: false;
+    readonly env?: Readonly<Record<string, string>>;
+  };
+  readonly settingSources: readonly string[];
+  /** Set in the process too, so a project's settings cannot replace it. */
+  readonly environment: Readonly<Record<string, string>>;
+  readonly fileToolHook: FileToolCheck['hook'];
+  /** For files Claude reads at launch and may read again: no command can write here. */
+  readonly launchDirectory: string;
 }
 
 type ClaudeSandboxFilesystem = {
@@ -73,11 +100,17 @@ export interface ProviderProcessContainment {
 
 export interface RunWorkspaceWriteBoundaryOptions {
   /** Stable identity used to preserve provider session state across Run re-materialization. */
-  readonly runScopeId: string;
+  /** Names provider history that outlives this boundary. Without it, history is temporary. */
+  readonly runScopeId?: string | undefined;
   /** Test seam for the durable provider-state parent directory. */
   readonly providerStateRoot?: string;
   /** Existing directories providers may read but must never write or track. */
   readonly readOnlyDirectories?: readonly string[];
+  /** A coding evaluation's bound workspace is its only repository write root. */
+  readonly evaluationWorkspace?: boolean;
+  readonly logger?: ServerLogger;
+  /** Test seam: real temp folders contain every test fixture. */
+  readonly tempFolders?: readonly string[];
 }
 
 export class WorkspaceWriteOutsideRunError extends Error {
@@ -90,13 +123,6 @@ export class WorkspaceWriteOutsideRunError extends Error {
     this.name = 'WorkspaceWriteOutsideRunError';
   }
 }
-
-const isWithinRoot = (candidatePath: string, rootPath: string): boolean => {
-  const relative = path.relative(rootPath, candidatePath);
-  return relative.length === 0 || (!relative.startsWith('..') && !path.isAbsolute(relative));
-};
-
-const dedupe = (paths: readonly string[]): string[] => Array.from(new Set(paths));
 
 const debug = debuglog('heyhey:workspace-write-boundary');
 const MAX_UNIX_SOCKET_PATH_BYTES = 103;
@@ -165,47 +191,13 @@ await SandboxManager.reset();
 process.exit(exitCode);
 `;
 
-/** The real location a path names or would name once created, following every link on the way. */
-export const canonicalizePotentialPath = async (
-  inputPath: string,
-  visitedLinks: ReadonlySet<string> = new Set(),
-): Promise<string> => {
-  try {
-    return await fs.realpath(inputPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error;
-    }
-  }
-
-  try {
-    const stat = await fs.lstat(inputPath);
-    if (stat.isSymbolicLink()) {
-      if (visitedLinks.has(inputPath)) {
-        throw new Error(`Symbolic-link cycle while resolving write target ${inputPath}.`);
-      }
-      const linkTarget = await fs.readlink(inputPath);
-      const absoluteTarget = path.resolve(path.dirname(inputPath), linkTarget);
-      return canonicalizePotentialPath(absoluteTarget, new Set([...visitedLinks, inputPath]));
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error;
-    }
-  }
-
-  const parent = path.dirname(inputPath);
-  if (parent === inputPath) {
-    return inputPath;
-  }
-  const canonicalParent = await canonicalizePotentialPath(parent, visitedLinks);
-  return path.join(canonicalParent, path.basename(inputPath));
-};
-
 export class RunWorkspaceWriteBoundary {
   public readonly cwd: string;
   public readonly allowedRepositoryRoots: readonly string[];
   public readonly readOnlyDirectories: readonly string[];
+  private readonly launchers = new Map<string, Promise<SandboxLauncher>>();
+  private readonly fileToolChecks = new Map<boolean, Promise<FileToolCheck>>();
+  private codexExecutor: { readOnly: boolean; executor: CodexExecutor } | null = null;
 
   private constructor(
     cwd: string,
@@ -221,6 +213,8 @@ export class RunWorkspaceWriteBoundary {
     private readonly providerTempDirectory: string,
     private readonly xdgDataDirectory: string,
     private readonly homeDirectory: string,
+    private readonly controlDirectory: string,
+    private readonly options: RunWorkspaceWriteBoundaryOptions | undefined,
   ) {
     this.cwd = cwd;
     this.allowedRepositoryRoots = allowedRepositoryRoots;
@@ -257,6 +251,12 @@ export class RunWorkspaceWriteBoundary {
     }
 
     const runtimeDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'hh-'));
+    // Temp folders are writable in the shared sandbox, so what limits a session lives elsewhere.
+    // Without options the shared sandbox refuses this folder, rather than run with it writable.
+    const controlRoot = options
+      ? path.join(options.providerStateRoot ?? defaultProviderStateRoot(), 'sandbox')
+      : path.join(runtimeDirectory, 'sandbox');
+    let controlDirectory: string | null = null;
     try {
       const providerTempDirectory = path.join(runtimeDirectory, 't');
       const socketPathBytes = Buffer.byteLength(
@@ -273,14 +273,16 @@ export class RunWorkspaceWriteBoundary {
           `Sandbox temporary directory ${providerTempDirectory} is too long: mux socket paths may require ${socketPathBytes} bytes (limit ${MAX_UNIX_SOCKET_PATH_BYTES}). Set TMPDIR to a shorter directory before starting the CLI.`,
         );
       }
-      const sandboxSettingsPath = path.join(runtimeDirectory, 'srt-settings.json');
+      await fs.mkdir(controlRoot, { recursive: true, mode: 0o700 });
+      controlDirectory = await fs.realpath(await fs.mkdtemp(path.join(controlRoot, 'run-')));
+      const sandboxSettingsPath = path.join(controlDirectory, 'srt-settings.json');
       const readOnlySandboxSettingsPath = path.join(
-        runtimeDirectory,
+        controlDirectory,
         'srt-read-only-settings.json',
       );
-      const sandboxLauncherPath = path.join(runtimeDirectory, 'sandbox-launcher.mjs');
+      const sandboxLauncherPath = path.join(controlDirectory, 'sandbox-launcher.mjs');
       const providerRuntimeDirectory = path.join(runtimeDirectory, 'provider-state');
-      const xdgDataDirectory = options
+      const xdgDataDirectory = options?.runScopeId
         ? path.join(
             options.providerStateRoot ?? defaultProviderStateRoot(),
             providerStateDirectoryName(options.runScopeId),
@@ -290,7 +292,7 @@ export class RunWorkspaceWriteBoundary {
       // Antigravity gets a private data directory that outlives the Run's re-materialization,
       // so a resumed session finds its own history but nothing else of the user's.
       // Nothing is copied into it: agy's sign-in stays in agy's own storage.
-      const homeDirectory = options
+      const homeDirectory = options?.runScopeId
         ? path.join(
             options.providerStateRoot ?? defaultProviderStateRoot(),
             providerStateDirectoryName(options.runScopeId),
@@ -365,9 +367,14 @@ export class RunWorkspaceWriteBoundary {
         providerTempDirectory,
         xdgDataDirectory,
         homeDirectory,
+        controlDirectory,
+        options,
       );
     } catch (error) {
       await fs.rm(runtimeDirectory, { recursive: true, force: true }).catch(() => undefined);
+      if (controlDirectory) {
+        await fs.rm(controlDirectory, { recursive: true, force: true }).catch(() => undefined);
+      }
       throw error;
     }
   }
@@ -406,6 +413,167 @@ export class RunWorkspaceWriteBoundary {
     return Promise.all(
       requestedPaths.map((requestedPath) => this.resolveWriteTarget(requestedPath)),
     );
+  }
+
+  /**
+   * Where one of Claude's own file tools may write: the Services, except the project settings
+   * whose hooks run outside the sandbox. Read-only sessions may write nowhere.
+   */
+  public async resolveClaudeWriteTarget(requestedPath: string, readOnly = false): Promise<string> {
+    const target = await this.resolveWriteTarget(requestedPath);
+    if (readOnly) {
+      throw new Error(`This session is read-only, so ${target} was not changed.`);
+    }
+
+    const settings = protectedProjectFiles('claude', this.allowedRepositoryRoots);
+    if (await namesOneOf(target, settings)) {
+      throw new Error(
+        `${target} was not changed: hooks set there run outside the sandbox, so only the user may edit it.`,
+      );
+    }
+    return target;
+  }
+
+  /** The launcher for one provider's rules, started once and reused for the Run. */
+  private launcher(provider: SandboxedProvider, readOnly: boolean): Promise<SandboxLauncher> {
+    const key = `${provider}-${readOnly ? 'read-only' : 'session'}`;
+    const existing = this.launchers.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const wholeProcess = provider === 'opencode' || provider === 'antigravity';
+    const created = (async () => {
+      const directory = path.join(this.controlDirectory, key);
+      await fs.mkdir(directory, { recursive: true });
+      const rules = await createSandboxWriteRules({
+        provider,
+        serviceRoots: this.allowedRepositoryRoots,
+        readOnly,
+        evaluationWorkspace: this.options?.evaluationWorkspace === true,
+        providerFolders: wholeProcess
+          ? [this.providerRuntimeDirectory, this.xdgDataDirectory, this.homeDirectory]
+          : [],
+        readOnlyDirectories: this.readOnlyDirectories,
+        controlDirectory: this.controlDirectory,
+        tempFolders: this.options?.tempFolders,
+      });
+      const launcher = await SandboxLauncher.create(rules, directory);
+      this.options?.logger?.info('sandbox.launcher.ready', { provider, readOnly, rules });
+      return launcher;
+    })();
+    this.launchers.set(key, created);
+    created.catch((error: unknown) => {
+      // A later turn may try again, for example once bubblewrap is installed.
+      this.launchers.delete(key);
+      this.options?.logger?.error('sandbox.launcher.unavailable', { provider, readOnly, error });
+    });
+    return created;
+  }
+
+  /** Limits for one Claude process. Fails when its shell sandbox cannot start. */
+  public async claudeLaunch(readOnly = false): Promise<ClaudeLaunchContainment> {
+    const native = readOnly ? this.claudeReadOnlyContainment() : this.claudeContainment();
+    const launchDirectory = path.join(this.controlDirectory, 'claude-launch');
+    await fs.mkdir(launchDirectory, { recursive: true });
+    const common = {
+      ...native,
+      fileToolHook: (await this.fileToolCheck(readOnly)).hook,
+      launchDirectory,
+    };
+    if (!usesSharedSandbox('claude')) {
+      return {
+        ...common,
+        settings: { ...native.settings, disableAllHooks: false },
+        environment: {},
+      };
+    }
+
+    const { argv } = await this.launcher('claude', readOnly);
+    const environment = {
+      CLAUDE_CODE_SHELL: await writeClaudeShell({
+        sandboxArgv: argv,
+        controlDirectory: this.controlDirectory,
+        name: readOnly ? 'claude-shell-read-only' : 'claude-shell',
+        logger: this.options?.logger,
+      }),
+      // PowerShell commands would not go through that shell.
+      CLAUDE_CODE_USE_POWERSHELL_TOOL: '0',
+    };
+    return {
+      ...common,
+      settings: {
+        sandbox: { enabled: false },
+        permissions: native.settings.permissions,
+        disableAllHooks: false,
+        env: environment,
+      },
+      environment,
+    };
+  }
+
+  private fileToolCheck(readOnly: boolean): Promise<FileToolCheck> {
+    let check = this.fileToolChecks.get(readOnly);
+    if (!check) {
+      check = FileToolCheck.start(
+        (target) => this.resolveClaudeWriteTarget(target, readOnly),
+        this.controlDirectory,
+        this.options?.logger,
+      );
+      this.fileToolChecks.set(readOnly, check);
+    }
+    return check;
+  }
+
+  /** Limits for a provider whose whole process runs in the sandbox. */
+  public async processLaunch(
+    provider: 'opencode' | 'antigravity',
+    readOnly = false,
+  ): Promise<ProviderProcessContainment> {
+    const previous = readOnly ? this.readOnlyProcessContainment() : this.processContainment();
+    if (!usesSharedSandbox(provider)) {
+      return previous;
+    }
+
+    const [command, ...argsPrefix] = (await this.launcher(provider, readOnly)).argv;
+    // The system temp folder is writable, so the provider uses it like any other program.
+    const { TMPDIR: _privateTemp, ...env } = previous.env;
+    return { command, argsPrefix, env };
+  }
+
+  public async antigravityLaunch(readOnly = false) {
+    return {
+      ...(await this.processLaunch('antigravity', readOnly)),
+      geminiDirectory: path.relative(os.homedir(), this.homeDirectory),
+    };
+  }
+
+  /** A folder outside every repository that no session can write. */
+  public get neutralDirectory(): string {
+    return this.controlDirectory;
+  }
+
+  /** Codex's command executor in the shared sandbox, started again if it has stopped. */
+  public async codexExecutorConnection(
+    env: NodeJS.ProcessEnv,
+    readOnly = false,
+  ): Promise<CodexExecutorConnection> {
+    const current = this.codexExecutor;
+    if (current?.readOnly === readOnly && current.executor.running) {
+      return current.executor.connection;
+    }
+
+    current?.executor.stop();
+    this.codexExecutor = null;
+    const { argv } = await this.launcher('codex', readOnly);
+    const executor = await CodexExecutor.start({
+      sandboxArgv: argv,
+      cwd: this.cwd,
+      env,
+      logger: this.options?.logger,
+    });
+    this.codexExecutor = { readOnly, executor };
+    return executor.connection;
   }
 
   public claudeContainment(): ClaudeWorkspaceContainment {
@@ -461,9 +629,7 @@ export class RunWorkspaceWriteBoundary {
    * Outer sandbox for `agy`. Its private data directory holds the Run's history.
    * The signed-in home remains readable for provider-owned credential lookup.
    *
-   * NOTE: `/tmp` is not writable for Antigravity, as with OpenCode: only the
-   * private TMPDIR is. Any `agy` tooling that writes to `/tmp` will be refused.
-   * Left as is pending a product decision before release.
+   * `/tmp` is writable only once Antigravity has moved to the shared sandbox.
    */
   public antigravityContainment(readOnlyFilesystem = false) {
     const base = readOnlyFilesystem ? this.readOnlyProcessContainment() : this.processContainment();
@@ -478,6 +644,34 @@ export class RunWorkspaceWriteBoundary {
   }
 
   public async dispose(): Promise<void> {
+    this.codexExecutor?.executor.stop();
+    this.codexExecutor = null;
+    const checks = await Promise.allSettled(this.fileToolChecks.values());
+    const launchers = await Promise.allSettled(this.launchers.values());
+    await Promise.allSettled([
+      ...checks.map((check) => (check.status === 'fulfilled' ? check.value.close() : undefined)),
+      ...launchers.map((entry) =>
+        entry.status === 'fulfilled' ? entry.value.dispose() : undefined,
+      ),
+    ]);
     await fs.rm(this.runtimeDirectory, { recursive: true, force: true });
+    await fs.rm(this.controlDirectory, { recursive: true, force: true });
   }
 }
+
+/** Whether a path is one of these files, under another spelling or through a hard link. */
+const namesOneOf = async (target: string, files: readonly string[]): Promise<boolean> => {
+  const fold = (file: string): string => file.normalize('NFKC').toLowerCase();
+  if (files.some((file) => fold(file) === fold(target))) {
+    return true;
+  }
+
+  const identity = async (file: string): Promise<string | null> => {
+    const stat = await fs.stat(file).catch(() => null);
+    return stat ? `${String(stat.dev)}:${String(stat.ino)}` : null;
+  };
+  const targetIdentity = await identity(target);
+  return (
+    targetIdentity !== null && (await Promise.all(files.map(identity))).includes(targetIdentity)
+  );
+};

@@ -88,6 +88,7 @@ import {
   resolveProviderPlatformPromptDeliveryMode,
   PROVIDER_PLATFORM_PROMPT_DELIVERY_MODE,
 } from '../platform-prompt-delivery';
+import { CLAUDE_WRITE_PATH_FIELDS } from '../../sandbox/file-tool-check';
 import type { RunWorkspaceWriteBoundary } from '../../workspace-write-boundary';
 import { alwaysApprovedClaudeTools } from './session-approvals';
 import { IsolatedProviderWorkingDirectory } from '../isolated-provider-working-directory';
@@ -157,13 +158,6 @@ export const resolveClaudeRepositoryResearchTools = (
   delegation: 'allowed' | 'disabled',
 ): readonly string[] =>
   delegation === 'allowed' ? ['Read', 'Glob', 'Grep', 'Agent'] : ['Read', 'Glob', 'Grep'];
-
-const CLAUDE_WRITE_PATH_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  Write: ['file_path'],
-  Edit: ['file_path'],
-  MultiEdit: ['file_path'],
-  NotebookEdit: ['notebook_path'],
-};
 
 // Upper bound on a resume-based context-usage read (spawn `claude --resume`,
 // issue one `get_context_usage` control request, await the reply).
@@ -238,19 +232,18 @@ const extractAssistantText = (event: ClaudeCodeSdkEvent): string | null => {
   return parts.length > 0 ? parts.join('') : null;
 };
 
-/** Inert sessions keep only the sandbox: they get no extra allow rules. */
-const claudeContainmentFor = (
+/** Inert sessions keep the limits but get no extra allow rules. */
+const claudeContainmentFor = async (
   boundary: RunWorkspaceWriteBoundary,
   { readOnly, inert }: { readOnly: boolean; inert: boolean },
-): ClaudeCodeWorkspaceContainment => {
-  const containment = readOnly
-    ? boundary.claudeReadOnlyContainment()
-    : boundary.claudeContainment();
+): Promise<ClaudeCodeWorkspaceContainment> => {
+  const containment = await boundary.claudeLaunch(readOnly);
   if (!inert) {
     return containment;
   }
 
-  return { ...containment, settings: { sandbox: containment.settings.sandbox } };
+  const { permissions: _allowRules, ...settings } = containment.settings;
+  return { ...containment, settings };
 };
 
 export class ClaudeAgentSessionRunner implements AgentSessionRunner {
@@ -629,7 +622,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
               };
             }
             updatedInput[field] =
-              await this.workspaceWriteBoundary.resolveWriteTarget(requestedPath);
+              await this.workspaceWriteBoundary.resolveClaudeWriteTarget(requestedPath);
           }
           toolInputRecord = updatedInput;
           requestContext.log(
@@ -2305,7 +2298,7 @@ export class ClaudeAgentSessionRunner implements AgentSessionRunner {
             ...(session.workspaceBound === true ? { withoutGitCredentials: true } : {}),
             ...(this.workspaceWriteBoundary
               ? {
-                  workspaceContainment: claudeContainmentFor(this.workspaceWriteBoundary, {
+                  workspaceContainment: await claudeContainmentFor(this.workspaceWriteBoundary, {
                     readOnly: Boolean(repositoryResearch),
                     inert: this.inertExecution,
                   }),

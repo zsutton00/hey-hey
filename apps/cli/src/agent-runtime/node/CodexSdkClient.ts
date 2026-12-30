@@ -44,7 +44,23 @@ export interface CodexSdkSkillTurnInput {
   path: string;
 }
 
+/** Codex's own command executor, already running inside Hey Hey's sandbox. */
+export interface CodexSdkExecutor {
+  readonly url: string;
+  readonly token: string;
+}
+
+const SANDBOX_ENVIRONMENT_ID = 'hey-hey-sandbox';
+
+const executorThreadSchema = z.object({
+  thread: z.object({
+    environments: z.tuple([z.object({ environmentId: z.literal(SANDBOX_ENVIRONMENT_ID) })]),
+  }),
+});
+
 export interface CodexSdkSessionConfig {
+  /** Where every command and file edit runs. Codex refuses them if it stops. */
+  executor?: CodexSdkExecutor | undefined;
   /** Environment for an already installed, natively trusted capture hook. */
   toolExecutionHooks?: ToolExecutionHookLaunch | undefined;
   /** Starts the process without git or GitHub credentials in its environment. */
@@ -263,6 +279,10 @@ class CodexRequestSettlement {
     this.root = { threadId, turnId: null };
   }
 
+  isNewThread(): boolean {
+    return this.root.threadId === null;
+  }
+
   observeRootThread(threadId: string): boolean {
     if (this.root.threadId === null) {
       this.root = { threadId, turnId: null };
@@ -336,11 +356,13 @@ export class CodexSdkClient {
   private pendingReject: ((reason: Error) => void) | null = null;
   private activeAbortCleanup: (() => void) | null = null;
   private requestIdCounter = 0;
-  private pendingConfigRead: {
+  private pendingReply: {
     id: number;
+    failure: string;
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
   } | null = null;
+  private executorDirectory: string | null = null;
   private pendingAttachments: readonly RunAttachmentContent[] = [];
   private pendingPrompt: string | null = null;
   private pendingSkill: CodexSdkSkillTurnInput | null = null;
@@ -395,6 +417,7 @@ export class CodexSdkClient {
       );
       const requestId = this.writeRequest('thread/start', {
         cwd: config.cwd,
+        ...this.executorSelection(),
         ...(config.baseInstructions ? { baseInstructions: config.baseInstructions } : {}),
         ...(config.sandbox ? { sandbox: config.sandbox } : {}),
         ...(config.approvalsReviewer ? { approvalsReviewer: config.approvalsReviewer } : {}),
@@ -506,14 +529,14 @@ export class CodexSdkClient {
    *
    * Any request sent before this handshake is rejected with "Not initialized".
    */
-  private async performHandshake(): Promise<void> {
+  private async performHandshake(experimentalApi: boolean): Promise<void> {
     const clientInfo: CodexSdkClientInfo = {
       name: 'hey_hey_cli',
       title: 'Hey Hey CLI',
       version: '0.1.0',
     };
     const capabilities: CodexSdkInitializeCapabilities = {
-      experimentalApi: false,
+      experimentalApi,
       requestAttestation: false,
     };
 
@@ -559,16 +582,25 @@ export class CodexSdkClient {
     this.setupReadline();
     this.setupSignalHandler(options?.signal);
 
+    this.executorDirectory = config.executor ? config.cwd : null;
     return this.waitForInitializedResult(async () => {
+      if (config.executor) {
+        await this.requestReply(
+          'environment/add',
+          {
+            environmentId: SANDBOX_ENVIRONMENT_ID,
+            execServerUrl: config.executor.url,
+            authBearerToken: config.executor.token,
+          },
+          'Codex could not use the sandbox for its commands',
+        );
+      }
       if (config.disableMcpServers) {
-        const response = await new Promise<unknown>((resolve, reject) => {
-          const id = this.writeRequest('config/read', { cwd: config.cwd, includeLayers: false });
-          if (id === null) {
-            reject(new Error('Cannot read effective MCP configuration.'));
-            return;
-          }
-          this.pendingConfigRead = { id, resolve, reject };
-        });
+        const response = await this.requestReply(
+          'config/read',
+          { cwd: config.cwd, includeLayers: false },
+          'Cannot read effective MCP configuration',
+        );
         const parsed = z
           .object({
             config: z.object({ mcp_servers: z.record(z.string(), z.unknown()).optional() }),
@@ -588,15 +620,43 @@ export class CodexSdkClient {
         };
       }
       await sendInitial();
+    }, config.executor !== undefined);
+  }
+
+  /** Sends one setup request and waits for its reply. */
+  private requestReply(
+    method: string,
+    params: Record<string, unknown>,
+    failure: string,
+  ): Promise<unknown> {
+    return new Promise<unknown>((resolve, reject) => {
+      const id = this.writeRequest(method, params);
+      if (id === null) {
+        reject(new Error(`${failure}: the process is not accepting requests.`));
+        return;
+      }
+      this.pendingReply = { id, failure, resolve, reject };
     });
   }
 
-  private async waitForInitializedResult(sendInitial: () => void | Promise<void>): Promise<void> {
+  /** Sent with every thread and turn, so commands have nowhere else to run. */
+  private executorSelection(): { environments?: { environmentId: string; cwd: string }[] } {
+    return this.executorDirectory === null
+      ? {}
+      : {
+          environments: [{ environmentId: SANDBOX_ENVIRONMENT_ID, cwd: this.executorDirectory }],
+        };
+  }
+
+  private async waitForInitializedResult(
+    sendInitial: () => void | Promise<void>,
+    experimentalApi = false,
+  ): Promise<void> {
     // Register the result before initialization and observe both promises
     // immediately. A spawn/pipe/handshake failure must reject the caller,
     // including when it happens before initialize has replied.
     const result = this.waitForResult();
-    await Promise.all([result, this.performHandshake().then(sendInitial)]);
+    await Promise.all([result, this.performHandshake(experimentalApi).then(sendInitial)]);
   }
 
   /**
@@ -796,11 +856,12 @@ export class CodexSdkClient {
     if (hasResult || hasError) {
       // Check if this is the initialize response for the handshake
       const requestId = parsed['id'] as number;
-      if (this.pendingConfigRead?.id === requestId) {
-        const pending = this.pendingConfigRead;
-        this.pendingConfigRead = null;
+      if (this.pendingReply?.id === requestId) {
+        const pending = this.pendingReply;
+        this.pendingReply = null;
         if (hasError) {
-          pending.reject(new Error('Cannot read effective MCP configuration.'));
+          const error = parsed['error'] as Record<string, unknown>;
+          pending.reject(new Error(`${pending.failure}: ${String(error['message'] ?? 'unknown')}`));
         } else {
           pending.resolve(parsed['result']);
         }
@@ -831,6 +892,15 @@ export class CodexSdkClient {
           return;
         }
         const threadId = this.readThreadIdFromResult(parsed['result']);
+        if (
+          this.startingInExecutor() &&
+          !executorThreadSchema.safeParse(parsed['result']).success
+        ) {
+          this.rejectPending(
+            new Error('Codex did not confirm that its commands run in the sandbox.'),
+          );
+          return;
+        }
         if (threadId !== null) {
           this.startPendingTurn(threadId);
           return;
@@ -878,7 +948,8 @@ export class CodexSdkClient {
       const thread = (
         event.params as { thread?: { id?: string | undefined } | undefined } | undefined
       )?.thread;
-      if (thread?.id) {
+      // In the sandbox, the reply to thread/start must confirm it before a turn starts.
+      if (thread?.id && !this.startingInExecutor()) {
         this.startPendingTurn(thread.id);
       }
     }
@@ -1037,8 +1108,8 @@ export class CodexSdkClient {
   }
 
   private rejectPending(error: Error): void {
-    this.pendingConfigRead?.reject(error);
-    this.pendingConfigRead = null;
+    this.pendingReply?.reject(error);
+    this.pendingReply = null;
     this.activeAbortCleanup?.();
     this.activeAbortCleanup = null;
     const reject = this.pendingReject;
@@ -1093,6 +1164,11 @@ export class CodexSdkClient {
     return typeof turn?.id === 'string' && turn.id.length > 0 ? turn.id : null;
   }
 
+  /** A fresh thread whose sandbox is not confirmed. A resumed one gets it with its turn. */
+  private startingInExecutor(): boolean {
+    return this.executorDirectory !== null && this.requestSettlement.isNewThread();
+  }
+
   private startPendingTurn(threadId: string): void {
     if (!this.requestSettlement.observeRootThread(threadId)) {
       return;
@@ -1132,6 +1208,7 @@ export class CodexSdkClient {
         ...codexAttachmentInput(attachments),
       ],
       ...(effort ? { effort } : {}),
+      ...this.executorSelection(),
     });
   }
 
@@ -1189,6 +1266,7 @@ export class CodexSdkClient {
     this.pendingTurnStartRequestId = null;
     this.tokenUsageSnapshot = null;
     this.latestModel = '';
+    this.executorDirectory = null;
     this.resolvePendingOnTokenUsageSnapshot = false;
     this.handshakeResolve = null;
     this.handshakeReject = null;

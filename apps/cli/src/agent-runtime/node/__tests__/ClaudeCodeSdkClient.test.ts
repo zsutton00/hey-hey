@@ -1,5 +1,6 @@
 /** @vitest-environment node */
 
+import type { ToolExecutionHookSettings } from '../../tool-execution-hooks';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -174,9 +175,11 @@ rl.on("line", () => {
       tempDirs.push(directory);
       const recordPath = join(directory, 'args.json');
       const script = createMockScript(`
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify(process.argv.slice(2)));
+const args = process.argv.slice(2);
+const settings = JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
+writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({ args, settings }));
 createInterface({ input: process.stdin }).on("line", () => {
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false }) + "\\n");
 });
@@ -190,11 +193,12 @@ createInterface({ input: process.stdin }).on("line", () => {
           cwd: process.cwd(),
           ...(resumeSessionId ? { resumeSessionId } : {}),
         });
-        const args = JSON.parse(readFileSync(recordPath, 'utf8')) as string[];
+        const { args, settings } = JSON.parse(readFileSync(recordPath, 'utf8')) as {
+          args: string[];
+          settings: unknown;
+        };
         expect(args.filter((arg) => arg === '--settings')).toHaveLength(1);
-        expect(JSON.parse(args[args.indexOf('--settings') + 1]!)).toEqual({
-          fastMode,
-        });
+        expect(settings).toEqual({ fastMode });
         if (resumeSessionId) expect(args[args.indexOf('--resume') + 1]).toBe(resumeSessionId);
       } finally {
         await client.disconnect();
@@ -325,7 +329,9 @@ const args = process.argv.slice(2);
 writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({
   execPath: process.execPath,
   args,
+  settings: JSON.parse(readFileSync(args[args.indexOf("--settings") + 1], "utf8")),
   appendedPrompt: readFileSync(args[args.indexOf("--append-system-prompt-file") + 1], "utf8"),
+  environmentShell: process.env.CLAUDE_CODE_SHELL ?? null,
   captureUrl: process.env.HEY_HEY_CAPTURE_URL,
   claudeConfigDir: process.env.CLAUDE_CONFIG_DIR ?? null,
   claudeCodeTmpdir: process.env.CLAUDE_CODE_TMPDIR ?? null,
@@ -350,6 +356,10 @@ rl.on("line", (line) => {
         updatedInput: {},
       }));
 
+      const fileToolHook = {
+        matcher: '^Write$',
+        hooks: [{ type: 'command' as const, command: 'fixture-write-check', timeout: 60 }],
+      };
       const turn = await client.startSession({
         fastMode: false,
         prompt: 'contained',
@@ -377,8 +387,12 @@ rl.on("line", (line) => {
           settings: {
             sandbox: sandboxSettings,
             permissions: { allow: ['Read(//**)'] },
+            disableAllHooks: false,
           },
           settingSources: [],
+          environment: { CLAUDE_CODE_SHELL: '/sandbox/zsh' },
+          fileToolHook,
+          launchDirectory: recordDirectory,
         },
       });
 
@@ -391,6 +405,14 @@ rl.on("line", (line) => {
       const launch = JSON.parse(readFileSync(recordPath, 'utf8')) as {
         execPath: string;
         args: string[];
+        settings: {
+          fastMode: boolean;
+          sandbox: unknown;
+          permissions: unknown;
+          hooks: ToolExecutionHookSettings;
+          disableAllHooks: boolean;
+        };
+        environmentShell: string | null;
         appendedPrompt: string;
         captureUrl: string;
         claudeConfigDir: string | null;
@@ -404,7 +426,7 @@ rl.on("line", (line) => {
       expect(launch.claudeConfigDir).toBe(process.env['CLAUDE_CONFIG_DIR'] ?? null);
       expect(launch.claudeCodeTmpdir).toBe(process.env['CLAUDE_CODE_TMPDIR'] ?? null);
       expect(launch.tmpdir).toBe(process.env['TMPDIR'] ?? null);
-      const settings = JSON.parse(launch.args[launch.args.indexOf('--settings') + 1]!);
+      const { settings } = launch;
       expect(settings.fastMode).toBe(false);
       expect(settings.sandbox).toEqual(sandboxSettings);
       expect(settings.permissions).toEqual({ allow: ['Read(//**)'], ask: ['Write'] });
@@ -413,11 +435,16 @@ rl.on("line", (line) => {
         'PostToolUseFailure',
         'PreToolUse',
       ]);
-      expect(settings.hooks.PreToolUse[0].hooks[0]).toEqual({
-        type: 'command',
-        command: 'fixture-capture-hook',
-        timeout: 120,
-      });
+      // Both hooks run: the write check, then the capture hook.
+      expect(settings.hooks.PreToolUse?.[0]).toEqual(fileToolHook);
+      expect(settings.hooks.PreToolUse?.[1]?.hooks).toEqual([
+        { type: 'command', command: 'fixture-capture-hook', timeout: 120 },
+      ]);
+      expect(settings.disableAllHooks).toBe(false);
+      expect(launch.environmentShell).toBe('/sandbox/zsh');
+      // Files Claude reads at launch stay where no sandboxed command can write.
+      const settingsFile = launch.args[launch.args.indexOf('--settings') + 1]!;
+      expect(settingsFile.startsWith(recordDirectory)).toBe(true);
       expect(launch.args.filter((arg) => arg === '--settings')).toHaveLength(1);
       expect(launch.args).toContain('--add-dir');
       expect(launch.args).toContain('/allowed/other');

@@ -310,6 +310,8 @@ describe('RunRegistry.submitQuestionAnswer', () => {
         ],
       },
     } as never);
+    expect(collaborators.poster.createOutOfBand).not.toHaveBeenCalled();
+    await run.toolQuestion.showAfterTurn(run, 'COMPLETED');
     const posted = vi.mocked(collaborators.poster.createOutOfBand).mock.calls[0]![0];
     const { payload } = posted.dto.data!.uiElements![0]! as {
       payload: { requestId: string; idempotencyToken: string };

@@ -18,18 +18,18 @@ export const askTestRunnerQuestionTool: PassThroughSubmissionToolDeclaration = {
   kind: 'pass_through',
   name: 'ask_test_runner_question',
   description:
-    'Ask the person which testing setup to use when more than one fits this Test, or which Service the Test checks when you cannot tell. Give one option per candidate. Shows the question and returns at once; finish your turn, and the person’s answer arrives as your next message.',
+    'Ask the person which testing setup to use when more than one fits this Test, or which Service the Test checks when you cannot tell. Give one option per candidate. Returns at once; finish your turn. The question appears after your reply, and the person’s answer arrives as your next message.',
   inputSchema: z.toJSONSchema(input),
   async execute({ run, args }) {
     if (!run) {
       throw new Error('Asking a question requires an active Run.');
     }
-    await run.toolQuestion.ask(run, { ...input.parse(args), multiSelect: false });
+    run.toolQuestion.ask(run, { ...input.parse(args), multiSelect: false });
     return {
       content: [
         {
           type: 'text',
-          text: 'The question is shown to the person. Finish your turn now without waiting for it. Their answer, whenever they give it, arrives as your next message.',
+          text: 'The question appears after your reply. Finish your turn now without waiting for it. Their answer, whenever they give it, arrives as your next message.',
         },
       ],
     };

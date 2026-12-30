@@ -167,4 +167,70 @@ describe("AgentQuestionField", () => {
       screen.getByTestId("agent-question-submit-question-1"),
     ).toBeEnabled();
   });
+
+  describe("asking to run a command", () => {
+    const question = "Run this Test's script outside the sandbox?";
+    const approveLabel = "Run it outside the sandbox";
+    const declineLabel = "Don't run it";
+    const approvalPayload: AgentQuestionPayload = {
+      ...basePayload,
+      questions: [
+        {
+          question,
+          header: "Sandbox",
+          multiSelect: false,
+          options: [
+            { label: approveLabel, description: "Runs it once." },
+            { label: declineLabel, description: "Nothing runs." },
+          ],
+        },
+      ],
+      commandApproval: {
+        reason: "It starts another sandbox.",
+        command: "pnpm test:e2e --spec login",
+        folder: "/work/e2e",
+        approveLabel,
+        declineLabel,
+      },
+    };
+
+    it("offers only the two choices beside the exact command", () => {
+      renderField(approvalPayload);
+
+      expect(screen.getByText("pnpm test:e2e --spec login")).toBeVisible();
+      expect(screen.getByText("It starts another sandbox.")).toBeVisible();
+      expect(
+        screen.getAllByRole("button").map((button) => button.textContent),
+      ).toEqual([approveLabel, declineLabel]);
+      expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    });
+
+    it.each([approveLabel, declineLabel])(
+      "sends %s in one click and keeps showing it",
+      async (label) => {
+        submitAnswerMock.mockResolvedValue(undefined);
+        renderField(approvalPayload);
+
+        await userEvent.click(screen.getByRole("button", { name: label }));
+
+        expect(submitAnswerMock).toHaveBeenCalledWith(
+          expect.objectContaining({ answers: { [question]: label } }),
+        );
+        expect(await screen.findByText("You chose")).toBeVisible();
+        expect(screen.getByText(label)).toBeVisible();
+        expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      },
+    );
+
+    it("lets the person try again when sending fails", async () => {
+      submitAnswerMock.mockRejectedValue(new Error("Machine unavailable"));
+      renderField(approvalPayload);
+
+      const approve = screen.getByRole("button", { name: approveLabel });
+      await userEvent.click(approve);
+
+      expect(await screen.findByText("Machine unavailable")).toBeVisible();
+      expect(approve).toBeEnabled();
+    });
+  });
 });

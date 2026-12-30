@@ -1,3 +1,6 @@
+import { stripCredentialEnvironment } from '../../../agent-runtime/node/credential-environment';
+import type { CodexSdkExecutor } from '../../../agent-runtime/node/CodexSdkClient';
+import type { RunWorkspaceWriteBoundary } from '../../workspace-write-boundary';
 import type { TokenUsage } from '../../../session/types';
 import {
   CODEX_MCP_ONLY_FEATURE_OVERRIDES,
@@ -67,6 +70,8 @@ import {
   type RunPromptArgs,
 } from '../session-runner';
 import { resolveRunWorkspace } from '../../run-scope';
+import { SandboxUnavailableError } from '../../sandbox/sandbox-failure';
+import { usesSharedSandbox } from '../../sandbox/rollout';
 import { buildPlatformSystemPrompt } from '../../prompts/common';
 import { readSessionStartContext } from '../../prompts/session-start-context';
 import type { OAuthClient } from '../../../auth/index';
@@ -667,6 +672,20 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
     this.client.submitClientResponse(rawRequestId, response);
   };
 
+  private async startSandboxedExecutor(
+    boundary: RunWorkspaceWriteBoundary | undefined,
+    readOnly: boolean,
+    withoutGitCredentials: boolean,
+  ): Promise<CodexSdkExecutor> {
+    if (!boundary) {
+      throw new SandboxUnavailableError('Codex received Services without their write rules.');
+    }
+    return boundary.codexExecutorConnection(
+      withoutGitCredentials ? stripCredentialEnvironment(process.env) : process.env,
+      readOnly,
+    );
+  }
+
   public async runPrompt(args: RunPromptArgs): Promise<AgentRunResult> {
     if (args.mcpToolUseCase !== 'project_report') {
       return this.runPromptInDirectory(args);
@@ -707,6 +726,7 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
       platformMcpProxyMount,
       largeToolResults,
       workspace: suppliedWorkspace,
+      workspaceWriteBoundary,
       skillSelection,
       startupSegments,
       replaceProviderSystemPrompt,
@@ -885,6 +905,16 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
           : 'no_native_mode_requested',
       skipPermissions: skipPermissions ?? false,
     });
+    // Codex's own sandbox goes off only once its executor is running in the shared one.
+    const executor =
+      workspace?.ok && !isolatedWorkingDirectory && usesSharedSandbox('codex')
+        ? await this.startSandboxedExecutor(
+            workspaceWriteBoundary,
+            sandboxMode === 'read-only',
+            session.workspaceBound === true,
+          )
+        : null;
+    const providerSandbox = executor ? 'danger-full-access' : sandboxMode;
     const runCwd = codexPermissionPlan.cwd;
     const resolvedSkill: CodexSdkSkillTurnInput | null = skillSelection
       ? await this.resolveSkillSelection(
@@ -2063,7 +2093,8 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
             ? { baseInstructions: freshPlatformPromptDelivery.baseInstructions }
             : {}),
           ...(resolvedSkill ? { skill: resolvedSkill } : {}),
-          ...(sandboxMode ? { sandbox: sandboxMode } : {}),
+          ...(providerSandbox ? { sandbox: providerSandbox } : {}),
+          ...(executor ? { executor } : {}),
           ...(approvalsReviewer ? { approvalsReviewer } : {}),
           ...(extraWritableDirs.length > 0 ? { extraWritableDirs } : {}),
           ...(selectedModel ? { model: selectedModel } : {}),
@@ -2114,7 +2145,8 @@ export class CodexAgentSessionRunner implements AgentSessionRunner {
           attachments: attachmentContent,
           cwd: runCwd,
           ...(resolvedSkill ? { skill: resolvedSkill } : {}),
-          ...(sandboxMode ? { sandbox: sandboxMode } : {}),
+          ...(providerSandbox ? { sandbox: providerSandbox } : {}),
+          ...(executor ? { executor } : {}),
           ...(approvalsReviewer ? { approvalsReviewer } : {}),
           ...(extraWritableDirs.length > 0 ? { extraWritableDirs } : {}),
           ...(selectedModel ? { model: selectedModel } : {}),

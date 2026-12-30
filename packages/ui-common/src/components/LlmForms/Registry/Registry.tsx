@@ -1077,6 +1077,8 @@ export const FIELD_REGISTRY: Record<string, FieldRegistryEntry> = {
     Component: AgentQuestionField as unknown as React.FC<FieldComponentProps>,
     getHasContent: () => true,
     shouldShowButtons: () => false,
+    // The message text only repeats the questions the card shows.
+    hideSystemMessage: true,
   },
   agent_request_service_scope: {
     ...getFieldResponseMetadata("agent_request_service_scope"),

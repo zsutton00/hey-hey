@@ -57,6 +57,16 @@ const toolQuestion = z.strictObject({
     multiSelect: z.boolean(),
     options: z.array(z.strictObject({ label: text, description: z.string() })).min(1),
   }),
+  /** What Hey Hey runs outside the sandbox when the person picks `approveLabel`. */
+  outsideSandbox: z
+    .strictObject({
+      reason: text,
+      command: text,
+      folder: text,
+      approveLabel: text,
+      declineLabel: text,
+    })
+    .optional(),
 });
 
 const pendingQuestion = z.strictObject({
@@ -106,6 +116,8 @@ const pendingQuestion = z.strictObject({
   proposalId: z.string().optional(),
   /** Why such a proposal could not be created. The setup is still unrecorded. */
   proposalError: z.string().optional(),
+  /** The approved command was started. One approval starts it once. */
+  approvalUsed: z.boolean().optional(),
   /** The card shows the answer and offers no more choices. */
   cardClosed: z.boolean().optional(),
 });

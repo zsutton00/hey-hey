@@ -7334,6 +7334,41 @@ AgentQuestion:
       items:
         $ref: "#/AgentQuestionOption"
 
+AgentCommandApproval:
+  type: object
+  additionalProperties: false
+  required:
+    - reason
+    - command
+    - folder
+    - approveLabel
+    - declineLabel
+  properties:
+    reason:
+      type: string
+      minLength: 1
+      description: Why the command needs the person's approval.
+    command:
+      type: string
+      minLength: 1
+      description: The exact command that runs once if the person approves.
+    folder:
+      type: string
+      minLength: 1
+      description: The folder the command runs in.
+    approveLabel:
+      type: string
+      minLength: 1
+      description: The option label sent as the answer when the person approves.
+    declineLabel:
+      type: string
+      minLength: 1
+      description: The option label sent as the answer when the person declines.
+  description: >-
+    Present when the question asks only whether to run one command outside the
+    sandbox. Clients show the command with an approve and a decline button
+    instead of a list of options.
+
 AgentQuestionPayload:
   type: object
   required:
@@ -7367,6 +7402,8 @@ AgentQuestionPayload:
       description: >-
         Mirrors the provider's question tool input (Claude `AskUserQuestion`)
         so the CLI passes it through without reshaping.
+    commandApproval:
+      $ref: "#/AgentCommandApproval"
     answers:
       type: object
       additionalProperties:

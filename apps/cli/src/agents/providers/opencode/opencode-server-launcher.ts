@@ -3,6 +3,7 @@ import { z } from 'zod';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { SandboxUnavailableError, sandboxStartFailure } from '../../sandbox/sandbox-failure';
 import type { ProviderProcessContainment } from '../../workspace-write-boundary';
 
 const HEALTH_POLL_INTERVAL_MS = 200;
@@ -175,6 +176,8 @@ export class OpenCodeServerProcess {
     signal?: AbortSignal;
     containment?: ProviderProcessContainment;
     leanAgent?: boolean;
+    /** The user's local MCP servers, which Hey Hey runs in place of OpenCode. */
+    replacedMcpServers?: readonly string[];
     onSpawn?: (process: OpenCodeServerProcess) => void;
   }): Promise<OpenCodeServerProcess> {
     input.signal?.throwIfAborted();
@@ -196,6 +199,19 @@ export class OpenCodeServerProcess {
         agent: {
           ...config.agent,
           'heyhey-mode': { mode: 'primary', prompt: 'Follow the supplied mode instructions.' },
+        },
+      });
+    }
+    if (input.replacedMcpServers && input.replacedMcpServers.length > 0) {
+      const config = z
+        .object({ mcp: z.record(z.unknown()).optional() })
+        .passthrough()
+        .parse(JSON.parse(launch.env['OPENCODE_CONFIG_CONTENT'] || '{}'));
+      launch.env['OPENCODE_CONFIG_CONTENT'] = JSON.stringify({
+        ...config,
+        mcp: {
+          ...config.mcp,
+          ...Object.fromEntries(input.replacedMcpServers.map((name) => [name, { enabled: false }])),
         },
       });
     }
@@ -242,12 +258,18 @@ export class OpenCodeServerProcess {
         };
         const onError = (error: Error) =>
           reject(new Error(`Failed to spawn opencode serve: ${error.message}`, { cause: error }));
-        const onExit = (code: number | null) =>
+        const onExit = (code: number | null) => {
+          const sandboxFailure = sandboxStartFailure(stderrBuffer);
+          if (sandboxFailure) {
+            reject(new SandboxUnavailableError(sandboxFailure));
+            return;
+          }
           reject(
             new Error(
               `OpenCode server exited with code ${String(code)} before reporting its URL. stderr: ${stderrBuffer.slice(-500)}`,
             ),
           );
+        };
         const onAbort = () => reject(new Error('OpenCode server startup aborted'));
         cleanup = () => {
           clearTimeout(timeout);

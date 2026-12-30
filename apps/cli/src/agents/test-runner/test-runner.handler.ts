@@ -29,6 +29,7 @@ import type { Run } from '../../run/run';
 import { activeServicePlace } from '../../run/service-active-place';
 import type { AgenticSession } from '../../session/types';
 import { askTestRunnerQuestionTool } from './ask-test-runner-question-tool';
+import { runTestScriptTool } from './run-test-script-tool';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import {
   TestRunProgressStore,
@@ -253,6 +254,10 @@ const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
   requestAgentSessionServiceScopeTool,
   requestAgentSessionWorktreeAttachTool,
   askTestRunnerQuestionTool,
+  runTestScriptTool(
+    (run, serviceId) =>
+      readRepositories(run.session).find((repository) => repository.serviceId === serviceId)?.path,
+  ),
   {
     kind: 'pass_through',
     name: 'register_test_checklist',
@@ -527,7 +532,7 @@ Run this one Test and verify its written expected outcome with the test runner t
 3. Pick the relationship that fits this Test, for example end-to-end tests for steps a person takes in the product. Run guidance that names a runner or Service takes precedence. When more than one fits and you cannot tell which to use, ${
       monitored
         ? "don't ask: submit \`blocked\` (see below), with the question and each candidate's testing Service and runner as the person's \`step\`."
-        : "ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Asking shows the question and ends your turn: finish your turn without recording a result. The person's answer arrives as your next message; continue the run from there with the setup they chose."
+        : "ask with \`ask_test_runner_question\`, one option per candidate naming its testing Service and runner. Finish your turn without recording a result; the question appears after your reply. The person's answer arrives as your next message; continue the run from there with the setup they chose."
     }
 4. Use the runner the chosen relationship describes, in the testing Service's repository: the admitted repository with that Service ID. Use its installed runner, configuration and authentication, and build on its existing fixtures and helpers. Do not search other repositories for a test setup, and do not run or write in them. The run is given only the Services it is expected to need, which may be none; when the testing Service, or a Service the run guidance names, is not admitted, call \`request_agent_session_service_scope\` with its ID once and wait for the decision. Reading the code under test needs no access, so do not request it for that. If the testing Service is still not admitted and no check has run, the run is blocked (see below).
 
@@ -546,9 +551,15 @@ After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payl
 
 Setup needed describes a Service, never this Test or this session. It means one of two things: no Service is recorded as testing the one this Test checks, or the testing Service has no test runner set up. Nothing else is Setup needed. You judge which applies. When one does and the person is not setting it up with you, call \`create_report\` with failureReason null, an empty evidence array and \`setupNeeded\` naming the Service and whether its testing Service or its test runner is missing.
 
+### When the sandbox stops the script
+
+Your commands run in a sandbox that writes only to the run's folders and cannot start another sandbox inside it. A Test can need more, for example when it starts an agent or writes to the home folder. Run the script in the sandbox first, unless it says it must run from a normal terminal. When the sandbox stops it, call \`run_test_script\` with the command and the reason: Hey Hey asks the person whether to run it outside the sandbox. Their answer arrives as your next message. When they approve, call the tool again with the approval ID it gave you, and Hey Hey runs that exact command once in the testing Service's folder. When they decline, submit \`blocked\` (see below) saying so. Never hand the person a command because of the sandbox.
+
+Ask only for this Test's script. Finish and commit the script before you ask, and don't change it afterwards: the person approved it as it was. Give the whole command, with any settings the script's own instructions ask for, such as which build of the app to test; work out their values from this machine. While the script runs, call the tool again to wait and run nothing else, because other commands can disturb what the Test observes. Then record the checks from its output as usual.
+
 ### When something else blocks the run
 
-Everything else that stops the run before a check has run is a blocker, not Setup needed and not a failure: the session's sandbox, an app that isn't running, sign-in that fails, refused access, an assumption that can't be met, missing written steps or expected outcome, or a script that couldn't be committed.
+Everything else that stops the run before a check has run is a blocker, not Setup needed and not a failure: an app that isn't running, sign-in that fails, refused access, an assumption that can't be met, missing written steps or expected outcome, or a script that couldn't be committed.
 
 1. Do everything you can first. Install packages that aren't installed yet with the project's own install command. Write any missing script, helper or fixture, and commit them as described under Script, even when you can't run the script here. Work through what you can another way.
 2. When only the person can do what is left, call \`create_report\` with target null, failureReason null, an empty evidence array and \`blocked\`: \`reason\` is what stops the run, in plain words, and \`step\` is the exact step or command for the person, including where to run it. Record no pass or fail for a check you didn't run. The Test gets no new result and keeps its previous one.

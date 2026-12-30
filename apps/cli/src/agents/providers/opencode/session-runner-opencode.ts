@@ -43,6 +43,7 @@ import { resolveRunWorkspace } from '../../run-scope';
 import {
   describeOpenCodeCredentialSources,
   OpenCodeServerProcess,
+  resolveOpencodeBinary,
 } from './opencode-server-launcher';
 import {
   opencodeExternalDirectoryPermissionAskedProperties,
@@ -83,6 +84,8 @@ import {
   composeFreshPlatformPromptDelivery,
   PROVIDER_PLATFORM_PROMPT_DELIVERY_MODE,
 } from '../platform-prompt-delivery';
+import { OpenCodeUserMcpServers, readUserLocalMcpServers } from '../../sandbox/opencode-user-mcp';
+import { usesSharedSandbox } from '../../sandbox/rollout';
 import type { RunWorkspaceWriteBoundary } from '../../workspace-write-boundary';
 import { IsolatedProviderWorkingDirectory } from '../isolated-provider-working-directory';
 
@@ -226,6 +229,7 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
   private latestContextSnapshot: OpencodeContextSnapshot | null = null;
   private selectedModelRef: { providerID: string; modelID: string } | null = null;
   private workspaceWriteBoundary: RunWorkspaceWriteBoundary | null = null;
+  private userMcpServers: OpenCodeUserMcpServers | null = null;
   private skipAllPermissions = false;
   private readonly pendingPermissionRequests = new Map<string, PendingOpencodePermissionRequest>();
   private readonly normalizationConfig = loadProviderEventNormalizationConfig();
@@ -444,11 +448,10 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
     }
 
     requestContext.log(this.logger, 'info', 'local.runner.opencode.server.launching', { cwd });
-    const containment = workspaceWriteBoundary
-      ? readOnlyFilesystem
-        ? workspaceWriteBoundary.readOnlyProcessContainment()
-        : workspaceWriteBoundary.processContainment()
-      : undefined;
+    const containment = await workspaceWriteBoundary?.processLaunch('opencode', readOnlyFilesystem);
+    const userMcpServers = workspaceWriteBoundary
+      ? await this.startUserMcpServers(workspaceWriteBoundary)
+      : null;
     requestContext.log(
       this.logger,
       'info',
@@ -464,6 +467,9 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
       directory: cwd,
       ...(leanAgent ? { leanAgent } : {}),
       ...(containment ? { containment } : {}),
+      ...(userMcpServers
+        ? { replacedMcpServers: userMcpServers.remotes().map(({ name }) => name) }
+        : {}),
       signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       onSpawn: (handle) => {
         this.serverHandle = handle;
@@ -491,13 +497,47 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
       baseUrl: handle.baseUrl,
       cwd,
     });
+    for (const { name, url, headers } of userMcpServers?.remotes() ?? []) {
+      try {
+        await this.addMcpServer(handle, name, { type: 'remote', url, headers, oauth: false });
+      } catch (error) {
+        requestContext.log(this.logger, 'warn', 'local.runner.opencode.user_mcp.failed', {
+          name,
+          error,
+        });
+      }
+    }
     return handle;
   };
+
+  /**
+   * OpenCode starts MCP servers inside its own sandbox. The user's own ones run outside it, as
+   * they would in a terminal. Servers a repository defines stay inside.
+   */
+  private async startUserMcpServers(
+    boundary: RunWorkspaceWriteBoundary,
+  ): Promise<OpenCodeUserMcpServers | null> {
+    await this.userMcpServers?.close();
+    this.userMcpServers = null;
+    if (!usesSharedSandbox('opencode')) {
+      return null;
+    }
+
+    const servers = await readUserLocalMcpServers(
+      resolveOpencodeBinary(),
+      boundary.neutralDirectory,
+      this.logger,
+    );
+    if (servers.length > 0) {
+      this.userMcpServers = await OpenCodeUserMcpServers.start(servers, this.logger);
+    }
+    return this.userMcpServers;
+  }
 
   private readonly addMcpServer = async (
     handle: OpenCodeServerProcess,
     name: string,
-    config: { type: 'remote'; url: string; headers?: Record<string, string> },
+    config: { type: 'remote'; url: string; headers?: Record<string, string>; oauth?: false },
   ): Promise<void> => {
     const response = await fetch(`${handle.baseUrl}/mcp`, {
       method: 'POST',
@@ -2328,6 +2368,8 @@ export class OpenCodeAgentSessionRunner implements AgentSessionRunner {
         // Cancellation rejects readiness. The retained handle below still must confirm exit.
       }
     }
+    await this.userMcpServers?.close();
+    this.userMcpServers = null;
     if (!this.serverHandle) return null;
     const handle = this.serverHandle;
     await handle.stop();

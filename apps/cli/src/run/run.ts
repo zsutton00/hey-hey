@@ -135,6 +135,7 @@ import {
   type TestSetupRunReport,
 } from '../agents/test-setup/test-setup';
 import { ToolQuestion } from './tool-question';
+import { TestScripts } from '../agents/test-runner/run-test-script-tool';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
 import type { McpSessionContext } from '../agents/mcp-server-config';
 import { pendingQuestions, type QuestionAnswerInput } from './pending-question-store';
@@ -208,6 +209,7 @@ import { emitTurnImplementReports } from './turn-implement-reports';
 import { resolvePrompt } from './resolve-prompt';
 import { resolveOwnerFollowup } from '../agents/resolve-owner-followup';
 import type { RunnerContext } from './runners/types';
+import { usesSharedSandbox } from '../agents/sandbox/rollout';
 import { RunWorkspaceWriteBoundary } from '../agents/workspace-write-boundary';
 import {
   hasCapturedProjectModeConfig,
@@ -965,6 +967,7 @@ export class Run {
   /** Proposes the Tests for the requirements this session delivers. */
   readonly requirementTests: RequirementTests;
   readonly toolQuestion: ToolQuestion;
+  readonly testScripts: TestScripts;
   private readonly submissionActionPoster: SubmissionActionPoster;
   private readonly broadcaster: RunEventPublisher;
   readonly sessionRoleGuidance: SessionRoleGuidance;
@@ -1045,6 +1048,7 @@ export class Run {
       { poster: this.poster, logger: collaborators.logger },
       testSetup?.questions ?? pendingQuestions,
     );
+    this.testScripts = new TestScripts(collaborators.logger);
     this.submissionActionPoster = new SubmissionActionPoster(this.poster);
     this.broadcaster = collaborators.broadcaster;
     const sessionReviewReportReader = collaborators.handlerDeps.sessionReviewReportReader;
@@ -5753,11 +5757,12 @@ export class Run {
           failureReason: turn.failureReason ?? failureReason ?? null,
         });
       }
-      // After the turn's own reply, so the card is the last thing the person sees.
+      // After the turn's own reply, so a card is the last thing the person sees.
       await this.requirementTests.card.showAfterTurn({
         promptType: turn.handler.promptType,
         terminalOutcome: turn.terminalOutcome,
       });
+      await this.toolQuestion.showAfterTurn(this, turn.terminalOutcome);
       if (this.activeTurnInput)
         readUserMessageBoundary(this.activeTurnInput)?.onTurnSettled?.({
           turnId: turn.turnId,
@@ -7111,7 +7116,11 @@ export class Run {
       cwd: workspace.cwd,
       processCwd: process.cwd(),
     });
-    if (this.provider === 'codex' && readOnlyDirectories.length === 0) {
+    if (
+      this.provider === 'codex' &&
+      readOnlyDirectories.length === 0 &&
+      !usesSharedSandbox('codex')
+    ) {
       return { cwd: workspace.cwd, workspace };
     }
 
@@ -7120,6 +7129,8 @@ export class Run {
         runScopeId: this.runId,
         providerStateRoot: path.join(this.runStore.getDataDirectory(), 'provider-state'),
         readOnlyDirectories,
+        evaluationWorkspace: session.workspaceBound === true,
+        logger: this.logger,
       });
       this.logger.info('local.run.workspace_write_boundary.created', {
         runId: this.runId,

@@ -1,0 +1,49 @@
+# Runs Hey Hey's sandbox check on real systems. It needs no sign-in and does not block merges.
+# Windows is missing because the shared sandbox does not support it yet.
+name: Sandbox check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev, main]
+    paths:
+      - apps/cli/src/agents/sandbox/**
+      - apps/cli/src/agents/workspace-write-boundary.ts
+      - apps/cli/scripts/claude-sandbox-check/**
+      - .github/workflows/sandbox-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the coding agents
+        run: npm install --global @anthropic-ai/claude-code @openai/codex
+      - name: Install bubblewrap
+        if: runner.os == 'Linux'
+        # Ubuntu's runners forbid the user namespaces bubblewrap needs.
+        run: |
+          sudo apt-get update && sudo apt-get install --yes bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: node apps/cli/scripts/claude-sandbox-check/check.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sandbox-check-${{ matrix.os }}
+          path: apps/cli/scripts/claude-sandbox-check/results

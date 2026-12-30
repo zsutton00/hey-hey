@@ -19,7 +19,11 @@ import { randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
 import { logClaudeLaunch } from './claude-launch-diagnostics';
 import { stripCredentialEnvironment } from './credential-environment';
-import { toolExecutionHookSettings, type ToolExecutionHookLaunch } from '../tool-execution-hooks';
+import {
+  toolExecutionHookSettings,
+  type ToolExecutionCommandHook,
+  type ToolExecutionHookLaunch,
+} from '../tool-execution-hooks';
 
 import {
   contextDataSchema,
@@ -97,8 +101,8 @@ type ClaudeCodeSandboxNetworkSettings = {
 };
 
 /**
- * Claude's native sandbox, the only OS containment for the Claude process
- * tree. Always enabled and fail-closed: the turn fails if the sandbox cannot
+ * Claude's native sandbox, used where Claude has not moved to Hey Hey's shared
+ * one. Always enabled and fail-closed: the turn fails if the sandbox cannot
  * start, and Bash can never fall back to running unsandboxed.
  */
 export type ClaudeCodeSandboxSettings = {
@@ -113,10 +117,18 @@ export type ClaudeCodeSandboxSettings = {
 export interface ClaudeCodeWorkspaceContainment {
   readonly additionalDirectories: readonly string[];
   readonly settings: {
-    readonly sandbox: ClaudeCodeSandboxSettings;
+    /** Off only when `environment` makes Claude run its commands in the shared sandbox. */
+    readonly sandbox: ClaudeCodeSandboxSettings | { readonly enabled: false };
     readonly permissions?: { readonly allow: readonly string[] } | undefined;
+    readonly disableAllHooks?: false | undefined;
+    readonly env?: Readonly<Record<string, string>> | undefined;
   };
   readonly settingSources: readonly string[];
+  readonly environment?: Readonly<Record<string, string>> | undefined;
+  /** Checks where a file tool writes, even when a saved rule already allows the tool. */
+  readonly fileToolHook?: ToolExecutionCommandHook | undefined;
+  /** An existing folder no command can write, for files Claude reads at launch. */
+  readonly launchDirectory?: string | undefined;
 }
 
 const resultEventSchema = z
@@ -606,6 +618,7 @@ export class ClaudeCodeSdkClient {
 
     if (config.mcpServers) {
       const configPath = this.writeLaunchFile(
+        config,
         'mcp-servers.json',
         JSON.stringify({ mcpServers: config.mcpServers }),
       );
@@ -639,12 +652,12 @@ export class ClaudeCodeSdkClient {
     if (config.systemPrompt) {
       args.push(
         '--system-prompt-file',
-        this.writeLaunchFile('system-prompt.md', config.systemPrompt),
+        this.writeLaunchFile(config, 'system-prompt.md', config.systemPrompt),
       );
     } else if (config.appendSystemPrompt) {
       args.push(
         '--append-system-prompt-file',
-        this.writeLaunchFile('append-system-prompt.md', config.appendSystemPrompt),
+        this.writeLaunchFile(config, 'append-system-prompt.md', config.appendSystemPrompt),
       );
     }
 
@@ -664,33 +677,41 @@ export class ClaudeCodeSdkClient {
       ...config.workspaceContainment?.settings.permissions,
       ...(askTools.length > 0 ? { ask: [...askTools] } : {}),
     };
-    args.push(
-      '--settings',
+    const captureHooks = config.toolExecutionHooks
+      ? toolExecutionHookSettings('claude', config.toolExecutionHooks.command)
+      : {};
+    const fileToolHook = config.workspaceContainment?.fileToolHook;
+    const hooks = fileToolHook
+      ? { ...captureHooks, PreToolUse: [fileToolHook, ...(captureHooks.PreToolUse ?? [])] }
+      : captureHooks;
+    // Given inline, Claude would copy these to a temp folder that commands can write.
+    const settingsPath = this.writeLaunchFile(
+      config,
+      'settings.json',
       JSON.stringify({
         ...config.workspaceContainment?.settings,
         ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
         fastMode: config.fastMode,
-        ...(config.toolExecutionHooks
-          ? {
-              hooks: toolExecutionHookSettings('claude', config.toolExecutionHooks.command),
-            }
-          : {}),
+        ...(Object.keys(hooks).length > 0 ? { hooks } : {}),
       }),
     );
+    args.push('--settings', settingsPath);
     return args;
   }
 
-  /** Writes one launch input into this session's temp directory, removed in cleanup(). */
-  private writeLaunchFile(name: string, content: string): string {
-    this.launchFilesDir ??= mkdtempSync(join(tmpdir(), 'claude-launch-'));
+  /** Writes one launch input into this session's private directory, removed in cleanup(). */
+  private writeLaunchFile(config: ClaudeCodeSessionConfig, name: string, content: string): string {
+    this.launchFilesDir ??= mkdtempSync(
+      join(config.workspaceContainment?.launchDirectory ?? tmpdir(), 'claude-launch-'),
+    );
     const path = join(this.launchFilesDir, name);
     writeFileSync(path, content, 'utf8');
     return path;
   }
 
   private spawnProcess(config: ClaudeCodeSessionConfig, mode: 'turn' | 'control'): void {
-    // Claude is spawned directly: its native sandbox (configured through
-    // --settings) is the process-tree containment, and it keeps sessions in
+    // Claude is spawned directly: its commands are sandboxed one by one (configured
+    // through --settings and the environment), and it keeps sessions in
     // the user's normal Claude config directory so resumes outlive the CLI.
     const command = this.commandOverride ? process.execPath : 'claude';
     const args = this.commandOverride
@@ -704,6 +725,7 @@ export class ClaudeCodeSdkClient {
       ...inherited,
       ...config.toolExecutionHooks?.environment,
       ...mcpToolTimeoutEnvironment(inherited, config.mcpToolTimeoutMs),
+      ...config.workspaceContainment?.environment,
     };
     delete env['CLAUDECODE'];
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -109,5 +109,68 @@ describe.each(['start', 'resume', 'context'] as const)('Codex %s initialization'
     } finally {
       await client.disconnect();
     }
+  });
+});
+
+describe('Codex with its commands in the sandbox', () => {
+  const executor = { url: 'ws://127.0.0.1:1', token: 'fixture-token' };
+
+  /** Confirms the sandbox for the thread only when `confirms`, and records every request. */
+  const start = async (confirms: boolean) => {
+    const recordPath = path.join(root, 'requests.jsonl');
+    const script = await writeProvider(
+      'executor.cjs',
+      `
+        const fs = require('node:fs');
+        const send = frame => process.stdout.write(JSON.stringify(frame) + '\\n');
+        require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+          const { id, method, params } = JSON.parse(line);
+          fs.appendFileSync(${JSON.stringify(recordPath)}, JSON.stringify({ method, params }) + '\\n');
+          if (method === 'initialize' || method === 'environment/add') send({ id, result: {} });
+          if (method === 'thread/start') {
+            send({ method: 'thread/started', params: { thread: { id: 't' } } });
+            send({ id, result: { thread: {
+              id: 't', environments: ${confirms} ? params.environments : [],
+            } } });
+          }
+          if (method === 'turn/start') {
+            send({ id, result: { turn: { id: 'u' } } });
+            send({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'u' } } });
+          }
+        });
+      `,
+    );
+    const client = new CodexSdkClient();
+    client.setCommand(script);
+    const outcome = await client
+      .startSession({ prompt: 'hi', cwd: root, executor })
+      .then(() => null)
+      .catch((error: Error) => error.message);
+    await client.disconnect();
+    const requests = (await readFile(recordPath, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { method: string; params?: Record<string, unknown> });
+    return { outcome, requests };
+  };
+
+  it('names the sandbox for the thread and its turn', async () => {
+    const { outcome, requests } = await start(true);
+    expect(outcome).toBeNull();
+    expect(requests.find(({ method }) => method === 'environment/add')?.params).toMatchObject({
+      execServerUrl: executor.url,
+      authBearerToken: executor.token,
+    });
+    for (const name of ['thread/start', 'turn/start']) {
+      expect(requests.find(({ method }) => method === name)?.params).toMatchObject({
+        environments: [{ environmentId: 'hey-hey-sandbox', cwd: root }],
+      });
+    }
+  });
+
+  it('starts no turn when Codex does not confirm the sandbox', async () => {
+    const { outcome, requests } = await start(false);
+    expect(outcome).toMatch(/did not confirm/);
+    expect(requests.map(({ method }) => method)).not.toContain('turn/start');
   });
 });

@@ -9,6 +9,7 @@ import {
   classifyAntigravityFailure,
   sanitizeAntigravityDiagnostic,
 } from './antigravity-readiness';
+import { SandboxUnavailableError, sandboxStartFailure } from '../../sandbox/sandbox-failure';
 import type { ProviderProcessContainment } from '../../workspace-write-boundary';
 import type { ServerLogger } from '../../../server/logger';
 import {
@@ -100,9 +101,20 @@ export class AntigravityAcpClient {
     });
     this.child.on('exit', (code, signal) => {
       const stderr = sanitizeAntigravityDiagnostic(this.stderrTail);
-      const sandboxFailure = containment && /sandbox-exec: sandbox_apply:/i.test(stderr);
-      const cause = sandboxFailure ? null : classifyAntigravityFailure(this.stderrTail);
-      logger.debug('antigravity.acp.exit', { code, signal, cause, stderr });
+      const sandboxFailure = containment ? sandboxStartFailure(stderr) : null;
+      if (sandboxFailure) {
+        logger.error('sandbox.provider_start.failed', {
+          provider: 'antigravity',
+          cause: sandboxFailure,
+        });
+      }
+      logger.debug('antigravity.acp.exit', { code, signal, stderr });
+      if (sandboxFailure) {
+        this.close(new SandboxUnavailableError(sandboxFailure));
+        return;
+      }
+
+      const cause = classifyAntigravityFailure(this.stderrTail);
       this.close(
         cause
           ? new AntigravityNotReadyError(cause, this.stderrTail)
