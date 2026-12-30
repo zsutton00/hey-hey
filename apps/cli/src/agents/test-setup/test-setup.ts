@@ -620,6 +620,10 @@ export class RequirementTestSetup {
       userId: record.answer.userId,
       /** Changes each time the card is asked again. */
       round: record.idempotencyToken,
+      /** A run with this setup reached a pass or a fail, whether or not it was recorded since. */
+      proven: ['PASSED', 'FAILED'].includes(record.testRun?.outcome ?? ''),
+      /** Later runs don't have to prove it again. */
+      recorded: record.recording?.state === 'RECORDED' || record.proposalId !== undefined,
     };
   }
 

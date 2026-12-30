@@ -959,11 +959,14 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
     nodeId: string,
     kind: TaskMonitorKind,
   ): Promise<EffectSettlement<TaskMonitorMachineEffectOutcome>> {
-    const verdict = await kind.judgeSettled({
+    const scope = {
       organizationId: auth.organizationId,
       projectId: auth.projectId,
       nodeId,
       agentSessionId: effect.agentSessionId,
+    };
+    const verdict = await kind.judgeSettled({
+      ...scope,
       turnReportIds: effect.reports.map((report) => report.reportId),
     });
     if (!verdict.accept) {
@@ -980,6 +983,7 @@ export class TaskMonitorSettledRunEvaluationEffectHandler implements EffectHandl
       return this.recordFailedNode(effect, nodeId, verdict.reason, verdict.outcome, verdict.step);
     }
 
+    await kind.retainAcceptedResult(scope, effect.turnId, verdict.reportId);
     this.dependencies.logger.info('task_monitor.supervision.direct.accepted', {
       taskMonitorId: effect.taskMonitorId,
       runId: effect.runId,

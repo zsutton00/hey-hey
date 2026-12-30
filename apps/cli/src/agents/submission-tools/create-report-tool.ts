@@ -6,8 +6,13 @@ import type {
 } from '../test-runner/test-run-progress';
 import { buildNotRunResult, buildTestRunReports } from '../test-runner/test-runner-result';
 import { TestRunMedia } from '../test-runner/test-run-media';
-import { readTestRun, testRunProgress } from '../test-runner/test-runner.handler';
-import { hasExecuted, testRunConclusion } from '../test-runner/test-run-progress';
+import { readTestRun } from '../test-runner/test-runner.handler';
+import {
+  hasExecuted,
+  resultStateOf,
+  testRunConclusion,
+  testRunProgress,
+} from '../test-runner/test-run-progress';
 import type { Turn } from '../../turn/turn';
 import { ReportUsageSnapshotter } from '../../provider-usage/report-usage-snapshotter';
 import {
@@ -174,6 +179,11 @@ type AgentImplementDecision = NonNullable<
   z.infer<typeof agentImplementReportSchema>['decisions']
 >[number];
 
+type BuiltTestReport = ReturnType<typeof buildTestRunReports>['report'];
+type TestRecordPayload =
+  | ReturnType<typeof buildTestRunReports>['report' | 'verdict']
+  | ReturnType<typeof buildNotRunResult>;
+
 /** Drops absent optional fields so the decision matches the generated payload type. */
 const toReportDecision = ({
   reasoning,
@@ -223,9 +233,23 @@ const withRunAgent = (args: Record<string, unknown>, run: Run): Record<string, u
   };
 };
 
+interface PersistOptions {
+  isProjectReportRun: boolean;
+  usageExecutionId?: string | undefined;
+  serviceId?: string;
+}
+
+type TestSubmissionResult = Pick<CreateReportProxyResult, 'content'>;
+
 const textResult = (text: string): Pick<CreateReportProxyResult, 'content'> => ({
   content: [{ type: 'text', text }],
 });
+
+const testReportMention = (reportId: string | undefined): string =>
+  reportId ? `@[report:${reportId}|Test report]` : 'its Test report';
+
+const describeAlreadySaved = ({ lastTestReport }: TestRunProgress): string =>
+  `This run's result is already saved in ${testReportMention(lastTestReport?.id)} and never changes, so nothing new was saved. To run the Test again, call start_test_run, run the whole Test, record every check from that run, then submit it.`;
 
 export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
   public readonly kind = 'pass_through' as const;
@@ -236,12 +260,12 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     'contract in the active prompt; call get_report_schema first when that reportType is available there.';
   public readonly inputSchema = CREATE_REPORT_INPUT_SCHEMA as unknown as Record<string, unknown>;
   private readonly now: () => string;
-  private readonly testSubmissions = new WeakMap<
+  /** Test results being saved, by session, so simultaneous submissions share one save. */
+  private readonly testSaves = new Map<string, Promise<TestSubmissionResult>>();
+  /** Setup needed is saved once per Turn; a later Turn may report it again. */
+  private readonly setupNeededSubmissions = new WeakMap<
     Turn,
-    {
-      testReport?: CreateReportProxyResult;
-      inFlight?: Promise<CreateReportProxyResult>;
-    }
+    { testReport?: CreateReportProxyResult; done?: true }
   >();
   private readonly projectReportSubmissionRuns = new WeakSet<Run>();
 
@@ -487,95 +511,22 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     run: Run,
     turn: Turn,
     args: Record<string, unknown>,
-  ): Promise<Pick<CreateReportProxyResult, 'content'>> {
+  ): Promise<TestSubmissionResult> {
+    const runId = run.session.agentic_session_id;
     try {
       if (args['reportType'] !== ReportType.TestReport) {
         throw new Error(
           'A Test runner submits TEST_REPORT. The runtime derives MONITOR_NODE_RESULT.',
         );
       }
-      const { runId, progress } = await readTestRun(run);
-      const saved = this.testSubmissions.get(turn) ?? {};
-      if (!saved.inFlight) {
-        const conclusion = testRunConclusion.parse(args['payload']);
-        await this.checkTestSetup(run, runId, progress, conclusion);
-        const entities = [
-          {
-            entityType: ReportRelatedEntityType.Task,
-            entityId: progress.test.testId,
-            relation: 'PRIMARY',
-          },
-          {
-            entityType: ReportRelatedEntityType.AgentSession,
-            entityId: run.session.agentic_session_id,
-            relation: 'CONTEXT',
-          },
-        ];
-        const persist = (
-          payload:
-            | ReturnType<typeof buildTestRunReports>['report' | 'verdict']
-            | ReturnType<typeof buildNotRunResult>,
-          audience: ReportAudience,
-        ) =>
-          this.persist(
-            run.runId,
-            run,
-            LocalPromptType.TestRunner,
-            {
-              reportType: payload.reportType,
-              audience,
-              payload,
-              entities,
-              ragEnabled: false,
-              ...(payload.reportType === ReportType.TestReport ? { neverExpires: true } : {}),
-            },
-            { isProjectReportRun: false },
-          );
-
-        if (conclusion.blocked) {
-          const { blocked } = conclusion;
-          // Never remembered as this turn's submission, so a real result can still follow.
-          const stopped = await testRunProgress.block(runId, conclusion);
-          this.logger.warn('test_runner.report.blocked', {
-            runId: run.runId,
-            testId: progress.test.testId,
-            taskMonitorId: run.taskMonitorId,
-            reason: blocked.reason,
-          });
-          if (run.taskMonitorId) {
-            await persist(
-              buildNotRunResult(progress.test.testId, blocked),
-              ReportAudience.WorkflowOnly,
-            );
-          }
-          return textResult(await this.describeBlockedRun(run, stopped, blocked, conclusion.setup));
-        }
-
-        this.testSubmissions.set(turn, saved);
-        saved.inFlight = (async () => {
-          const { result, problems } = await this.keepTestMedia(
-            runId,
-            await testRunProgress.finish(runId, conclusion),
-          );
-          const { report, verdict } = buildTestRunReports(result);
-          if (!saved.testReport) {
-            const persisted = await persist(report, ReportAudience.ProjectVisible);
-            const notes = problems.length > 0 ? textResult(problems.join('\n')).content : [];
-            saved.testReport = { ...persisted, content: [...persisted.content, ...notes] };
-          }
-          await persist(verdict, ReportAudience.WorkflowOnly);
-          await this.concludeTestSetup(run, result, report);
-          return saved.testReport;
-        })().catch((error: unknown) => {
-          if (saved.testReport) {
-            delete saved.inFlight;
-          } else {
-            this.testSubmissions.delete(turn);
-          }
-          throw error;
-        });
+      const inFlight = this.testSaves.get(runId);
+      if (inFlight) {
+        return await inFlight;
       }
-      return await saved.inFlight;
+
+      const save = this.submitTestRun(run, turn, args).finally(() => this.testSaves.delete(runId));
+      this.testSaves.set(runId, save);
+      return await save;
     } catch (error) {
       this.logger.warn('test_runner.report.submission_failed', {
         runId: run.runId,
@@ -584,6 +535,251 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       });
       throw error;
     }
+  }
+
+  private async submitTestRun(
+    run: Run,
+    turn: Turn,
+    args: Record<string, unknown>,
+  ): Promise<TestSubmissionResult> {
+    const { runId, progress } = await readTestRun(run);
+    const conclusion = testRunConclusion.parse(args['payload']);
+    if (conclusion.blocked) {
+      await this.checkTestSetup(run, runId, progress, conclusion);
+      return await this.submitBlockedRun(run, runId, conclusion, conclusion.blocked);
+    }
+
+    const state = resultStateOf(progress);
+    if (state === 'SAVED') {
+      return await this.returnSavedResult(run, progress);
+    }
+    // A result that is only being saved again was checked when it was first submitted.
+    if (state !== 'UNSAVED') {
+      await this.checkTestSetup(run, runId, progress, conclusion);
+    }
+
+    const finished = await testRunProgress.finish(runId, conclusion);
+    return finished.conclusion.setupNeeded
+      ? await this.saveSetupNeeded(run, turn, runId, finished)
+      : await this.saveTestResult(run, runId, finished);
+  }
+
+  private async submitBlockedRun(
+    run: Run,
+    runId: string,
+    conclusion: ReturnType<typeof testRunConclusion.parse>,
+    blocked: TestRunBlocker,
+  ): Promise<TestSubmissionResult> {
+    // Never fixed as the run's result, so a real one can still follow.
+    const stopped = await testRunProgress.block(runId, conclusion);
+    const { lastTestReport, test } = stopped;
+    // A blocked rerun is no result, so a monitor keeps the pass or fail this session already saved.
+    const hasSavedResult = lastTestReport != null && lastTestReport.outcome !== 'SETUP_NEEDED';
+    this.logger.warn('test_runner.report.blocked', {
+      runId: run.runId,
+      testId: test.testId,
+      taskMonitorId: run.taskMonitorId,
+      keepsSavedResult: hasSavedResult,
+      reason: blocked.reason,
+    });
+    if (!run.taskMonitorId) {
+      return textResult(await this.describeBlockedRun(run, stopped, blocked, conclusion.setup));
+    }
+    if (hasSavedResult) {
+      return textResult(
+        `Nothing new was saved. The Test and the Test monitor keep the result in ${testReportMention(lastTestReport.id)}. Say what blocks running it again and the person's step, then finish.`,
+      );
+    }
+
+    await this.persistTestRecord(run, buildNotRunResult(test.testId, blocked));
+    return textResult(
+      "The Test monitor lists this Test as not run, with the reason and the person's step. The Test keeps its previous result. Finish now, unless the person is already working on this with you: then give them the step and continue from what they report.",
+    );
+  }
+
+  /** Saves one of a run's two records, linked to its Test and this session. */
+  private persistTestRecord(
+    run: Run,
+    payload: TestRecordPayload,
+  ): Promise<CreateReportProxyResult> {
+    const { args, options } = this.testRecordRequest(run, payload);
+    return this.persist(run.runId, run, LocalPromptType.TestRunner, args, options);
+  }
+
+  private testRecordRequest(run: Run, payload: TestRecordPayload) {
+    const isTestReport = payload.reportType === ReportType.TestReport;
+    return {
+      args: {
+        reportType: payload.reportType,
+        audience: isTestReport ? ReportAudience.ProjectVisible : ReportAudience.WorkflowOnly,
+        payload,
+        entities: [
+          {
+            entityType: ReportRelatedEntityType.Task,
+            entityId: isTestReport ? payload.testId : payload.nodeId,
+            relation: 'PRIMARY',
+          },
+          {
+            entityType: ReportRelatedEntityType.AgentSession,
+            entityId: run.session.agentic_session_id,
+            relation: 'CONTEXT',
+          },
+        ],
+        ragEnabled: false,
+        ...(isTestReport ? { neverExpires: true } : {}),
+      },
+      options: { isProjectReportRun: false },
+    };
+  }
+
+  private async saveSetupNeeded(
+    run: Run,
+    turn: Turn,
+    runId: string,
+    result: FinishedTestRun,
+  ): Promise<TestSubmissionResult> {
+    const saved = this.setupNeededSubmissions.get(turn) ?? {};
+    this.setupNeededSubmissions.set(turn, saved);
+    if (saved.done && saved.testReport) {
+      return saved.testReport;
+    }
+
+    const { report, verdict } = buildTestRunReports(result);
+    if (!saved.testReport) {
+      saved.testReport = await this.persistTestRecord(run, report);
+      await testRunProgress.saveTestReport(runId, {
+        id: saved.testReport.reportId,
+        outcome: report.outcome,
+      });
+    }
+    await this.persistTestRecord(run, verdict);
+    saved.done = true;
+    await this.concludeTestSetup(run, result, report);
+    return saved.testReport;
+  }
+
+  /** Saves a pass or a fail once, continuing from wherever an earlier attempt stopped. */
+  private async saveTestResult(
+    run: Run,
+    runId: string,
+    finished: FinishedTestRun,
+  ): Promise<TestSubmissionResult> {
+    const { saving } = finished.conclusion;
+    if (saving === 'SENT' || saving === 'REPORT_SAVED') {
+      this.logger.info('test_runner.report.save_resumed', {
+        runId,
+        testId: finished.test.testId,
+        saving,
+      });
+    }
+
+    const { result, problems } = await this.keepTestMedia(runId, finished);
+    const { report, verdict } = buildTestRunReports(result);
+    const saved =
+      saving === 'REPORT_SAVED'
+        ? textResult(`The result is saved in ${testReportMention(result.lastTestReport?.id)}.`)
+        : await this.saveTestReport(run, runId, result, report);
+    await this.persistTestRecord(run, verdict);
+    await testRunProgress.markSaved(runId);
+    await this.concludeTestSetup(run, result, report);
+
+    const notes = problems.length > 0 ? textResult(problems.join('\n')).content : [];
+    return { content: [...saved.content, ...notes] };
+  }
+
+  private async saveTestReport(
+    run: Run,
+    runId: string,
+    result: FinishedTestRun,
+    report: BuiltTestReport,
+  ): Promise<TestSubmissionResult> {
+    const { outcome } = report;
+    const sent =
+      result.conclusion.saving === 'SENT'
+        ? await this.findSentReport(run, runId, result, report)
+        : null;
+    if (sent) {
+      await testRunProgress.saveTestReport(runId, { id: sent.reportId, outcome });
+      const { args, options } = this.testRecordRequest(run, report);
+      await this.registerReport(run, LocalPromptType.TestRunner, args, options, sent);
+      return textResult(`The result is saved in ${testReportMention(sent.reportId)}.`);
+    }
+
+    await testRunProgress.markSent(runId);
+    try {
+      const persisted = await this.persistTestRecord(run, report);
+      await testRunProgress.saveTestReport(runId, { id: persisted.reportId, outcome });
+      return persisted;
+    } catch (error) {
+      // Hey Hey rejected the report, so nothing was saved and a corrected one may replace it.
+      if (error instanceof SubmissionToolCorrectableError) {
+        await testRunProgress.withdrawResult(runId);
+        this.logger.warn('test_runner.report.rejected', {
+          runId,
+          testId: result.test.testId,
+          reason: error.reason,
+          fields: error.findings.map(({ field }) => field),
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The Test report an earlier attempt sent without hearing back, when it was saved after all. A
+   * session that doesn't know its last report can't tell an older one apart, so it sends again.
+   */
+  private async findSentReport(
+    run: Run,
+    runId: string,
+    { lastTestReport, test }: FinishedTestRun,
+    report: BuiltTestReport,
+  ) {
+    if (lastTestReport === undefined) {
+      this.logger.warn('test_runner.report.earlier_attempt_unknown', {
+        runId,
+        testId: test.testId,
+      });
+      return null;
+    }
+
+    const newest = await this.proxy.findNewestTestReport({
+      agentSessionId: runId,
+      projectId: run.projectId,
+    });
+    const isThisResult =
+      newest !== null &&
+      newest.reportId !== lastTestReport?.id &&
+      newest.payload.testId === report.testId &&
+      newest.payload.outcome === report.outcome;
+    this.logger.info('test_runner.report.earlier_attempt_checked', {
+      runId,
+      testId: test.testId,
+      reportId: newest?.reportId ?? null,
+      saved: isThisResult,
+    });
+    return isThisResult ? newest : null;
+  }
+
+  private async returnSavedResult(
+    run: Run,
+    progress: TestRunProgress,
+  ): Promise<TestSubmissionResult> {
+    this.logger.info('test_runner.report.already_saved', {
+      runId: run.runId,
+      testId: progress.test.testId,
+      reportId: progress.lastTestReport?.id,
+    });
+    const { setupRequestId, conclusion } = progress;
+    // The setup card may have missed the result, and recording the setup needs it there.
+    if (setupRequestId && conclusion) {
+      const selection = await run.requirementTestSetup?.selection(setupRequestId);
+      if (selection && !selection.proven) {
+        const result = { ...progress, conclusion };
+        await this.concludeTestSetup(run, result, buildTestRunReports(result).report);
+      }
+    }
+    return textResult(describeAlreadySaved(progress));
   }
 
   /** Copies the run's video and screenshots into its Run once, before its report references them. */
@@ -611,12 +807,13 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     blocked: TestRunBlocker,
     setup: ReturnType<typeof testRunConclusion.parse>['setup'],
   ): Promise<string> {
-    if (run.taskMonitorId) {
-      return "The Test monitor lists this Test as not run, with the reason and the person's step. The Test keeps its previous result. Finish now, unless the person is already working on this with you: then give them the step and continue from what they report.";
-    }
-
+    // Once a run has proven the setup, the card no longer waits on a run that is blocked.
+    const provenSetup =
+      setupRequestId !== undefined &&
+      (await run.requirementTestSetup?.selection(setupRequestId))?.proven;
     const shown =
       setupRequestId !== undefined &&
+      !provenSetup &&
       (await run
         .showBlockedTestSetup(setupRequestId, {
           outcome: 'NOT_RUN',
@@ -687,6 +884,9 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       return;
     }
     const selection = await setup.selection(setupRequestId);
+    if (selection?.recorded) {
+      return;
+    }
     const proof = conclusion.setup;
     const needsTester = selection?.answer.choice === RequirementTestSetupChoice.NeedsSetup;
     const testerKnown = selection?.services.some(({ id }) => id === proof?.testingServiceId);
@@ -707,7 +907,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
   private async concludeTestSetup(
     run: Run,
     result: FinishedTestRun,
-    report: ReturnType<typeof buildTestRunReports>['report'],
+    report: BuiltTestReport,
   ): Promise<void> {
     const { setupRequestId, conclusion } = result;
     if (!setupRequestId || !run.requirementTestSetup) {
@@ -762,11 +962,7 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     run: Run,
     phase: LocalPromptType,
     args: Record<string, unknown>,
-    options: {
-      isProjectReportRun: boolean;
-      usageExecutionId?: string | undefined;
-      serviceId?: string;
-    },
+    options: PersistOptions,
   ): Promise<CreateReportProxyResult> {
     const result = await this.create(
       runId,
@@ -775,6 +971,18 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
       options.isProjectReportRun,
       options.usageExecutionId,
     );
+    await this.registerReport(run, phase, args, options, result);
+    return result;
+  }
+
+  /** Adds a saved report to the Run's chain, which its Turn and any monitor read. */
+  private async registerReport(
+    run: Run,
+    phase: LocalPromptType,
+    args: Record<string, unknown>,
+    options: PersistOptions,
+    result: Pick<CreateReportProxyResult, 'reportId' | 'createdAt'>,
+  ): Promise<void> {
     const reportType = args['reportType'];
     const payload = readPayload(args);
     const audience: 'EXTERNAL' | 'INTERNAL' =
@@ -801,7 +1009,6 @@ export class CreateReportTool implements PassThroughSubmissionToolDeclaration {
     }
     run.appendReportChainEntry(chainEntry);
     if (reportType === ReportType.Plan) run.observePersistedPlanReady(result.reportId);
-    return result;
   }
 
   /**

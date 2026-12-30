@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod/v4';
 import { AgentEdgesApi, ServicesApi, TasksApi } from '@hey-hey/contracts/api';
-import { Configuration } from '@hey-hey/contracts/api/configuration';
 import {
   LocalPromptType,
   SessionRole,
@@ -32,19 +30,17 @@ import { askTestRunnerQuestionTool } from './ask-test-runner-question-tool';
 import { runTestScriptTool } from './run-test-script-tool';
 import type { PassThroughSubmissionToolDeclaration } from '../submission-tools/types';
 import {
-  TestRunProgressStore,
+  assertCanStartAgain,
   canStillStart,
+  resultStateOf,
   testChecklistInput,
   testCheckResult,
+  testRunProgress,
   type TestRunProgress,
 } from './test-run-progress';
-import {
-  TestRunServiceReader,
-  readCitedRequirements,
-  type TestRunServiceNeeds,
-} from './test-run-services';
-
-export const testRunProgress = new TestRunProgressStore();
+import { isBehind, readCurrentTest, testRunnerApiConfiguration } from './test-run-snapshot';
+import { TestRunServiceReader, type TestRunServiceNeeds } from './test-run-services';
+import type { StartedTestRun } from './test-runs';
 
 /** One admitted Service and the checkout this run works in for it. */
 interface TestRunRepository {
@@ -196,7 +192,7 @@ const describeScriptSteps = ({ test }: TestRunProgress): string => {
 
   return `Use the first of these that applies:
 
-1. Look for this Test's script where you work, ${recordedPath}through git: ${findByTrailer}. If the file is there, run it as it is, including fixes made since it was written. Don't rewrite it or commit it. Its origin is \`FOUND\`.
+1. Look for this Test's script where you work, ${recordedPath}through git: ${findByTrailer}. If the file is there, run it as it is, including fixes made since it was written. Don't rewrite it or commit it, unless the person asks you to fix it. Its origin is \`FOUND\`.
 2. ${bringOver}
 3. If neither exists, write one. ${writing} Its origin is \`WRITTEN\`.
 
@@ -235,8 +231,63 @@ const readStoppedSetup = async (setupRequestId: string): Promise<string | null> 
     : null;
 };
 
+/** The Test a setup card is about. A card starts the next run, so an unsaved result goes first. */
+const targetOfSetupCard = async (run: Run): Promise<string> => {
+  const { progress } = await readTestRun(run);
+  assertCanStartAgain(progress);
+  return progress.test.testId;
+};
+
+const startTestRunInput = z.strictObject({
+  choice: z
+    .enum(['RUN_ANYWAY', 'REGENERATE'])
+    .optional()
+    .describe('What the person chose for a Test that is behind, or that they want regenerated.'),
+  revision: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('The revision this tool returned when it said the Test is behind.'),
+});
+
+const describeStart = (result: StartedTestRun, monitored: boolean): object => {
+  if (!result.started) {
+    const { revision, changedItems, scriptState } = result.behind;
+    return {
+      started: false,
+      revision,
+      changed: changedItems.map(({ label }) => label),
+      script: {
+        NONE: 'none yet',
+        CURRENT: 'matches the Test',
+        OLDER: 'written from older Test wording',
+        UNKNOWN: 'written from wording that could not be established',
+      }[scriptState],
+      next: monitored
+        ? "Nothing was started: the Test is behind. Nobody may be there to answer, so don't ask. Submit `blocked` saying what is behind, with choosing Run anyway or Regenerate script for this Test as the person's step. The result already saved stays."
+        : 'Nothing was started: the Test is behind. Tell the person what is behind and ask with ask_test_runner_question whether to run it anyway or regenerate its script, then finish your turn. When they answer, call start_test_run with their choice and this revision.',
+    };
+  }
+
+  const { test } = result.progress;
+  return {
+    started: true,
+    test: {
+      name: test.name,
+      ...(test.goal ? { goal: test.goal } : {}),
+      ...(test.assumptions ? { assumptions: test.assumptions } : {}),
+      steps: test.steps,
+      expectedOutcome: test.expectedOutcome,
+    },
+    testVersion: test.testVersion,
+    wordingFingerprint: test.freshness?.wordingFingerprint,
+    script: describeScriptSteps(result.progress),
+    next: 'This replaces the captured Test, its version and wording, and the script instructions you had. Use them for the assumptions, the commit trailers and the report. Call register_test_checklist with these steps, run the whole Test and record every check from this run: nothing carries over.',
+  };
+};
+
 const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
-  offerTestSetupTool(async (run) => (await readTestRun(run)).progress.test.testId, {
+  offerTestSetupTool(targetOfSetupCard, {
     lead: (serviceName) =>
       `I couldn't run this Test: nothing is recorded as testing ${serviceName} yet.`,
     async onOffered(run, testedService, requestId) {
@@ -275,16 +326,55 @@ const testRunnerTools: PassThroughSubmissionToolDeclaration[] = [
     kind: 'pass_through',
     name: 'record_test_check',
     description:
-      'Save the observed outcome for one registered check, including the final assertion. Use the exact check ID returned by register_test_checklist.',
+      'Save the observed outcome for one registered check, including the final assertion. Use the exact check ID returned by register_test_checklist. If you recorded a check wrongly, record it again to correct it, until you submit the result. A check that changed because you ran the Test again belongs to a new run: call start_test_run first.',
     inputSchema: z.toJSONSchema(testCheckResult),
     async execute(ctx) {
-      const runId = testRunIdOf(ctx.run);
+      if (!ctx.run) {
+        throw new Error('Test results require an active Run.');
+      }
       const result = testCheckResult.parse(ctx.args);
-      await testRunProgress.record(runId, result);
-      return { content: [{ type: 'text', text: `Recorded ${result.checkId}.` }] };
+      const { corrected } = await ctx.run.testRuns.record(result);
+      const text = `${corrected ? 'Corrected' : 'Recorded'} ${result.checkId}.`;
+      return { content: [{ type: 'text', text }] };
+    },
+  },
+  {
+    kind: 'pass_through',
+    name: 'start_test_run',
+    description:
+      'Run this Test again in the same session. Submit the finished run first, including a failure: its result stays in the history. Starts a new run with no checks and returns the Test as it is now, which may have been edited. Any checks you have not submitted are dropped. Do not use it to retry a report that failed to save: call create_report again for that. If the Test is behind, it starts nothing and says what to do.',
+    inputSchema: z.toJSONSchema(startTestRunInput),
+    async execute({ run, args }) {
+      if (!run) {
+        throw new Error('Running a Test again requires an active Run.');
+      }
+      const { choice, revision } = startTestRunInput.parse(args);
+      const result = await run.testRuns.startAgain(choice && { choice, revision });
+      const described = describeStart(result, Boolean(run.taskMonitorId));
+      return { content: [{ type: 'text', text: JSON.stringify(described) }] };
     },
   },
 ];
+
+/** Which run the checklist and results in the prompt belong to, and what can happen next. */
+const describeCurrentRun = (progress: TestRunProgress): string => {
+  const { lastTestReport, results } = progress;
+  const lastReport = lastTestReport
+    ? `@[report:${lastTestReport.id}|Test report]`
+    : 'a Test report';
+  switch (resultStateOf(progress)) {
+    case 'SAVED':
+      return `The last run is finished and its result is saved in ${lastReport}. The checklist, results and conclusion below belong to that run. To run the Test again, call \`start_test_run\` first.`;
+    case 'UNSAVED':
+      return "The last run's result was submitted but isn't fully saved. Call `create_report` again before anything else, to finish saving that same result. The checklist and results below belong to that run.";
+    case 'UNTRACKED':
+      return "The checklist, results and conclusion below belong to a finished run. If its result isn't saved, call `create_report` again. To run the Test again, call `start_test_run` first.";
+    case 'OPEN':
+      return results.length > 0
+        ? 'A run is in progress. The checklist and results below belong to it: continue from them.'
+        : 'This run has recorded no checks yet.';
+  }
+};
 
 // After idle eviction a reply carries only the new message.
 function restoreTestLaunch(stored: TestRunProgress | null): RunCreatePayloadTestRunner {
@@ -357,11 +447,7 @@ export const testRunnerHandler = {
       }
       const repositories = readRepositories(run);
       const preparedPayload = { ...payload };
-      const configuration = new Configuration({
-        accessToken: () => deps.auth.getAccessToken(),
-        basePath: deps.apiBaseUrl,
-        baseOptions: { adapter: 'fetch', env: { fetch: deps.fetchImpl } },
-      });
+      const configuration = testRunnerApiConfiguration(deps);
       const api = new TasksApi(configuration);
       const services = new TestRunServiceReader(
         {
@@ -423,12 +509,16 @@ export const testRunnerHandler = {
         return { payload: preparedPayload };
       };
       if (stored) {
+        // A run started again has its own choices about a Test that is behind, not the launch's.
+        const choicesDiffer =
+          !stored.startedAgain &&
+          (Boolean(stored.test.regenerate) !== (payload.testRun.scriptAction === 'REGENERATE') ||
+            (stored.test.ranAnyway &&
+              stored.test.freshness?.revision !== payload.testRun.acceptedFreshnessRevision));
         if (
           stored.test.testId !== taskId ||
           stored.test.guidance !== (payload.testRun.guidance ?? null) ||
-          Boolean(stored.test.regenerate) !== (payload.testRun.scriptAction === 'REGENERATE') ||
-          (stored.test.ranAnyway &&
-            stored.test.freshness?.revision !== payload.testRun.acceptedFreshnessRevision)
+          choicesDiffer
         ) {
           throw new Error('A Test run must keep its original Test and guidance.');
         }
@@ -441,67 +531,21 @@ export const testRunnerHandler = {
           stored.test.linkedServiceIds ?? (await readLinkedServiceIds(api, testScope, deps.logger));
         return await prepare(stored, linkedServiceIds);
       }
-      const response = await api.organizationsOrganizationIdProjectsProjectIdTasksTaskIdGet({
-        ...testScope,
-        includeServiceRelations: true,
-      });
-      const task = response.data.data;
-      if (!task || task.projectId !== projectId || task.isTestSuite !== false || task.archivedAt) {
-        throw new Error('Only a leaf Test in this project can run.');
-      }
-
-      if (!task.updatedAt) {
-        throw new Error('The Test has no recorded version.');
-      }
-
-      const getSection = (key: string) =>
-        task.sections?.find((section) => section.key === key)?.materializedMarkdown ?? '';
-      const requirements = readCitedRequirements(task);
-      const comparison = await api.getTestRunFreshness({
-        organizationId,
-        projectId,
-        workItemId: taskId,
-      });
-      const freshness = comparison.data.data;
-      const steps = getSection('steps');
-      const expectedOutcome = getSection('expectedOutcome');
-      const goal = getSection('goal');
-      const assumptions = getSection('assumptions');
-      // Must match the API's testWordingFingerprint: the goal is never part of it.
-      const wording = assumptions.trim()
-        ? [steps, expectedOutcome, assumptions]
-        : [steps, expectedOutcome];
-      const digest = 'sha256:' + createHash('sha256').update(JSON.stringify(wording)).digest('hex');
-      if (!freshness || digest !== freshness.wordingFingerprint) {
-        throw new Error(
-          'Test wording changed during the pre-run check. Check again before running.',
-        );
-      }
+      const current = await readCurrentTest(api, testScope);
       const regenerate = payload.testRun.scriptAction === 'REGENERATE';
-      const behind =
-        freshness.changedItems.length > 0 || ['OLDER', 'UNKNOWN'].includes(freshness.scriptState);
-      const ranAnyway = behind && !regenerate;
+      const behind = isBehind(current.freshness);
       if (
         (behind || regenerate) &&
-        payload.testRun.acceptedFreshnessRevision !== freshness.revision
+        payload.testRun.acceptedFreshnessRevision !== current.freshness.revision
       ) {
         throw new Error(
           'This Test is behind. Review the current changes and choose Run anyway before starting.',
         );
       }
       const progress = await testRunProgress.capture(runId, {
-        testId: task.id,
-        testVersion: task.updatedAt,
-        freshness,
-        ranAnyway,
+        ...current,
+        ranAnyway: behind && !regenerate,
         regenerate,
-        name: task.name,
-        steps,
-        expectedOutcome,
-        ...(goal.trim() ? { goal } : {}),
-        ...(assumptions.trim() ? { assumptions } : {}),
-        requirements,
-        linkedServiceIds: (task.serviceRelations ?? []).map(({ serviceId }) => serviceId),
         guidance: payload.testRun.guidance ?? null,
       });
       return await prepare(progress, progress.test.linkedServiceIds ?? []);
@@ -545,7 +589,7 @@ Their answer arrives as your next message and nothing has been recorded yet. Cho
 - They asked for help: help in the Service that will hold the tests, asking with them if it is not yet clear which. If it is not admitted, call \`request_agent_session_service_scope\` with its ID and wait. Run the Test and fix what stops it. Edit files only when the person asks you to. End with a run, not with instructions.
 - They skipped or declined: record Setup needed, because no Service is recorded as testing the one this Test checks.
 
-After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are, the runner, where they target by default and how to point them elsewhere, and a run command to run from the root of the testing Service's own checkout, with no absolute paths, usernames or other details of this machine. Once that TEST_REPORT is saved with a pass or a fail, recording the setup is your job: call \`record_test_setup\` with the card's requestId (\`setupRequestId\` below) as your last action. It names the run that proved the setup and shows the result on the card, so do not describe the card. If it reports a failure, tell the person in one sentence why it failed. The card offers Try again, which records without running the Test again, so never ask them to run the Test again. Do not record after a Setup needed result.
+After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are, the runner, where they target by default and how to point them elsewhere, and a run command to run from the root of the testing Service's own checkout, with no absolute paths, usernames or other details of this machine. Once that TEST_REPORT is saved with a pass or a fail, recording the setup is your job: call \`record_test_setup\` with the card's requestId (\`setupRequestId\` below) as your last action. It names the run that proved the setup and shows the result on the card, so do not describe the card. If it reports a failure, tell the person in one sentence why it failed. The card offers Try again, which records without running the Test again, so never ask them to run the Test again. Do not record after a Setup needed result. Once the setup is recorded, later runs in this session need neither \`setup\` nor \`record_test_setup\`.
 
 ### Setup needed
 
@@ -615,13 +659,25 @@ When the Test captured below has \`assumptions\`, make sure each one is true bef
 
 ## Recording results
 
-Before executing the script, call register_test_checklist. Split the written steps into individual actions and copy the text verbatim into the array, without dropping Markdown markers or any written text. The host checks that the entries join back to the full steps, assigns IDs and appends the complete expected outcome as a separate assertion. If a checklist is already registered, reuse its IDs and continue from the recorded results.
+Before executing the script, call register_test_checklist. Split the written steps into individual actions and copy the text verbatim into the array, without dropping Markdown markers or any written text. The host checks that the entries join back to the full steps, assigns IDs and appends the complete expected outcome as a separate assertion. If this run already has a checklist, reuse its IDs and continue from its recorded results.
 
-Only run from admitted repositories: those listed below and any approved later. Write nothing until you have one. If execution fails, identify the step and the cause. Call record_test_check as each check finishes. Use PASSED only for executed checks observed to pass, including the separate expected-outcome check after verifying the entire written outcome. Never record a pass for a check you could not execute. Record the actual target you observed. Use a null target if none was reached. Include links to evidence that is already on the web, such as a build log or a trace, in \`evidence\`.
+${describeCurrentRun(progress)}
+
+Only run from admitted repositories: those listed below and any approved later. Write nothing until you have one. If execution fails, identify the step and the cause. Call record_test_check as each check finishes. Use PASSED only for executed checks observed to pass, including the separate expected-outcome check after verifying the entire written outcome. Never record a pass for a check you could not execute. If you recorded a check wrongly, record it again before you submit. Record the actual target you observed. Use a null target if none was reached. Include links to evidence that is already on the web, such as a build log or a trace, in \`evidence\`.
 
 Add the video and screenshots the runner saved to \`media\`, as an array of absolute file paths, whether the run passed or failed. Find them in the runner's output, which usually prints where it saved them, or in its configured output folders, and take only the files this run made. When the person ran the command and pasted its output, take the paths from what they pasted and resolve relative ones against the folder they ran it in. Images (PNG, JPEG, WebP, GIF) and videos (MP4, WebM) can be shown. Hey Hey keeps its own copy with this run on this computer and nothing is uploaded, so submit the files where they are: don't copy, convert or upload them, and never write a local path in \`evidence\`, a check's detail or \`failureReason\`. Leave \`media\` out when the runner saved none; don't change the project's runner configuration to record some.
 
-Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, except after a pass or a fail of a setup chosen on the card, where \`record_test_setup\` comes after it as described above and is your last action. Supply payload fields target, failureReason, evidence and script, media when the runner saved any, setupNeeded or blocked only as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If a final result was already captured, resubmit it to finish report persistence.
+Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, except after a pass or a fail of a setup chosen on the card, where \`record_test_setup\` comes after it as described above and is your last action. Supply payload fields target, failureReason, evidence and script, media when the runner saved any, setupNeeded or blocked only as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If saving fails, call create_report again: it finishes that same result, even in a later turn. Resubmit only for that.
+
+### Running the Test again
+
+You can run this Test as many times as needed in this session, and each completed run saves its own result. The Test shows the newest one, and earlier ones stay in its history. No single result is final, so never tell the person that a later pass or failure can't be saved.
+
+1. Submit each completed run with create_report, including a failure, before you run again.
+2. Call \`start_test_run\`. It returns the Test as it is now, which replaces the captured Test below. If the Test is behind, it starts nothing and says what to do.
+3. Run the whole Test, not only the part that failed, and record every check from that run. Then submit it.
+
+When the person asks you to fix this Test's script, change it, commit it as described under Script with the version and wording trailers the script already had, and then run again. Never weaken the script to get a pass: it must still perform every written step and check the whole expected outcome. If the application is what fails, leave its code alone and report the failure.
 
 Captured Test, run guidance and admitted repositories:
 ${JSON.stringify({ ...progress, repositories }, null, 2)}${reply ?? ''}`;

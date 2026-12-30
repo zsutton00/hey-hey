@@ -135,6 +135,7 @@ import {
   type TestSetupRunReport,
 } from '../agents/test-setup/test-setup';
 import { ToolQuestion } from './tool-question';
+import { TestRuns } from '../agents/test-runner/test-runs';
 import { TestScripts } from '../agents/test-runner/run-test-script-tool';
 import { TurnPlatformMcpProxy } from '../agents/platform-mcp-proxy/turn-proxy';
 import type { McpSessionContext } from '../agents/mcp-server-config';
@@ -968,6 +969,8 @@ export class Run {
   readonly requirementTests: RequirementTests;
   readonly toolQuestion: ToolQuestion;
   readonly testScripts: TestScripts;
+  /** Starts and records the runs of this session's Test. */
+  readonly testRuns: TestRuns;
   private readonly submissionActionPoster: SubmissionActionPoster;
   private readonly broadcaster: RunEventPublisher;
   readonly sessionRoleGuidance: SessionRoleGuidance;
@@ -1066,6 +1069,7 @@ export class Run {
         : {}),
     };
     this.requirementTests = new RequirementTests(this, this.handlerDeps, this.poster);
+    this.testRuns = new TestRuns(this, { ...this.handlerDeps, logger: collaborators.logger });
     this.sessionRoleGuidance = new SessionRoleGuidance(
       { ...this.handlerDeps, logger: collaborators.logger },
       this.runStore,

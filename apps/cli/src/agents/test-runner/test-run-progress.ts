@@ -128,6 +128,12 @@ const keptMedia = z.strictObject({
 }) satisfies z.ZodType<TestReportMedia>;
 
 /**
+ * How far saving a pass or a fail got, so submitting it again finishes that result. SENT means the
+ * Test report was sent but Hey Hey never heard whether it was saved.
+ */
+const resultSaving = z.enum(['NOT_SENT', 'SENT', 'REPORT_SAVED', 'SAVED']);
+
+/**
  * The saved conclusion. `setupNeeded` is set by the host in a Test monitor when nothing tests the
  * Service, or from the agent's submission. A blocked run has no conclusion, so it is never saved.
  */
@@ -137,6 +143,13 @@ const savedConclusion = testRunConclusion.omit({ blocked: true }).extend({
   setupNeeded: text.optional(),
   /** The Run's own copies of `media`. Absent until they are made, null when there are none. */
   keptMedia: keptMedia.nullable().optional(),
+  /** Absent for Setup needed, and on a pass or a fail from before saving was tracked. */
+  saving: resultSaving.optional(),
+});
+
+const savedTestReport = z.strictObject({
+  id: text,
+  outcome: z.enum(['PASSED', 'FAILED', 'SETUP_NEEDED']),
 });
 
 const checklistEntry = z.strictObject({ id: text, text });
@@ -148,9 +161,71 @@ const progressSchema = z.strictObject({
   conclusion: savedConclusion.nullable(),
   /** The test setup card this run is proving. */
   setupRequestId: text.optional(),
+  /**
+   * The newest Test report this session saved, null when it has saved none. Absent when unknown: the
+   * file is from before it was recorded.
+   */
+  lastTestReport: savedTestReport.nullable().optional(),
+  /** Set once the session started its Test again, so its launch no longer describes this run. */
+  startedAgain: z.literal(true).optional(),
 });
 export type TestRunProgress = z.infer<typeof progressSchema>;
+export type SavedTestReport = z.infer<typeof savedTestReport>;
 export type FinishedTestRun = TestRunProgress & { conclusion: z.infer<typeof savedConclusion> };
+
+/**
+ * Where the current run's pass or fail stands. OPEN: it has none yet, or only Setup needed. UNSAVED:
+ * submitted, but not fully saved. UNTRACKED: from before saving was tracked, so either is possible.
+ */
+export const resultStateOf = ({
+  conclusion,
+}: TestRunProgress): 'OPEN' | 'UNSAVED' | 'SAVED' | 'UNTRACKED' => {
+  if (!conclusion || conclusion.setupNeeded) {
+    return 'OPEN';
+  }
+  if (!conclusion.saving) {
+    return 'UNTRACKED';
+  }
+  return conclusion.saving === 'SAVED' ? 'SAVED' : 'UNSAVED';
+};
+
+const SUBMIT_AGAIN =
+  "This run's result was submitted but isn't fully saved. Call create_report again to finish saving that same result first.";
+const START_AGAIN =
+  "This run's result is already saved and never changes. Call start_test_run to run the Test again.";
+const SUBMIT_OR_START =
+  "This run already has a result. If it isn't saved, call create_report again; otherwise call start_test_run to run the Test again.";
+
+/** Refuses to change a run that already has a pass or a fail, and says what to do instead. */
+function assertOpen(run: TestRunProgress): void {
+  switch (resultStateOf(run)) {
+    case 'OPEN':
+      return;
+    case 'UNSAVED':
+      throw new Error(SUBMIT_AGAIN);
+    case 'SAVED':
+      throw new Error(START_AGAIN);
+    case 'UNTRACKED':
+      throw new Error(SUBMIT_OR_START);
+  }
+}
+
+/** Refuses to drop a result that is still being saved. */
+export function assertCanStartAgain(run: TestRunProgress): void {
+  if (resultStateOf(run) === 'UNSAVED') {
+    throw new Error(SUBMIT_AGAIN);
+  }
+}
+
+/** The next run of the same session: no checks, conclusion or media carry over. */
+const nextRun = (run: TestRunProgress, test: TestSnapshot): TestRunProgress => ({
+  ...run,
+  test,
+  checklist: [],
+  results: [],
+  conclusion: null,
+  startedAgain: true,
+});
 
 export const hasExecuted = ({ outcome }: z.infer<typeof testCheckResult>) => outcome !== 'NOT_RUN';
 
@@ -223,13 +298,35 @@ export class TestRunProgressStore {
       ) {
         throw new Error('A Test run must keep its original Test and guidance.');
       }
-      return existing ?? { version: 1, test, checklist: [], results: [], conclusion: null };
+      return (
+        existing ?? {
+          version: 1,
+          test,
+          checklist: [],
+          results: [],
+          conclusion: null,
+          lastTestReport: null,
+        }
+      );
+    });
+  }
+
+  /** Starts the session's next run with the Test as it is now, dropping any unsubmitted checks. */
+  async startAgain(runId: string, test: TestSnapshot): Promise<TestRunProgress> {
+    return this.update(runId, (current) => {
+      const run = this.requireCaptured(current);
+      assertCanStartAgain(run);
+      if (run.test.testId !== test.testId) {
+        throw new Error('A session runs only its own Test.');
+      }
+      return nextRun(run, test);
     });
   }
 
   async register(runId: string, steps: string[]): Promise<TestRunProgress> {
     return this.update(runId, (current) => {
       const run = reopenSetupNeeded(this.requireCaptured(current));
+      assertOpen(run);
       if (!run.test.steps.trim() || !run.test.expectedOutcome.trim()) {
         throw new Error('The Test must have written steps and an expected outcome.');
       }
@@ -242,7 +339,7 @@ export class TestRunProgressStore {
         ...steps.map((step, index) => ({ id: `step-${index + 1}`, text: step })),
         { id: 'expected-outcome', text: run.test.expectedOutcome.trim() },
       ];
-      if (!run.checklist.length && !run.conclusion) {
+      if (!run.checklist.length) {
         return { ...run, checklist };
       }
       if (
@@ -254,37 +351,44 @@ export class TestRunProgressStore {
       ) {
         return run;
       }
-      throw new Error('This run already has a fixed checklist or a final result.');
+      throw new Error('This run already has a fixed checklist. Reuse its check IDs.');
     });
   }
 
-  async record(runId: string, result: z.infer<typeof testCheckResult>): Promise<TestRunProgress> {
-    return this.update(runId, (current) => {
+  /**
+   * Saves one check's outcome. Recording it again corrects it until the result is submitted;
+   * `previous` is the outcome it had.
+   */
+  async record(
+    runId: string,
+    result: z.infer<typeof testCheckResult>,
+  ): Promise<{ progress: TestRunProgress; previous?: z.infer<typeof testCheckResult> }> {
+    let previous: z.infer<typeof testCheckResult> | undefined;
+    const progress = await this.update(runId, (current) => {
       const run = reopenSetupNeeded(this.requireCaptured(current));
+      assertOpen(run);
       if (!run.checklist.some(({ id }) => id === result.checkId)) {
         throw new Error(
           `Unknown Test check ${result.checkId}. Use the IDs from the registered checklist.`,
         );
       }
-      const previous = run.results.find(({ checkId }) => checkId === result.checkId);
+      previous = run.results.find(({ checkId }) => checkId === result.checkId);
       if (previous?.outcome === result.outcome && previous.detail === result.detail) {
         return run;
-      }
-      // A check that did not run can still run once the person clears what blocked it.
-      if ((previous && hasExecuted(previous)) || run.conclusion) {
-        throw new Error(`The result for ${result.checkId} is already fixed for this run.`);
       }
       const others = run.results.filter(({ checkId }) => checkId !== result.checkId);
       return { ...run, results: [...others, result] };
     });
+    return { progress, ...(previous ? { previous } : {}) };
   }
 
+  /** Fixes the run's result. A pass or a fail that is already fixed stays as it was submitted. */
   async finish(
     runId: string,
     conclusion: z.infer<typeof testRunConclusion>,
   ): Promise<FinishedTestRun> {
     const { setupNeeded, blocked: _blocked, ...rest } = conclusion;
-    const saved = setupNeeded ? { ...rest, setupNeeded } : rest;
+    const saved = setupNeeded ? { ...rest, setupNeeded } : { ...rest, saving: 'NOT_SENT' as const };
     const run = await this.update(runId, (current) => {
       const captured = this.requireCaptured(current);
       if (captured.conclusion && !(setupNeeded && captured.conclusion.setupNeeded)) {
@@ -311,9 +415,48 @@ export class TestRunProgressStore {
     });
   }
 
+  /** Records that the result's Test report is about to be sent. */
+  async markSent(runId: string): Promise<void> {
+    await this.markSaving(runId, 'SENT');
+  }
+
+  /** Records that the result and the monitor's verdict are both saved, which ends the run. */
+  async markSaved(runId: string): Promise<void> {
+    await this.markSaving(runId, 'SAVED');
+  }
+
+  /** Remembers the session's newest Test report, and that the current pass or fail is in it. */
+  async saveTestReport(runId: string, report: SavedTestReport): Promise<void> {
+    await this.update(runId, (current) => {
+      const run = { ...this.requireCaptured(current), lastTestReport: report };
+      return report.outcome === 'SETUP_NEEDED' || !run.conclusion
+        ? run
+        : { ...run, conclusion: { ...run.conclusion, saving: 'REPORT_SAVED' } };
+    });
+  }
+
+  /** Takes back a result Hey Hey rejected, keeping its checks, so a corrected one can be submitted. */
+  async withdrawResult(runId: string): Promise<void> {
+    await this.update(runId, (current) => ({
+      ...this.requireCaptured(current),
+      conclusion: null,
+    }));
+  }
+
+  private async markSaving(runId: string, saving: z.infer<typeof resultSaving>): Promise<void> {
+    await this.update(runId, (current) => {
+      const run = this.requireCaptured(current);
+      if (!run.conclusion) {
+        throw new Error('This run has no result to save.');
+      }
+      return { ...run, conclusion: { ...run.conclusion, saving } };
+    });
+  }
+
   /**
    * Checks that a run may be reported as blocked and leaves it without a conclusion, so a real
-   * result can follow once the person has taken their step.
+   * result can follow once the person has taken their step. A saved pass or fail is left as it is:
+   * what is blocked is running the Test again.
    */
   async block(
     runId: string,
@@ -326,10 +469,11 @@ export class TestRunProgressStore {
           'Submit either blocked or setupNeeded, not both: setupNeeded only when the testing Service or its test runner is missing.',
         );
       }
-      assertNothingRan(captured, 'blocked', failureReason);
-      if (captured.conclusion && !captured.conclusion.setupNeeded) {
-        throw new Error('This run already has a final result.');
+      assertCanStartAgain(captured);
+      if (resultStateOf(captured) !== 'OPEN') {
+        return captured;
       }
+      assertNothingRan(captured, 'blocked', failureReason);
       return reopenSetupNeeded(captured);
     });
   }
@@ -351,12 +495,19 @@ export class TestRunProgressStore {
     });
   }
 
+  /**
+   * Links the setup card this run is proving. A card shown after a saved result belongs to the next
+   * run, so the saved result is not submitted for it.
+   */
   async linkSetup(runId: string, setupRequestId: string): Promise<TestRunProgress> {
     return this.update(runId, (current) => {
       const captured = this.requireCaptured(current);
-      return captured.setupRequestId === setupRequestId
-        ? captured
-        : { ...captured, setupRequestId };
+      if (captured.setupRequestId === setupRequestId) {
+        return captured;
+      }
+      const hasSavedResult = ['SAVED', 'UNTRACKED'].includes(resultStateOf(captured));
+      const run = hasSavedResult ? nextRun(captured, captured.test) : captured;
+      return { ...run, setupRequestId };
     });
   }
 
@@ -401,3 +552,5 @@ export class TestRunProgressStore {
     }
   }
 }
+
+export const testRunProgress = new TestRunProgressStore();

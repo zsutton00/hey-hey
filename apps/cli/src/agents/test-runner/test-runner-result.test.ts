@@ -9,7 +9,10 @@ import { sessionPromptDeclarationsOf } from '../prompts/platform-prompt-context'
 import { resolveMcpToolNames } from '../mcp-server-config';
 import { readPreparedTest, testRunnerHandler } from './test-runner.handler';
 import { CreateReportTool } from '../submission-tools/create-report-tool';
+import { CreateReportProxy } from '../submission-tools/create-report-proxy';
 import { makeCreateReportProxy } from '../submission-tools/create-report-proxy.test-support';
+import { ReportEmissionEvents } from '../submission-tools/report-emission-events';
+import { SubmissionToolAuth } from '../submission-tools/submission-tool-auth';
 import { AxiosHeaders } from 'axios';
 import { createTestOAuthClient } from '../../auth/oauth-client.test-support';
 import { MessagePoster } from '../../run/message-poster';
@@ -576,6 +579,119 @@ it.each([
 
 const billingId = '32a9849a-9cfd-4a91-a0e4-9dfb6910dea1';
 
+const wordingFingerprintOf = ({ steps, expectedOutcome }: typeof test) =>
+  'sha256:' +
+  createHash('sha256')
+    .update(JSON.stringify([steps, expectedOutcome]))
+    .digest('hex');
+
+interface SavedReport {
+  id: string;
+  reportType: string;
+  createdAt: string;
+  payload: Record<string, unknown>;
+}
+
+/** The platform a Test run talks to: serves the Test and stores the reports it accepts. */
+class FakePlatform {
+  test = test;
+  freshness: Record<string, unknown> = { changedItems: [], scriptState: 'NONE' };
+  readonly saved: SavedReport[] = [];
+  /** How the next save of a report type goes wrong. */
+  readonly failures: { reportType: string; how: 'NOT_SAVED' | 'REPLY_LOST' | 'INVALID' }[] = [];
+
+  testReports() {
+    return this.saved.filter(({ reportType }) => reportType === 'TEST_REPORT');
+  }
+
+  verdicts() {
+    return this.saved.filter(({ reportType }) => reportType === 'MONITOR_NODE_RESULT');
+  }
+
+  readonly fetch: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname.endsWith('/reports')) {
+      return init?.method === 'POST'
+        ? this.save(JSON.parse(String(init.body)))
+        : this.list(url.searchParams);
+    }
+    if (url.pathname.endsWith('/test-run-freshness')) {
+      return Response.json({
+        data: {
+          // Each report names the script that ran, which changes the comparison.
+          revision: `after-${this.testReports().length}`,
+          wordingFingerprint: wordingFingerprintOf(this.test),
+          ...this.freshness,
+        },
+      });
+    }
+    if (url.pathname.endsWith(`/work-items/${test.testId}`)) {
+      return Response.json({
+        data: {
+          id: test.testId,
+          name: this.test.name,
+          projectId: /projects\/([^/]+)/u.exec(url.pathname)![1],
+          updatedAt: this.test.testVersion,
+          isTestSuite: false,
+          sections: [
+            { key: 'steps', materializedMarkdown: this.test.steps },
+            { key: 'expectedOutcome', materializedMarkdown: this.test.expectedOutcome },
+          ],
+        },
+      });
+    }
+    return Response.json({ message: 'Not found' }, { status: 404 });
+  };
+
+  private save(body: { reportType: string; payload: Record<string, unknown> }): Response {
+    const failure =
+      this.failures[0]?.reportType === body.reportType ? this.failures.shift()?.how : undefined;
+    if (failure === 'INVALID') {
+      return Response.json(
+        {
+          success: false,
+          message: 'The report is invalid.',
+          statusCode: 400,
+          timestamp: test.testVersion,
+          code: 'REPORT_PAYLOAD_INVALID',
+          data: {
+            reportType: body.reportType,
+            schemaVersion: 1,
+            issues: [{ path: '/payload/target', keyword: 'maxLength', message: 'is too long' }],
+          },
+        },
+        { status: 400 },
+      );
+    }
+    if (failure === 'NOT_SAVED') {
+      return Response.json({ message: 'Unavailable' }, { status: 503 });
+    }
+
+    const report = {
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+      reportType: body.reportType,
+      payload: body.payload,
+    };
+    this.saved.push(report);
+    if (failure === 'REPLY_LOST') {
+      throw new TypeError('fetch failed');
+    }
+    return Response.json({ data: report }, { status: 201 });
+  }
+
+  private list(query: URLSearchParams): Response {
+    const matching = this.saved.filter(({ reportType }) => reportType === query.get('reportType'));
+    return Response.json({ data: matching.reverse().slice(0, Number(query.get('limit'))) });
+  }
+}
+
+const organizationToken = [
+  'header',
+  Buffer.from(JSON.stringify({ organizationId: 'organization' })).toString('base64url'),
+  'signature',
+].join('.');
+
 /** A prepared Test run that has recorded nothing yet. */
 async function startTestRun({
   monitored = false,
@@ -585,6 +701,13 @@ async function startTestRun({
   const refusals: string[] = [];
   storage = await mkdtemp(join(tmpdir(), 'heyhey-test-setup-needed-'));
   vi.stubEnv('HEYHEY_SESSION_DIR', storage);
+  const platform = new FakePlatform();
+  const config = {
+    apiBaseUrl: 'https://platform.example.test',
+    fetchImpl: platform.fetch,
+    auth: { getAccessToken: async () => 'token' },
+    logger: NOOP_LOGGER,
+  } as unknown as PromptTypeHandlerDeps;
   const updateMessage = vi
     .fn<MessagePosterApiClient['updateMessage']>()
     .mockResolvedValue(undefined);
@@ -614,6 +737,7 @@ async function startTestRun({
     },
     {
       poster,
+      handlerDeps: config,
       requirementTestSetup: {
         questions: new PendingQuestionStore(() => storage!),
         platform: new PlatformMcpForwarder({
@@ -673,39 +797,7 @@ async function startTestRun({
   );
   run.session.promptType = 'test_runner';
 
-  const wordingFingerprint =
-    'sha256:' +
-    createHash('sha256')
-      .update(JSON.stringify([test.steps, test.expectedOutcome]))
-      .digest('hex');
-  const platformApi = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      Response.json({
-        data: {
-          id: test.testId,
-          name: test.name,
-          projectId: run.session.contextMetadata.projectId,
-          updatedAt: test.testVersion,
-          isTestSuite: false,
-          sections: [
-            { key: 'steps', materializedMarkdown: test.steps },
-            { key: 'expectedOutcome', materializedMarkdown: test.expectedOutcome },
-          ],
-        },
-      }),
-    )
-    .mockResolvedValueOnce(
-      Response.json({
-        data: { revision: 'current', wordingFingerprint, changedItems: [], scriptState: 'NONE' },
-      }),
-    );
-  const config = {
-    apiBaseUrl: 'https://platform.example.test',
-    fetchImpl: platformApi,
-    auth: { getAccessToken: async () => 'token' },
-    logger: NOOP_LOGGER,
-  } as unknown as PromptTypeHandlerDeps;
+  const wordingFingerprint = wordingFingerprintOf(test);
   const prepared = await testRunnerHandler.prepare(
     run.session,
     { promptType: 'test_runner', testRun: { targetItemId: test.testId } },
@@ -739,16 +831,26 @@ async function startTestRun({
     };
     return data.uiElements[0]!.payload;
   };
-  const proxy = makeCreateReportProxy();
-  vi.mocked(proxy.create).mockImplementation(async () => ({ content: [], reportId: 'report' }));
-  const reportTool = new CreateReportTool(
-    proxy,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    new TestRunMedia({ loadCurrentMachineId: async () => 'machine-1' }),
-  );
+  const proxy = new CreateReportProxy({
+    auth: new SubmissionToolAuth(
+      createTestOAuthClient({ success: true, data: organizationToken }),
+      'Sign in again.',
+    ),
+    apiBaseUrl: config.apiBaseUrl,
+    fetchImpl: platform.fetch,
+    reportEmissionEvents: new ReportEmissionEvents(),
+  });
+  const create = vi.spyOn(proxy, 'create');
+  const createReportTool = () =>
+    new CreateReportTool(
+      proxy,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new TestRunMedia({ loadCurrentMachineId: async () => 'machine-1' }),
+    );
+  let reportTool = createReportTool();
   let turns = 0;
   const nextTurn = () => startTurn(`turn-${++turns}`, prepared.payload, '');
   const submit = (payload: Record<string, unknown>) =>
@@ -793,7 +895,21 @@ async function startTestRun({
       runId: run.runId,
       args: { steps: [...actionTexts] },
     });
-  const reports = () => vi.mocked(proxy.create).mock.calls.map(([input]) => input.args);
+  const reports = () => create.mock.calls.map(([input]) => input.args);
+  const call = async (name: string, args: Record<string, unknown>) =>
+    JSON.stringify(await tool(name).execute({ run, runId: run.runId, args }));
+  const record = (checkId: string, outcome: 'PASSED' | 'FAILED', detail = `Observed ${checkId}.`) =>
+    call('record_test_check', { checkId, outcome, detail });
+  /** Records every check of a whole run. */
+  const runWholeTest = async (outcome: 'PASSED' | 'FAILED') => {
+    await runChecks('PASSED');
+    await record('expected-outcome', outcome);
+  };
+  /** A new Turn after the CLI restarted: only what was written to disk is left. */
+  const restart = () => {
+    reportTool = createReportTool();
+    nextTurn();
+  };
 
   return {
     run,
@@ -819,6 +935,15 @@ async function startTestRun({
     nextTurn,
     reports,
     config,
+    platform,
+    record,
+    runWholeTest,
+    restart,
+    startAgain: async (args: Record<string, unknown> = {}) => {
+      const { content } = await tool('start_test_run').execute({ run, runId: run.runId, args });
+      const [told] = content;
+      return JSON.parse(told?.type === 'text' ? String(told['text']) : '{}');
+    },
   };
 }
 
@@ -1091,6 +1216,17 @@ it('lets the agent record what tests a Service only after a Test has passed or f
   });
   // Every change arrived as a new message; none was edited in place.
   expect(cli.updateMessage).not.toHaveBeenCalled();
+
+  // The setup is recorded, so running the Test again needs no proof of it.
+  const recordedCard = cli.cardNow();
+  await cli.startAgain();
+  await cli.runWholeTest('PASSED');
+  await cli.submit({ ...ran, script: cli.script });
+  expect(cli.platform.testReports().map(({ payload }) => payload['outcome'])).toEqual([
+    'FAILED',
+    'PASSED',
+  ]);
+  expect(cli.cardNow()).toEqual(recordedCard);
   cli.run.activeTurn?.abort();
 });
 
@@ -1410,21 +1546,316 @@ describe('a run that saved a video and screenshots', () => {
     expect(told).toContain('trace.zip');
   });
 
-  it('reuses the copies when the same result is submitted again', async () => {
+  it('saves nothing more when a saved result is submitted again', async () => {
     const cli = await startTestRun();
     const { folder, paths } = await saveOutput({ 'video.webm': webm });
     await cli.runChecks('PASSED');
     const submission = { ...ran, script: cli.script, media: paths };
     await cli.submit(submission);
+    const saved = structuredClone(cli.platform.saved);
     await rm(folder, { recursive: true });
     cli.nextTurn();
+
+    const told = JSON.stringify(await cli.submit(submission));
+    expect(told).toContain(`@[report:${saved[0]!.id}|`);
+    expect(told).toContain('start_test_run');
+    expect(cli.platform.saved).toEqual(saved);
+  });
+
+  it('reuses the copies when a result that failed to save is submitted again', async () => {
+    const cli = await startTestRun();
+    const { folder, paths } = await saveOutput({ 'video.webm': webm });
+    await cli.runChecks('PASSED');
+    const submission = { ...ran, script: cli.script, media: paths };
+    cli.platform.failures.push({ reportType: 'TEST_REPORT', how: 'NOT_SAVED' });
+    await expect(cli.submit(submission)).rejects.toThrow('503');
+    await rm(folder, { recursive: true });
+    cli.restart();
     await cli.submit(submission);
 
-    const [first, second] = cli
-      .reports()
-      .filter(({ reportType }) => reportType === 'TEST_REPORT')
-      .map(({ payload }) => (payload as TestReportPayload).media);
-    expect(first!.files[0]!.mediaId).not.toBeNull();
-    expect(second).toEqual(first);
+    const [failed, saved] = cli.reports().map(({ payload }) => payload as TestReportPayload);
+    expect(failed!.media!.files[0]!.mediaId).not.toBeNull();
+    expect(saved!.media).toEqual(failed!.media);
   });
+
+  it('keeps showing an earlier run’s media after later runs', async () => {
+    const cli = await startTestRun();
+    const keptIn = async ({ payload }: SavedReport) => {
+      const { runId, files } = (payload as unknown as TestReportPayload).media!;
+      return readFile((await new RunAttachmentStore().findById(runId, files[0]!.mediaId!))!);
+    };
+    const first = await saveOutput({ 'video.webm': webm });
+    await cli.runWholeTest('FAILED');
+    await cli.submit({ ...ran, script: cli.script, media: first.paths });
+    await cli.startAgain();
+    const second = await saveOutput({ 'video.webm': Buffer.concat([webm, Buffer.from(' two')]) });
+    await cli.runWholeTest('PASSED');
+    await cli.submit({ ...ran, script: cli.script, media: second.paths });
+
+    const [failed, passed] = cli.platform.testReports();
+    expect(await keptIn(failed!)).toEqual(webm);
+    expect(String(await keptIn(passed!))).toContain('two');
+  });
+});
+
+describe('running the Test again in the same session', () => {
+  it.each([
+    { first: 'FAILED', second: 'PASSED', later: false },
+    { first: 'FAILED', second: 'PASSED', later: true },
+    { first: 'PASSED', second: 'FAILED', later: false },
+    { first: 'PASSED', second: 'FAILED', later: true },
+  ] as const)(
+    'saves a $second result after a $first one as its own report (in a later Turn: $later)',
+    async ({ first, second, later }) => {
+      const cli = await startTestRun();
+      await cli.runWholeTest(first);
+      await cli.submit({ ...ran, script: cli.script });
+      const firstReport = structuredClone(cli.platform.testReports()[0]!);
+      expect(firstReport.payload['outcome']).toBe(first);
+
+      if (later) {
+        cli.restart();
+      }
+      await expect(cli.record('expected-outcome', second)).rejects.toThrow('start_test_run');
+      expect(await cli.startAgain()).toMatchObject({ started: true });
+      await cli.runWholeTest(second);
+      await cli.submit({ ...ran, script: cli.script });
+
+      const reports = cli.platform.testReports();
+      expect(reports).toHaveLength(2);
+      expect(reports[0]).toEqual(firstReport);
+      expect(reports[1]!.payload['outcome']).toBe(second);
+      expect(cli.platform.verdicts().map(({ payload }) => payload['outcome'])).toEqual(
+        [first, second].map((outcome) => (outcome === 'PASSED' ? 'ACCEPTED' : 'FAILED')),
+      );
+      cli.run.activeTurn?.abort();
+    },
+  );
+
+  it('starts with no checks, so a part that was not run again cannot count as passed', async () => {
+    const cli = await startTestRun();
+    await cli.runWholeTest('FAILED');
+    await cli.submit({ ...ran, script: cli.script });
+
+    await cli.startAgain();
+    await cli.registerChecklist();
+    await cli.record('expected-outcome', 'PASSED');
+    await cli.submit({ ...ran, script: cli.script });
+
+    expect(cli.platform.testReports()[1]!.payload).toMatchObject({
+      outcome: 'FAILED',
+      steps: [{ outcome: 'NOT_RUN' }, { outcome: 'NOT_RUN' }, { outcome: 'PASSED' }],
+    });
+    cli.run.activeTurn?.abort();
+  });
+
+  it('lets a wrongly recorded check be corrected until the result is submitted', async () => {
+    const cli = await startTestRun();
+    await cli.runWholeTest('FAILED');
+    await cli.record('expected-outcome', 'PASSED', 'The order number was below the fold.');
+    await cli.submit({ ...ran, script: cli.script });
+
+    const { outcome, steps } = cli.platform.testReports()[0]!
+      .payload as unknown as TestReportPayload;
+    expect(outcome).toBe('PASSED');
+    expect(steps.at(-1)!.detail).toBe('The order number was below the fold.');
+    cli.run.activeTurn?.abort();
+  });
+
+  it('runs the Test as it is now when it was edited between runs', async () => {
+    const cli = await startTestRun();
+    await cli.runWholeTest('FAILED');
+    await cli.submit({ ...ran, script: cli.script });
+    const edited = {
+      ...test,
+      testVersion: '2026-11-25T09:00:00.000Z',
+      steps: 'Open the cart.',
+      expectedOutcome: 'The cart shows one item.',
+    };
+    cli.platform.test = edited;
+
+    expect(await cli.startAgain()).toMatchObject({
+      started: true,
+      testVersion: edited.testVersion,
+      test: { steps: edited.steps },
+    });
+    await cli.tool('register_test_checklist').execute({
+      run: cli.run,
+      runId: cli.run.runId,
+      args: { steps: [edited.steps] },
+    });
+    await cli.record('step-1', 'PASSED');
+    await cli.record('expected-outcome', 'PASSED');
+    await cli.submit({
+      ...ran,
+      script: {
+        ...cli.script,
+        testVersion: edited.testVersion,
+        wordingFingerprint: wordingFingerprintOf(edited),
+      },
+    });
+
+    const [before, after] = cli.platform.testReports();
+    expect(before!.payload['testVersion']).toBe(test.testVersion);
+    expect(after!.payload).toMatchObject({ testVersion: edited.testVersion, outcome: 'PASSED' });
+    cli.run.activeTurn?.abort();
+  });
+
+  it('starts nothing for a Test that is behind until someone chooses, then keeps that choice', async () => {
+    const cli = await startTestRun();
+    await cli.runWholeTest('FAILED');
+    await cli.submit({ ...ran, script: cli.script });
+    const receipt = { item: test.requirements[0], label: 'Receipt requirement' };
+    cli.platform.freshness = { changedItems: [receipt], scriptState: 'CURRENT' };
+
+    const refused = await cli.startAgain();
+    expect(refused).toMatchObject({ started: false, changed: ['Receipt requirement'] });
+    await expect(cli.record('step-1', 'PASSED')).rejects.toThrow('start_test_run');
+
+    const { revision } = refused;
+    expect(await cli.startAgain({ choice: 'RUN_ANYWAY', revision })).toMatchObject({
+      started: true,
+    });
+    await cli.runWholeTest('PASSED');
+    await cli.submit({ ...ran, script: cli.script });
+    expect(cli.platform.testReports()[1]!.payload['ranAnyway']).toBe(true);
+
+    // Saving a report changes the revision, but nothing more is behind.
+    expect(await cli.startAgain()).toMatchObject({ started: true });
+    await cli.submit({ ...noRun, blocked: blocker });
+    cli.platform.freshness = {
+      changedItems: [
+        receipt,
+        { item: { itemId: billingId, part: 'CONTENT' }, label: 'Cart mockup' },
+      ],
+      scriptState: 'CURRENT',
+    };
+    expect(await cli.startAgain()).toMatchObject({ started: false });
+    cli.run.activeTurn?.abort();
+  });
+
+  it.each([{ monitored: false }, { monitored: true }])(
+    'keeps the saved result when a rerun is blocked (in a Test monitor: $monitored)',
+    async ({ monitored }) => {
+      const cli = await startTestRun({ monitored });
+      await cli.runWholeTest('PASSED');
+      await cli.submit({ ...ran, script: cli.script });
+      const saved = structuredClone(cli.platform.saved);
+
+      await cli.startAgain();
+      await cli.submit({ ...noRun, blocked: blocker });
+      expect(cli.platform.saved).toEqual(saved);
+
+      cli.nextTurn();
+      await cli.runWholeTest('FAILED');
+      await cli.submit({ ...ran, script: cli.script });
+      expect(cli.platform.testReports()).toHaveLength(2);
+      cli.run.activeTurn?.abort();
+    },
+  );
+});
+
+describe('a result that did not save the first time', () => {
+  it.each([
+    { reportType: 'TEST_REPORT', how: 'NOT_SAVED', restarted: false },
+    { reportType: 'TEST_REPORT', how: 'NOT_SAVED', restarted: true },
+    { reportType: 'TEST_REPORT', how: 'REPLY_LOST', restarted: false },
+    { reportType: 'TEST_REPORT', how: 'REPLY_LOST', restarted: true },
+    { reportType: 'MONITOR_NODE_RESULT', how: 'NOT_SAVED', restarted: false },
+    { reportType: 'MONITOR_NODE_RESULT', how: 'NOT_SAVED', restarted: true },
+  ] as const)(
+    'ends with one report when $reportType was $how (after a restart: $restarted)',
+    async ({ reportType, how, restarted }) => {
+      const cli = await startTestRun();
+      // An earlier report with the same outcome must not be mistaken for the one being saved.
+      await cli.runWholeTest('PASSED');
+      await cli.submit({ ...ran, script: cli.script });
+      await cli.startAgain();
+      await cli.runWholeTest('PASSED');
+      cli.platform.failures.push({ reportType, how });
+      await expect(cli.submit({ ...ran, script: cli.script })).rejects.toThrow();
+
+      if (restarted) {
+        cli.restart();
+      }
+      await expect(cli.startAgain()).rejects.toThrow('create_report again');
+      await expect(cli.record('step-1', 'FAILED')).rejects.toThrow('create_report again');
+      await cli.submit({ ...ran, script: cli.script });
+
+      expect(cli.platform.testReports()).toHaveLength(2);
+      expect(cli.platform.verdicts()).toHaveLength(2);
+      expect(await cli.startAgain()).toMatchObject({ started: true });
+      cli.run.activeTurn?.abort();
+    },
+  );
+
+  it('keeps the checks when the platform rejects the report, so a corrected one can be sent', async () => {
+    const cli = await startTestRun();
+    await cli.runWholeTest('PASSED');
+    cli.platform.failures.push({ reportType: 'TEST_REPORT', how: 'INVALID' });
+    await expect(cli.submit({ ...ran, script: cli.script })).rejects.toThrow();
+    await cli.submit({ ...ran, target: 'staging', script: cli.script });
+
+    expect(cli.platform.testReports()).toMatchObject([
+      { payload: { outcome: 'PASSED', target: 'staging' } },
+    ]);
+    cli.run.activeTurn?.abort();
+  });
+
+  it('saves one report when the same result is submitted twice at once', async () => {
+    const cli = await startTestRun();
+    await cli.runWholeTest('PASSED');
+    const submission = { ...ran, script: cli.script };
+    await Promise.all([cli.submit(submission), cli.submit(submission)]);
+
+    expect(cli.platform.saved).toHaveLength(2);
+    cli.run.activeTurn?.abort();
+  });
+});
+
+describe('a session from before results were tracked', () => {
+  /** Rewrites the progress file as the previous version left it. */
+  const asSavedBefore = async () => {
+    const folder = join(storage!, 'test-run-progress');
+    const [file] = await readdir(folder);
+    const path = join(folder, file!);
+    const { lastTestReport: _report, ...progress } = JSON.parse(await readFile(path, 'utf8'));
+    delete progress.conclusion?.saving;
+    await writeFile(path, JSON.stringify(progress));
+  };
+
+  it('continues a run that had no result yet', async () => {
+    const cli = await startTestRun();
+    await cli.runChecks('PASSED');
+    await asSavedBefore();
+    cli.restart();
+
+    await cli.record('expected-outcome', 'PASSED');
+    await cli.submit({ ...ran, script: cli.script });
+    expect(cli.platform.testReports()).toMatchObject([{ payload: { outcome: 'PASSED' } }]);
+    cli.run.activeTurn?.abort();
+  });
+
+  it.each([{ next: 'submit' }, { next: 'start' }] as const)(
+    'can $next again after a result it cannot tell was saved',
+    async ({ next }) => {
+      const cli = await startTestRun();
+      await cli.runWholeTest('FAILED');
+      cli.platform.failures.push({ reportType: 'TEST_REPORT', how: 'NOT_SAVED' });
+      await expect(cli.submit({ ...ran, script: cli.script })).rejects.toThrow();
+      await asSavedBefore();
+      cli.restart();
+
+      await expect(cli.record('step-1', 'PASSED')).rejects.toThrow('start_test_run');
+      if (next === 'start') {
+        expect(await cli.startAgain()).toMatchObject({ started: true });
+        await cli.runWholeTest('PASSED');
+      }
+      await cli.submit({ ...ran, script: cli.script });
+      expect(cli.platform.testReports()).toMatchObject([
+        { payload: { outcome: next === 'start' ? 'PASSED' : 'FAILED' } },
+      ]);
+      cli.run.activeTurn?.abort();
+    },
+  );
 });

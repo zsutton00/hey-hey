@@ -67,7 +67,7 @@ export type TaskMonitorAcceptanceResult =
  * or not run, with a reason. None of the latter is done.
  */
 export type TaskMonitorDirectVerdict =
-  | { readonly accept: true }
+  | { readonly accept: true; readonly reportId: string }
   | {
       readonly accept: false;
       readonly outcome: 'FAILED' | 'SETUP_NEEDED' | 'NOT_RUN';
@@ -315,7 +315,7 @@ export class TaskMonitorKind {
     const result = await this.dependencies.results.read(scope);
     switch (result.outcome) {
       case 'ACCEPTED':
-        return { accept: true };
+        return { accept: true, reportId: result.reportId };
       case 'SETUP_NEEDED':
         return { accept: false, outcome: 'SETUP_NEEDED', reason: result.reason };
       case 'NOT_RUN':
@@ -385,10 +385,7 @@ export class TaskMonitorKind {
     scope: TaskMonitorNodeScope,
     agentSessionId: string,
   ): Promise<TaskMonitorOperationEvidence | undefined> {
-    const monitorId = this.dependencies.monitorId;
-    if (!monitorId) {
-      throw new Error('Coordinator result read has no monitor owner.');
-    }
+    const monitorId = this.ownerMonitorId();
     const monitor = await this.dependencies.runtime.readMonitor({ ...scope, monitorId });
     const entry = monitor.definition.executionPlan.find((node) => node.taskId === scope.nodeId);
     if (
@@ -424,6 +421,37 @@ export class TaskMonitorKind {
           ? null
           : { agentSessionId: scope.agentSessionId, turnId, reportId: result.reportId },
     });
+  }
+
+  /**
+   * Saves which result a directly accepted node was accepted on, before the monitor moves on. The
+   * monitor records its batch, so a different result the session saves later must not change it.
+   */
+  public async retainAcceptedResult(
+    scope: TaskMonitorNodeScope & { readonly agentSessionId: string },
+    turnId: string,
+    reportId: string,
+  ): Promise<void> {
+    const { agentSessionId } = scope;
+    await this.dependencies.runtime.persistOperationEvidence({
+      ...scope,
+      monitorId: this.ownerMonitorId(),
+      evidence: { agentSessionId, turnId, reportId },
+    });
+    this.dependencies.logger.info('task_monitor.kind.accepted_result.retained', {
+      nodeId: scope.nodeId,
+      agentSessionId,
+      turnId,
+      reportId,
+    });
+  }
+
+  private ownerMonitorId(): string {
+    const { monitorId } = this.dependencies;
+    if (!monitorId) {
+      throw new Error('Node result evidence has no monitor owner.');
+    }
+    return monitorId;
   }
 
   /** Called only after coordinator/Review admission; pending child evidence alone never counts. */
@@ -488,7 +516,20 @@ export class TaskMonitorKind {
       return verdict.accept;
     }
     const verdict = await this.judgeSettled({ ...scope, agentSessionId });
-    return verdict.accept;
+    if (verdict.accept) {
+      return true;
+    }
+    // The session's newest result is no longer the one this node may have been accepted on.
+    const accepted = await this.operationEvidence(scope, agentSessionId);
+    if (accepted) {
+      this.dependencies.logger.info('task_monitor.kind.accepted_result.kept', {
+        nodeId: scope.nodeId,
+        agentSessionId,
+        reportId: accepted.reportId,
+        laterOutcome: verdict.outcome,
+      });
+    }
+    return accepted !== undefined;
   }
 
   private urlFor(auth: PlatformAuth, nodeId: string): string {

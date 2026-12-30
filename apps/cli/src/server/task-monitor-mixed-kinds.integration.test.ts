@@ -156,6 +156,25 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
             ],
       serviceRelations: [{ serviceId: 'service-a' }],
     });
+    // A session may run its Test again as soon as the monitor accepts it: the monitor must go on
+    // from the result it accepted, even with a later failure as the session's newest.
+    const failedLater = new Set<string>();
+    const saveLaterFailures = (id: string, { executionPlan }: TaskMonitorExecutionDefinition) => {
+      if (policy !== 'DIRECT_ACCEPTANCE' || id !== directMonitorId) {
+        return;
+      }
+      for (const { taskId, agentSessionId, operationEvidence } of executionPlan) {
+        if (!operationEvidence || !agentSessionId || failedLater.has(agentSessionId)) {
+          continue;
+        }
+        failedLater.add(agentSessionId);
+        nodeResults.unshift({
+          reportId: crypto.randomUUID(),
+          agentSessionId,
+          payload: nodeResultPayload(taskId, 'FAILED', 'Failed when run again.'),
+        });
+      }
+    };
     const boundaryFetch: typeof fetch = async (input, init) => {
       const url = new URL(
         typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
@@ -173,6 +192,7 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
             const definition: TaskMonitorExecutionDefinition =
               typeof section.content === 'string' ? JSON.parse(section.content) : section.content;
             definitions.set(id, definition);
+            saveLaterFailures(id, definition);
           }
           return Response.json({ data: { status: 'APPLIED', task: item(id) } });
         }
@@ -746,6 +766,9 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
       if (index === 0) {
         expect(starts).toHaveLength(4);
         expect(starts.slice(2)).toEqual(expect.arrayContaining([taskIds[1], directIds[1]]));
+        if (policy === 'DIRECT_ACCEPTANCE') {
+          ({ store, runner, settlement, adapter } = await restore());
+        }
       }
     }
     for (const monitorId of [taskMonitorId, directMonitorId]) {
@@ -761,6 +784,7 @@ it.each(['DIRECT_ACCEPTANCE', 'COORDINATOR_REVIEW', 'REQUIRE_REVIEW'] as const)(
     expect(coordinatorCalls.filter((id) => id === directMonitorId)).toHaveLength(
       supervision === 'DIRECT_ACCEPTANCE' ? 0 : requireReview ? 10 : 8,
     );
+    expect(failedLater.size).toBe(policy === 'DIRECT_ACCEPTANCE' ? 2 : 0);
     if (supervision === 'COORDINATOR_REVIEW') {
       for (const entry of definitions.get(directMonitorId)!.executionPlan) {
         expect(entry.operationEvidence).toMatchObject({

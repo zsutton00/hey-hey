@@ -15,7 +15,14 @@ import type { RunStore } from '../../run-store/run-store';
  */
 
 import { z } from 'zod';
-import type { CreateReportValidationIssue } from '@hey-hey/contracts/api/models';
+import { Configuration, ReportsApi } from '@hey-hey/contracts/api';
+import {
+  ReportRelatedEntityType,
+  ReportSortBy,
+  ReportSortOrder,
+  type CreateReportValidationIssue,
+  type TestReportPayload,
+} from '@hey-hey/contracts/api/models';
 import {
   parsePlatformError,
   parseValidationError,
@@ -226,6 +233,44 @@ export class CreateReportProxy {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.reportEmissionEvents = options.reportEmissionEvents;
     this.logger = options.logger ?? NOOP_LOGGER;
+  }
+
+  /** The newest Test report saved on an Agent Session, or null when it has none. */
+  public async findNewestTestReport(input: {
+    agentSessionId: string;
+    projectId: string;
+  }): Promise<{ reportId: string; createdAt: string; payload: TestReportPayload } | null> {
+    const token = await this.auth.getAccessToken();
+    const organizationId = extractOrganizationIdFromToken(token);
+    if (!organizationId) {
+      throw new CreateReportProxyError(
+        'MISSING_ORGANIZATION_ID',
+        'Reading Test reports could not resolve an organization id from the access token',
+      );
+    }
+
+    const reports = new ReportsApi(
+      new Configuration({
+        accessToken: token,
+        basePath: this.apiBaseUrl,
+        baseOptions: { adapter: 'fetch', env: { fetch: this.fetchImpl } },
+      }),
+    );
+    const response = await reports.listReports({
+      organizationId,
+      projectId: input.projectId,
+      reportType: 'TEST_REPORT',
+      entityType: ReportRelatedEntityType.AgentSession,
+      entityId: input.agentSessionId,
+      sortBy: ReportSortBy.CreatedAt,
+      sortOrder: ReportSortOrder.Desc,
+      limit: 1,
+    });
+    const newest = response.data.data?.[0];
+    if (newest?.payload.reportType !== 'TEST_REPORT') {
+      return null;
+    }
+    return { reportId: newest.id, createdAt: newest.createdAt, payload: newest.payload };
   }
 
   public async create(input: CreateReportProxyInput): Promise<CreateReportProxyResult> {

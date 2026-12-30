@@ -276,6 +276,7 @@ describe('Task Monitor settled-Run evaluation', () => {
     );
     const completeMonitor = vi.fn().mockResolvedValue({ status: 'completed' });
     const haltMonitor = vi.fn().mockResolvedValue(undefined);
+    const persistOperationEvidence = vi.fn().mockResolvedValue(undefined);
     const createOutOfBand = vi.fn().mockResolvedValue('posted-request-message');
     const runTaskMonitor = vi.fn().mockResolvedValue({ runId: 'coordinator-run-1' });
     const wait = vi
@@ -317,7 +318,8 @@ describe('Task Monitor settled-Run evaluation', () => {
           Promise.resolve(
             new TaskMonitorKind(
               {
-                runtime: {} as never,
+                runtime: { persistOperationEvidence } as never,
+                monitorId: effect.taskMonitorId,
                 authContext: createTestPlatformAuthContext(null, 'token'),
                 apiBaseUrl: 'https://api.test',
                 fetchImpl: fetchImpl as never,

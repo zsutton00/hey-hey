@@ -406,6 +406,52 @@ describe('Task Monitor coordination with a configured normalized-result kind', (
     });
   });
 
+  it('keeps an accepted node accepted after its session saves a later failure', async () => {
+    const runtime = makeDirectResultRuntime([]);
+    const recorded = monitor(0, 'ACTIVE', SESSION_A_ID, DIRECT_KIND_KEY);
+    vi.spyOn(runtime, 'readMonitor').mockResolvedValue(recorded);
+    const plan = withSessions(SESSION_A_ID, null);
+
+    recorded.definition.executionPlan[0]!.operationEvidence = {
+      agentSessionId: SESSION_A_ID,
+      turnId: crypto.randomUUID(),
+      reportId: crypto.randomUUID(),
+    };
+    await expect(coordinate(runtime, plan)).resolves.toMatchObject({
+      outcome: { type: 'WORK_SELECTED', taskId: TASK_B_ID, cursor: 1 },
+    });
+
+    // Another session's acceptance says nothing about this one.
+    recorded.definition.executionPlan[0]!.operationEvidence.agentSessionId = SESSION_B_ID;
+    await expect(coordinate(runtime, plan)).resolves.toMatchObject({
+      outcome: { type: 'COORDINATION_FAILED' },
+    });
+  });
+
+  it('keeps a failed node failed after its session saves a later pass', async () => {
+    const runtime = makeDirectResultRuntime([SESSION_A_ID]);
+    const persisted = vi
+      .spyOn(runtime, 'persistFailureProgress')
+      .mockResolvedValue(monitor(2, 'ACTIVE', null, DIRECT_KIND_KEY));
+    const reason = 'The confirmation never appeared.';
+    const plan = [
+      {
+        ...executionPlan[0]!,
+        agentSessionId: SESSION_A_ID,
+        outcome: { status: 'FAILED' as const, reason },
+      },
+      { ...executionPlan[1]!, agentSessionId: null },
+    ];
+
+    await expect(coordinate(runtime, plan)).resolves.toMatchObject({
+      outcome: { type: 'WORK_EXHAUSTED' },
+    });
+    const [, outcomes] = persisted.mock.calls[0]!;
+    expect(Object.fromEntries(outcomes)).toEqual({
+      [TASK_B_ID]: { status: 'BLOCKED', reason, failedTaskId: TASK_A_ID },
+    });
+  });
+
   it('blocks the dependents of a node that needs setup and carries on with independent work', async () => {
     const TASK_C_ID = 'c0000000-0000-4000-8000-00000000000c';
     const reason = 'No Service is recorded as testing Web.';
