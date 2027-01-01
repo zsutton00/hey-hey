@@ -106,6 +106,7 @@ export const AgenticAgentSessionPage = ({
     initiativeQuery,
     agentSession,
     taskData,
+    taskQuery,
     conversationTitle,
     hasRequiredRouteParams,
     mode,
@@ -381,6 +382,7 @@ export const AgenticAgentSessionPage = ({
                   projectId={projectId}
                   agentSession={agentSession}
                   taskData={taskData}
+                  isTaskLoading={taskQuery.isLoading}
                   onStatusUpdated={() => agentSessionQuery.refetch()}
                 />
               ) : null}

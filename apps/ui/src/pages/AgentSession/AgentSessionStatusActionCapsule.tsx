@@ -9,7 +9,8 @@ import {
   CapsuleAction,
   CompleteSessionPanel,
 } from "@hey-hey/ui-common/components";
-import { useWorkItems } from "@hey-hey/ui-common/data";
+import { useWorkItems, useWorkItemTypeByKey } from "@hey-hey/ui-common/data";
+import { isBuiltInTestType } from "@hey-hey/ui-common/utils";
 import ReadyIcon from "@mui/icons-material/CheckCircleOutline";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import type { ElementType } from "react";
@@ -21,6 +22,7 @@ interface AgentSessionStatusActionCapsuleProps {
   projectId: string;
   agentSession: AgentSessionDto;
   taskData?: WorkItemResponseDto | null;
+  isTaskLoading: boolean;
   onStatusUpdated?: () => Promise<unknown> | void;
 }
 
@@ -63,6 +65,7 @@ export const AgentSessionStatusActionCapsule: React.FC<
   projectId,
   agentSession,
   taskData,
+  isTaskLoading,
   onStatusUpdated,
 }) => {
   const { startAgentSessions } = useProjectAccess();
@@ -75,6 +78,17 @@ export const AgentSessionStatusActionCapsule: React.FC<
   const isCompleteAction =
     statusAction?.nextStatus === AgentSessionStatus.Completed;
   const hasActiveTask = !!taskData && taskData.status !== WorkStatus.Completed;
+
+  const { workItemTypeSummary, isLoading: isTaskTypeLoading } =
+    useWorkItemTypeByKey(organizationId, projectId, taskData?.type);
+  const isTestSession = isBuiltInTestType(
+    taskData?.type,
+    workItemTypeSummary?.effectiveSource,
+  );
+  // A Test's result says how its run went, so there is nothing to complete.
+  // Wait for the work item so Complete never flashes on a Test session.
+  const hidesCompleteAction =
+    isTaskLoading || isTaskTypeLoading || isTestSession;
 
   const { updateTask } = useWorkItems(
     organizationId,
@@ -183,6 +197,10 @@ export const AgentSessionStatusActionCapsule: React.FC<
   ]);
 
   if (!statusAction || !startAgentSessions) {
+    return null;
+  }
+
+  if (isCompleteAction && hidesCompleteAction) {
     return null;
   }
 
