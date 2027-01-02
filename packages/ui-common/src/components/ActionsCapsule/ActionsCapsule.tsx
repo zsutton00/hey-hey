@@ -39,10 +39,12 @@ import { ScratchpadDropTarget } from "../Scratchpad/ScratchpadDropTarget";
 import { useScratchpadCapsuleAction } from "../Scratchpad/useScratchpadCapsuleAction";
 import { useDndContextSafe } from "../../contexts/DndContext";
 import type { CapsuleActionRegistration } from "./types";
+import {
+  ACTIONS_CAPSULE_BOTTOM_OFFSET,
+  ACTIONS_CAPSULE_TOOLBAR_HEIGHT,
+} from "./actionsCapsuleLayout";
 
 type CapsuleAnchor = "bottom-right" | "bottom-left";
-
-const TOOLBAR_HEIGHT = 82;
 
 const getCapsuleSx = (
   isExpanded: boolean,
@@ -51,7 +53,7 @@ const getCapsuleSx = (
   hasTopContent: boolean,
 ): SxProps<Theme> => ({
   position: "fixed",
-  bottom: 32,
+  bottom: ACTIONS_CAPSULE_BOTTOM_OFFSET,
   ...(anchor === "bottom-right" ? { right: 32 } : { left: 32 }),
   width: isFullSize ? "calc(100vw - 300px)" : isExpanded ? 800 : "auto",
   bgcolor: "background.paper",
@@ -478,7 +480,7 @@ export const ActionsCapsule: React.FC = () => {
               flexShrink: 0,
               overflow: "hidden",
               maxHeight: isFullSize
-                ? `calc(100vh - 150px - ${TOOLBAR_HEIGHT}px)`
+                ? `calc(100vh - 150px - ${ACTIONS_CAPSULE_TOOLBAR_HEIGHT}px)`
                 : undefined,
             }}
             data-testid="capsule-panel"
@@ -538,7 +540,7 @@ export const ActionsCapsule: React.FC = () => {
           alignItems: "center",
           gap: 1.5,
           px: 3,
-          height: TOOLBAR_HEIGHT,
+          height: ACTIONS_CAPSULE_TOOLBAR_HEIGHT,
           flexShrink: 0,
           borderTop: isExpanded ? 1 : 0,
           borderColor: "divider",

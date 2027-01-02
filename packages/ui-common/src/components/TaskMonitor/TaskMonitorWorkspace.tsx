@@ -87,6 +87,7 @@ import {
   TaskMonitorWorktreeBranchSetting,
 } from "./TaskMonitorPreStartSettings";
 import { TaskMonitorReadyToStart } from "./TaskMonitorReadyToStart";
+import { ACTIONS_CAPSULE_CLEARANCE } from "../ActionsCapsule/actionsCapsuleLayout";
 import { TaskMonitorResponsePresentationContext } from "./TaskMonitorResponsePresentationContext";
 import { TaskMonitorReviewModeControl } from "./TaskMonitorReviewModeControl";
 import { TaskMonitorRuntimeGroup } from "./TaskMonitorRuntimeGroup";
@@ -1415,7 +1416,7 @@ export const TaskMonitorWorkspace = ({
           >
             {setup ? settingsContent : null}
             {editableSetup ? (
-              <Box sx={{ px: 2, pb: 2 }}>
+              <Box sx={{ px: 2, pb: `${ACTIONS_CAPSULE_CLEARANCE}px` }}>
                 <TaskMonitorReadyToStart
                   readiness={readiness}
                   words={words}
