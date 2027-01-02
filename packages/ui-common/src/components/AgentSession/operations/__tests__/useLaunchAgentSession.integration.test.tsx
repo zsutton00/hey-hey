@@ -15,6 +15,8 @@ import {
   type AgentSessionConfigV2,
   type MachineDto,
 } from "../../../../api";
+import { dataClient } from "../../../../clients";
+import { agentSessionKeys } from "../../../../data/collections/agentSessions";
 import type { AgentSessionLaunchBinding } from "../launchAgentSession";
 import { useLaunchAgentSession } from "../useLaunchAgentSession";
 import { useLaunchRunOrchestration } from "../../useLaunchRunOrchestration";
@@ -248,10 +250,10 @@ const workflowBinding: AgentSessionLaunchBinding = {
   },
 };
 
+let queryClient = new QueryClient();
+
 const wrapper = ({ children }: PropsWithChildren) => (
-  <QueryClientProvider client={new QueryClient()}>
-    {children}
-  </QueryClientProvider>
+  <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 );
 
 const renderLaunch = (binding: AgentSessionLaunchBinding) =>
@@ -265,6 +267,23 @@ describe("useLaunchAgentSession through real controller authorization", () => {
       failBinding: false,
       startState: "SUCCEEDED",
       nextId: 1,
+    });
+    queryClient = new QueryClient();
+    // The platform's session record, which reads as started once start-run ran.
+    vi.spyOn(dataClient, "request").mockImplementation(async (request) => {
+      const session = platform.state.sessions.get(
+        String(request.url).split("/").pop() ?? "",
+      );
+      return {
+        data: {
+          data: {
+            ...session,
+            status: platform.state.starts.length
+              ? "IN_PROGRESS"
+              : "NOT_STARTED",
+          },
+        },
+      };
     });
     platform.state.sessions.clear();
     platform.state.events.length = 0;
@@ -312,6 +331,12 @@ describe("useLaunchAgentSession through real controller authorization", () => {
         conversationId: "conversation-new",
       },
     });
+    // The session page opens on this cached copy.
+    expect(
+      queryClient.getQueryData(
+        agentSessionKeys.detail("organization-1", "project-1", "session-1"),
+      ),
+    ).toMatchObject({ status: "IN_PROGRESS" });
   });
 
   it("reuses the attached workflow Conversation and still binds before authorizing", async () => {

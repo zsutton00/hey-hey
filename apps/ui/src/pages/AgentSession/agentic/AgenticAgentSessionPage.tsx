@@ -4,7 +4,6 @@ import type { ReasoningEffort } from "@hey-hey/ui-common/agent-sessions-runtime"
 import {
   AgentSessionStatus,
   EntityType,
-  WorkflowName,
   ValidationLaunchContextScopeEnum,
 } from "@hey-hey/contracts/api";
 import {
@@ -169,11 +168,7 @@ export const AgenticAgentSessionPage = ({
       !agentSessionQuery.error &&
       !!agentSession,
   });
-  const hasActiveCodingSession =
-    mode === "active" &&
-    provider !== null &&
-    (serviceId !== null ||
-      nodeDecisionWorkflowName === WorkflowName.FeatureSync);
+  const hasActiveCodingSession = mode === "active" && provider !== null;
   useSuppressLayoutMainBottomSpacing(
     !preview && hasActiveCodingSession,
     CODING_SESSION_LAYOUT_OPTIONS,
@@ -487,9 +482,7 @@ export const AgenticAgentSessionPage = ({
                 ) : null}
 
                 {mode === "active" && !showNotStarted ? (
-                  provider &&
-                  (serviceId ||
-                    nodeDecisionWorkflowName === WorkflowName.FeatureSync) ? (
+                  provider ? (
                     <CodingSession
                       organizationId={organizationId}
                       agentSession={agentSession}
@@ -521,8 +514,7 @@ export const AgenticAgentSessionPage = ({
                   ) : (
                     <Stack spacing={2}>
                       <Alert severity="error">
-                        Service or provider is not configured for this coding
-                        session.
+                        Provider is not configured for this coding session.
                       </Alert>
                       <LocalRuntimeUnavailableAlert error={null} />
                     </Stack>

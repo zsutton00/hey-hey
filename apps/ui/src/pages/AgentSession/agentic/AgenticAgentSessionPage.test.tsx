@@ -330,22 +330,20 @@ describe("AgenticAgentSessionPage", () => {
     });
   });
 
-  it("opens graph-only feature verification without a Service", () => {
+  it.each([
+    ["graph-only feature verification", "feature-sync"],
+    ["a started Test run", "agent-session"],
+  ])("opens %s without a Service", (_session, workflowName) => {
     pageStateModeMock.mode = "active";
     pageStateModeMock.provider = "CODEX";
-    pageStateModeMock.workflowName = "feature-sync";
+    pageStateModeMock.workflowName = workflowName;
     render(<AgenticAgentSessionPage routeFamily="project" />);
     expect(codingSessionPropsMock).toHaveBeenCalledWith(
       expect.objectContaining({
         serviceId: undefined,
-        workflowName: "feature-sync",
+        workflowName,
       }),
     );
-    expect(
-      screen.queryByText(
-        "Service or provider is not configured for this coding session.",
-      ),
-    ).not.toBeInTheDocument();
   });
 
   it("uses the shared boundary for setup-only required reads", () => {

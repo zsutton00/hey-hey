@@ -1,5 +1,9 @@
-import type { RunAttachmentReference } from "@hey-hey/contracts/api";
+import type {
+  AgentSessionDto,
+  RunAttachmentReference,
+} from "@hey-hey/contracts/api";
 import {
+  AgentSessionStatus,
   AgentSessionType,
   type LocalPromptPlanInput,
   EntityType,
@@ -165,6 +169,38 @@ export interface AgenticAgentSessionRouteContext {
   preview?: boolean;
 }
 
+/**
+ * A session that has started opens its conversation, whatever it was launched
+ * with. Before that, it opens setup until it has what a launch needs.
+ */
+export const resolveAgenticPageMode = ({
+  agentSession,
+  workflowName,
+  requestedMode,
+}: {
+  agentSession: Pick<
+    AgentSessionDto,
+    "type" | "status" | "provider" | "launchServiceId"
+  > | null;
+  workflowName: WorkflowName | undefined;
+  requestedMode: string | null;
+}): AgenticPageMode => {
+  if (agentSession?.type === AgentSessionType.Validation) {
+    return "validation";
+  }
+
+  if (requestedMode === "setup" || !agentSession?.provider) {
+    return "setup";
+  }
+
+  const opensConversation =
+    agentSession.status !== AgentSessionStatus.NotStarted ||
+    Boolean(agentSession.launchServiceId) ||
+    workflowName === WorkflowName.FeatureSync;
+
+  return opensConversation ? "active" : "setup";
+};
+
 export const resolveTaskServiceIds = (
   task: { serviceRelations?: readonly { serviceId: string }[] } | null,
 ): string[] =>
@@ -324,21 +360,11 @@ export const useAgenticAgentSessionPageState = (
   const nodeDecisionWorkflowName: WorkflowName | undefined =
     conversationQuery.data?.workflowName;
 
-  const setupOrActive = searchParams.get("mode");
-  const hasBoundConfiguration = Boolean(
-    agentSession?.provider &&
-    (agentSession.launchServiceId ||
-      nodeDecisionWorkflowName === WorkflowName.FeatureSync),
-  );
-  const isValidationSession =
-    agentSession?.type === AgentSessionType.Validation;
-  const mode: AgenticPageMode = isValidationSession
-    ? "validation"
-    : setupOrActive === "setup"
-      ? "setup"
-      : hasBoundConfiguration
-        ? "active"
-        : "setup";
+  const mode = resolveAgenticPageMode({
+    agentSession,
+    workflowName: nodeDecisionWorkflowName,
+    requestedMode: searchParams.get("mode"),
+  });
 
   const agentSessionTaskId = resolveAgentSessionTaskId({
     routeTaskId,

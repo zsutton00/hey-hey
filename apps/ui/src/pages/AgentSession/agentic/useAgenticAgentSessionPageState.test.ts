@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { EntityType } from "@hey-hey/contracts/api";
+import {
+  AgentSessionStatus,
+  AgentSessionType,
+  EntityType,
+} from "@hey-hey/contracts/api";
 import { isTask } from "@hey-hey/ui-common/data";
 import {
   captureSetupLaunchContext,
   resolveCanonicalPlanWorktreeBranch,
   resolveAgenticSetupReadState,
+  resolveAgenticPageMode,
   resolveAgentSessionTaskId,
   resolveSessionMachineId,
   resolveTaskServiceIds,
@@ -249,5 +254,32 @@ describe("resolveAgenticSetupReadState", () => {
         planError: "Plan unavailable",
       }),
     ).toEqual({ loading: false, fetched: true, error: "Plan unavailable" });
+  });
+});
+
+describe("resolveAgenticPageMode", () => {
+  const unconfigured = {
+    type: AgentSessionType.Coding,
+    status: AgentSessionStatus.NotStarted,
+    provider: "claude",
+    launchServiceId: null,
+  } as const;
+  const resolve = (
+    agentSession: Parameters<typeof resolveAgenticPageMode>[0]["agentSession"],
+  ) =>
+    resolveAgenticPageMode({
+      agentSession,
+      workflowName: undefined,
+      requestedMode: null,
+    });
+
+  it("opens the conversation of a started session with no Service", () => {
+    expect(
+      resolve({ ...unconfigured, status: AgentSessionStatus.InProgress }),
+    ).toBe("active");
+  });
+
+  it("opens setup for an unstarted session that still needs configuration", () => {
+    expect(resolve(unconfigured)).toBe("setup");
   });
 });

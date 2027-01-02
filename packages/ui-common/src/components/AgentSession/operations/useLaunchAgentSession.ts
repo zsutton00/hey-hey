@@ -3,6 +3,7 @@ import { useCallback, useContext, useMemo, useRef } from "react";
 import { agentSessionQueryOptions } from "../../../data/collections/agentSessions";
 import { useCreateAgentSession } from "../../../data/hooks/useCreateAgentSession";
 import { useCreateAgentSessionConversation } from "../../../data/hooks/useCreateAgentSessionConversation";
+import { log } from "../../../utils/logger";
 import { updateAgentSessionRecord } from "../runtime/coding/update-agent-session-record";
 import { submitMachinePingViaPlatform } from "../runtime/hooks/submitMachinePingViaPlatform";
 import type { AgentOperationId } from "./AgentOperationCoordinator";
@@ -99,11 +100,27 @@ export const useLaunchAgentSession = (
         throw new Error("A launch needs a binding.");
       }
       attemptRef.current ??= newAgentSessionLaunchAttempt(request.session);
-      return launchAgentSession(
-        dependencies,
-        current,
-        request,
-        attemptRef.current,
+      const attempt = attemptRef.current;
+      return launchAgentSession(dependencies, current, request, attempt).then(
+        async (result) => {
+          if (result.ok) {
+            // The cached copy predates the start, and the session page would
+            // open it as not started.
+            await dependencies
+              .readSession({
+                organizationId: current.organizationId,
+                projectId: current.projectId,
+                agentSessionId: result.session.id,
+              })
+              .catch((error: unknown) => {
+                log.warn("api", "agent_launch.session_read_failed", {
+                  agentSessionId: result.session.id,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              });
+          }
+          return result;
+        },
       );
     },
     [dependencies, binding],
