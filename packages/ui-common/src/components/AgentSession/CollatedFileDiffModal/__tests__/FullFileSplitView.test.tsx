@@ -95,7 +95,7 @@ describe("FullFileSplitView variable-height rows", () => {
     render(
       <div style={{ width: 360, height: 200 }}>
         <FullFileSplitView
-        presentationMode={DIFF_PRESENTATION_MODES.sideBySide}
+          presentationMode={DIFF_PRESENTATION_MODES.sideBySide}
           preContent={preContent}
           postContent={postContent}
           filePath="src/sample.ts"
@@ -578,7 +578,7 @@ describe("FullFileSplitView variable-height rows", () => {
         width: 12,
         height: 400,
         toJSON: () => ({}),
-      } as DOMRect);
+      }) as DOMRect;
 
     // Click at the midpoint of the 400px-tall ruler → fraction 0.5 → row ~100.
     // The virtualizer's scrollToIndex resolves that to a scrollTo({ top: N })
@@ -639,7 +639,7 @@ describe("FullFileSplitView variable-height rows", () => {
         width: 12,
         height: 400,
         toJSON: () => ({}),
-      } as DOMRect);
+      }) as DOMRect;
 
     // Click near the bottom of the ruler. There is no segment near y≈360, but
     // the click still must scroll deep into the file rather than landing on
@@ -702,9 +702,9 @@ describe("FullFileSplitView variable-height rows", () => {
     let emittedSides = screen
       .getByTestId("full-file-split-pane-vertical")
       .querySelectorAll("[data-diff-side]");
-    expect(Array.from(emittedSides, (line) => line.getAttribute("data-diff-side"))).toEqual([
-      "new",
-    ]);
+    expect(
+      Array.from(emittedSides, (line) => line.getAttribute("data-diff-side")),
+    ).toEqual(["new"]);
 
     rerender(
       <FullFileSplitView
@@ -717,9 +717,46 @@ describe("FullFileSplitView variable-height rows", () => {
     emittedSides = screen
       .getByTestId("full-file-split-pane-vertical")
       .querySelectorAll("[data-diff-side]");
-    expect(Array.from(emittedSides, (line) => line.getAttribute("data-diff-side"))).toEqual([
-      "old",
-    ]);
+    expect(
+      Array.from(emittedSides, (line) => line.getAttribute("data-diff-side")),
+    ).toEqual(["old"]);
+  });
+
+  it("draws an unchanged vertical line once, from the new side", () => {
+    render(
+      <FullFileSplitView
+        presentationMode={DIFF_PRESENTATION_MODES.vertical}
+        preContent={"removed\ncontext\n"}
+        postContent={"context\n"}
+        filePath="src/sample.ts"
+        recordedRanges={{
+          beforeRanges: [],
+          afterRanges: [{ startLine: 1, endLine: 1 }],
+        }}
+      />,
+    );
+
+    const lines = screen
+      .getByTestId("full-file-split-pane-vertical")
+      .querySelectorAll<HTMLElement>('[data-index="1"] [data-diff-side]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toHaveAttribute("data-diff-side", "new");
+    expect(lines[0]).toHaveAttribute("data-recorded-change", "true");
+    expect(lines[0]).toHaveTextContent(/^1\s*context$/);
+  });
+
+  it("draws a saved patch's omitted-lines marker once in vertical mode", () => {
+    render(
+      <FullFileSplitView
+        presentationMode={DIFF_PRESENTATION_MODES.vertical}
+        preContent={null}
+        postContent={null}
+        patch={"@@ -1 +1 @@\n-a\n+b\n@@ -10 +10 @@\n-c\n+d\n"}
+        filePath="src/sample.ts"
+      />,
+    );
+
+    expect(screen.getAllByTestId("diff-omitted-lines")).toHaveLength(1);
   });
 
   it("places vertical annotations after the new line and preserves ruler indexing", () => {
@@ -743,11 +780,9 @@ describe("FullFileSplitView variable-height rows", () => {
       .getByTestId("full-file-split-pane-vertical")
       .querySelector('[data-index="0"]');
     const children = Array.from(row?.children ?? []);
-    expect(children.map((child) => child.getAttribute("data-diff-side"))).toEqual([
-      "old",
-      "new",
-      null,
-    ]);
+    expect(
+      children.map((child) => child.getAttribute("data-diff-side")),
+    ).toEqual(["old", "new", null]);
     expect(children[2]).toHaveAttribute(
       "data-testid",
       "full-file-split-annotations-row-0",

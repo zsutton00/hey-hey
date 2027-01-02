@@ -250,7 +250,6 @@ interface DiffLineProps {
   row: FullFileSplitRow;
   languageId: string | null;
   tokenColors: DiffTokenColorMap;
-  renderAbsentLine?: boolean;
 }
 
 const DiffLine: React.FC<DiffLineProps> = ({
@@ -258,12 +257,10 @@ const DiffLine: React.FC<DiffLineProps> = ({
   row,
   languageId,
   tokenColors,
-  renderAbsentLine = true,
 }) => {
   const theme = useTheme();
   const recordedRanges = React.useContext(RecordedRangesContext);
   const line = pane === "old" ? row.oldLine : row.newLine;
-  if (line === null && !renderAbsentLine) return null;
 
   const lineNumber = pane === "old" ? row.oldLineNumber : row.newLineNumber;
   const sideRanges =
@@ -665,6 +662,10 @@ const VerticalDiffPresentation: React.FC<VerticalDiffPresentationProps> = ({
       {virtualItems.map((virtualItem) => {
         const rowIndex = virtualItem.index;
         const row = rows[rowIndex];
+        // Inline draws one line per row, from the new side, except that an
+        // edit keeps its old line above it and a deletion has only the old.
+        const showsOldLine = row.type === "delete" || row.type === "replace";
+        const showsNewLine = row.type !== "delete";
         return (
           <Box
             key={virtualItem.key}
@@ -681,20 +682,22 @@ const VerticalDiffPresentation: React.FC<VerticalDiffPresentationProps> = ({
               )}px)`,
             }}
           >
-            <DiffLine
-              pane="old"
-              row={row}
-              languageId={languageId}
-              tokenColors={tokenColors}
-              renderAbsentLine={false}
-            />
-            <DiffLine
-              pane="new"
-              row={row}
-              languageId={languageId}
-              tokenColors={tokenColors}
-              renderAbsentLine={false}
-            />
+            {showsOldLine ? (
+              <DiffLine
+                pane="old"
+                row={row}
+                languageId={languageId}
+                tokenColors={tokenColors}
+              />
+            ) : null}
+            {showsNewLine ? (
+              <DiffLine
+                pane="new"
+                row={row}
+                languageId={languageId}
+                tokenColors={tokenColors}
+              />
+            ) : null}
             <AnnotationSlot
               annotations={annotationsByRowIndex.get(rowIndex)}
               rowIndex={rowIndex}
@@ -981,10 +984,12 @@ export const FullFileSplitView: React.FC<FullFileSplitViewProps> = ({
           : Math.max(1, Math.ceil(line.length / ESTIMATED_CHARS_PER_LINE));
       const oldWraps = estimateLineWraps(row.oldLine);
       const newWraps = estimateLineWraps(row.newLine);
-      const wraps =
-        presentationMode === DIFF_PRESENTATION_MODES.vertical
-          ? oldWraps + newWraps
-          : Math.max(1, oldWraps, newWraps);
+      const stacksBothLines =
+        presentationMode === DIFF_PRESENTATION_MODES.vertical &&
+        row.type === "replace";
+      const wraps = stacksBothLines
+        ? oldWraps + newWraps
+        : Math.max(1, oldWraps, newWraps);
       let height = wraps * SINGLE_LINE_HEIGHT_PX;
       const annotations = annotationsByRowIndex.get(index);
       if (annotations) {
