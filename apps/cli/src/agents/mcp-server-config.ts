@@ -75,7 +75,7 @@ const MCP_TOOL_LIST: readonly McpTool[] = [
   { name: 'create_plan', useCases: ['general'] },
   { name: 'create_plan_from_existing_tasks', useCases: ['general'] },
   { name: 'create_design_doc', useCases: ['coding', 'general'] },
-  { name: 'create_work_item', useCases: ['coding', 'general'] },
+  { name: 'create_work_item', useCases: ['coding', 'general', 'test_runner'] },
   { name: 'create_work_item_type', useCases: ['general'] },
   { name: 'get_work_item_type', useCases: ['general'] },
   {
@@ -102,7 +102,7 @@ const MCP_TOOL_LIST: readonly McpTool[] = [
   { name: 'get_recently_viewed', useCases: ['coding', 'general'] },
   { name: 'get_report_schema', useCases: ['coding', 'general', 'test_runner'] },
   { name: 'get_recently', useCases: ['coding', 'general'] },
-  { name: 'get_tool_guidance', useCases: ['coding', 'general'] },
+  { name: 'get_tool_guidance', useCases: ['coding', 'general', 'test_runner'] },
   { name: 'get_authoring_guidance', useCases: ['coding', 'general'] },
   { name: 'list_reports_by_entity', useCases: ['coding', 'general'] },
   { name: 'list_features', useCases: ['coding', 'general'] },

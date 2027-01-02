@@ -126,11 +126,13 @@ describe('NewSessionRunner', () => {
       ).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
       expect(args.prompt).toBe(context.resolvedPrompt);
       expect(resolveMcpToolNames({ useCase: args.mcpToolUseCase ?? 'coding' }).sort()).toEqual([
+        'create_work_item',
         'get_context',
         'get_edges',
         'get_entity_identities',
         'get_full_entity',
         'get_report_schema',
+        'get_tool_guidance',
         'unified_search',
       ]);
       expect(args.builtinTools).toEqual(['Read', 'Glob', 'Grep', 'Bash', 'Write', 'Edit']);

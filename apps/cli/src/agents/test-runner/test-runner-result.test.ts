@@ -438,11 +438,13 @@ it.each([
     expect(systemPrompt).toBe(testRunnerHandler.leanRuntimeProfile.systemInstructions);
     expect(buildPlatformSystemPrompt([], context)).toContain('## Platform Primer');
     expect(resolveMcpToolNames({ useCase: testRunnerHandler.mcpToolUseCase }).sort()).toEqual([
+      'create_work_item',
       'get_context',
       'get_edges',
       'get_entity_identities',
       'get_full_entity',
       'get_report_schema',
+      'get_tool_guidance',
       'unified_search',
     ]);
     expect(readTest).toHaveBeenCalled();
@@ -936,6 +938,7 @@ async function startTestRun({
     reports,
     config,
     platform,
+    call,
     record,
     runWholeTest,
     restart,
@@ -1078,8 +1081,6 @@ it('tells the Test monitor why a blocked Test did not run, and leaves its Test r
     reason: 'Two testing setups fit this Test.',
     step: 'Say which to use: Playwright in Web E2E, or Vitest in Billing API.',
   };
-  expect(cli.prompt).not.toContain('ask_test_runner_question');
-
   await cli.submit({ ...noRun, blocked: choice });
 
   expect(cli.reports()).toMatchObject([
@@ -1595,6 +1596,61 @@ describe('a run that saved a video and screenshots', () => {
     const [failed, passed] = cli.platform.testReports();
     expect(await keptIn(failed!)).toEqual(webm);
     expect(String(await keptIn(passed!))).toContain('two');
+  });
+});
+
+describe('an error the run finds in the application', () => {
+  const question = {
+    header: 'App error',
+    question: 'The toolbar covers Place order. File a Bug, or work around it?',
+    options: [
+      { label: 'File a Bug', description: 'The application gets fixed.' },
+      { label: 'Work around it', description: 'Only a workaround: the toolbar still covers it.' },
+    ],
+  };
+  const workaround = 'The toolbar covers Place order, so the script minimises it first.';
+
+  it.each([{ monitored: false }, { monitored: true }])(
+    'keeps the failed result while the question waits (Test monitor: $monitored)',
+    async ({ monitored }) => {
+      const cli = await startTestRun({ monitored });
+      await cli.runWholeTest('FAILED');
+      await cli.submit({ ...ran, script: cli.script });
+
+      await cli.call('ask_test_runner_question', question);
+      await cli.run.toolQuestion.showAfterTurn(cli.run, 'COMPLETED');
+
+      expect(cli.posted).toHaveBeenCalledOnce();
+      expect(JSON.stringify(cli.posted.mock.calls[0]![0].dto)).toContain(question.question);
+      expect(cli.platform.verdicts().map(({ payload }) => payload['outcome'])).toEqual(['FAILED']);
+      cli.run.activeTurn?.abort();
+    },
+  );
+
+  it('passes a run that used the chosen workaround, and says so in its report and verdict', async () => {
+    const cli = await startTestRun();
+    await cli.runWholeTest('FAILED');
+    await cli.submit({ ...ran, script: cli.script });
+    cli.restart();
+    await cli.startAgain();
+    await cli.runWholeTest('PASSED');
+    await cli.call('record_test_check', {
+      checkId: 'step-2',
+      outcome: 'PASSED',
+      detail: 'The order was placed.',
+      workaround,
+    });
+    await cli.submit({ ...ran, script: cli.script });
+
+    const { payload } = cli.platform.testReports()[1]!;
+    const stillBroken = expect.stringMatching(/workaround.*still needs fixing.*toolbar covers/su);
+    expect(payload).toMatchObject({ outcome: 'PASSED', failureReason: null, summary: stillBroken });
+    expect((payload['steps'] as { detail: string }[])[1]!.detail).toEqual(stillBroken);
+    expect(cli.platform.verdicts()[1]!.payload).toMatchObject({
+      outcome: 'ACCEPTED',
+      summary: stillBroken,
+    });
+    cli.run.activeTurn?.abort();
   });
 });
 

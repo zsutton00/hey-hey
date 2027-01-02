@@ -57,6 +57,11 @@ export const testCheckResult = z.strictObject({
   checkId: text,
   outcome: z.enum(['PASSED', 'FAILED', 'NOT_RUN']),
   detail: text,
+  workaround: text
+    .optional()
+    .describe(
+      'Only for a check that passed because the script works around an error in the application: the error, and what the script does to get past it.',
+    ),
 });
 const executedScript = z.strictObject({
   path: text,
@@ -373,7 +378,11 @@ export class TestRunProgressStore {
         );
       }
       previous = run.results.find(({ checkId }) => checkId === result.checkId);
-      if (previous?.outcome === result.outcome && previous.detail === result.detail) {
+      if (
+        previous?.outcome === result.outcome &&
+        previous.detail === result.detail &&
+        previous.workaround === result.workaround
+      ) {
         return run;
       }
       const others = run.results.filter(({ checkId }) => checkId !== result.checkId);

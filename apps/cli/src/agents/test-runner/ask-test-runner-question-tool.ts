@@ -18,7 +18,7 @@ export const askTestRunnerQuestionTool: PassThroughSubmissionToolDeclaration = {
   kind: 'pass_through',
   name: 'ask_test_runner_question',
   description:
-    'Ask the person which testing setup to use when more than one fits this Test, which Service the Test checks when you cannot tell, or whether to run a Test that is behind anyway or regenerate its script. Give one option per candidate or choice. Returns at once; finish your turn. The question appears after your reply, and the person’s answer arrives as your next message.',
+    'Ask the person which testing setup to use when more than one fits this Test, which Service the Test checks when you cannot tell, whether to run a Test that is behind anyway or regenerate its script, or whether to file a Bug or work around an error the run found in the application. Give one option per candidate or choice. Returns at once; finish your turn. The question appears after your reply, and the person’s answer arrives as your next message.',
   inputSchema: z.toJSONSchema(input),
   async execute({ run, args }) {
     if (!run) {

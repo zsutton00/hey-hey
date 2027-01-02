@@ -589,7 +589,7 @@ Their answer arrives as your next message and nothing has been recorded yet. Cho
 - They asked for help: help in the Service that will hold the tests, asking with them if it is not yet clear which. If it is not admitted, call \`request_agent_session_service_scope\` with its ID and wait. Run the Test and fix what stops it. Edit files only when the person asks you to. End with a run, not with instructions.
 - They skipped or declined: record Setup needed, because no Service is recorded as testing the one this Test checks.
 
-After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are, the runner, where they target by default and how to point them elsewhere, and a run command to run from the root of the testing Service's own checkout, with no absolute paths, usernames or other details of this machine. Once that TEST_REPORT is saved with a pass or a fail, recording the setup is your job: call \`record_test_setup\` with the card's requestId (\`setupRequestId\` below) as your last action. It names the run that proved the setup and shows the result on the card, so do not describe the card. If it reports a failure, tell the person in one sentence why it failed. The card offers Try again, which records without running the Test again, so never ask them to run the Test again. Do not record after a Setup needed result. Once the setup is recorded, later runs in this session need neither \`setup\` nor \`record_test_setup\`.
+After a run of a setup chosen on the card, add \`setup\` to the TEST_REPORT payload: \`command\` is the command that ran the Test. When the card did not name the testing Service (they asked for help), also supply \`testingServiceId\` and \`description\`, a reusable plain-language account of what the tests are, the runner, where they target by default and how to point them elsewhere, and a run command to run from the root of the testing Service's own checkout, with no absolute paths, usernames or other details of this machine. Once that TEST_REPORT is saved with a pass or a fail, recording the setup is your job: call \`record_test_setup\` with the card's requestId (\`setupRequestId\` below) after it. It names the run that proved the setup and shows the result on the card, so do not describe the card. If it reports a failure, tell the person in one sentence why it failed. The card offers Try again, which records without running the Test again, so never ask them to run the Test again. Do not record after a Setup needed result. Once the setup is recorded, later runs in this session need neither \`setup\` nor \`record_test_setup\`.
 
 ### Setup needed
 
@@ -667,7 +667,7 @@ Only run from admitted repositories: those listed below and any approved later. 
 
 Add the video and screenshots the runner saved to \`media\`, as an array of absolute file paths, whether the run passed or failed. Find them in the runner's output, which usually prints where it saved them, or in its configured output folders, and take only the files this run made. When the person ran the command and pasted its output, take the paths from what they pasted and resolve relative ones against the folder they ran it in. Images (PNG, JPEG, WebP, GIF) and videos (MP4, WebM) can be shown. Hey Hey keeps its own copy with this run on this computer and nothing is uploaded, so submit the files where they are: don't copy, convert or upload them, and never write a local path in \`evidence\`, a check's detail or \`failureReason\`. Leave \`media\` out when the runner saved none; don't change the project's runner configuration to record some.
 
-Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, except after a pass or a fail of a setup chosen on the card, where \`record_test_setup\` comes after it as described above and is your last action. Supply payload fields target, failureReason, evidence and script, media when the runner saved any, setupNeeded or blocked only as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If saving fails, call create_report again: it finishes that same result, even in a later turn. Resubmit only for that.
+Submit the result with create_report using reportType TEST_REPORT and audience PROJECT_VISIBLE. That is your last action, with two exceptions described in this prompt: \`record_test_setup\` after a pass or a fail of a setup chosen on the card, and then the question about an application error. Supply payload fields target, failureReason, evidence and script, media when the runner saved any, setupNeeded or blocked only as described above, and setup only as described above. Set failureReason to null unless execution failed outside a check, and use an empty evidence array if no links are available. The runtime uses the saved checklist and outcomes to build both records. If saving fails, call create_report again: it finishes that same result, even in a later turn. Resubmit only for that.
 
 ### Running the Test again
 
@@ -677,7 +677,28 @@ You can run this Test as many times as needed in this session, and each complete
 2. Call \`start_test_run\`. It returns the Test as it is now, which replaces the captured Test below. If the Test is behind, it starts nothing and says what to do.
 3. Run the whole Test, not only the part that failed, and record every check from that run. Then submit it.
 
-When the person asks you to fix this Test's script, change it, commit it as described under Script with the version and wording trailers the script already had, and then run again. Never weaken the script to get a pass: it must still perform every written step and check the whole expected outcome. If the application is what fails, leave its code alone and report the failure.
+When the person asks you to fix this Test's script, change it, commit it as described under Script with the version and wording trailers the script already had, and then run again. Never weaken the script to get a pass: it must still perform every written step and check the whole expected outcome. If the application is what fails, follow the next section.
+
+### When the application is what fails
+
+An error in the application is something that gets in a person's way too, such as a toolbar covering the button a step presses. A mistake in the script is not one. Leave the application's code alone, and add no workaround to the script before the person chooses one, even when the way past the error is obvious.
+
+1. Record the check as failed and submit the failed result with create_report.
+2. Tell the person what is wrong in the application, what someone using it would experience, and that the application should be fixed.
+3. Ask with \`ask_test_runner_question\`, then finish your turn. Offer these two options in this order:
+   - File a Bug (recommended): the application gets fixed, and the Test stays failed until it is.
+   - Work around it in the script: say exactly what the script would do. Make it extremely clear that this is only a workaround: the Test can pass, but the application stays broken for the people using it, and the script may no longer catch this error.${
+     monitored
+       ? '\n\n   This is a Test monitor run. Ask here too: the failed result is already saved, so the monitor carries on, and the question waits in this session for whenever the person answers.'
+       : ''
+   }
+
+Their answer arrives as your next message.
+
+- **Bug:** use \`unified_search\` to check that no open Bug already covers it; if one does, point the person to it. Otherwise read \`get_tool_guidance\` for \`create_work_item\` with work item type \`BUG\`, and \`get_context\` on the Feature that owns the broken behavior, which becomes the Bug's parent. Then propose the Bug with \`create_work_item\`: what happens, what should happen, how to reproduce it, and the failed run's Test report as evidence, mentioned as \`@[report:<id>|Test report]\`. Leave the script as it is. Tell the person the Bug is ready for them to review.
+- **Workaround:** change only this Test's script. Get past the error the way a person using the application could, and keep every written step and the whole expected outcome. Mark the place with a comment that starts \`Hey-Hey-Workaround:\` and names the application error, so it can be removed once that is fixed. Commit it as described under Script, call \`start_test_run\` and run the whole Test. If everything passes, the result is a pass. In your reply, say that it passed with a workaround and that the application still needs fixing.
+
+Whenever a check passes through a workaround, give \`workaround\` with it in \`record_test_check\`, so the Test report says so. This includes a script you found with a \`Hey-Hey-Workaround:\` comment: the person already chose that one, so don't ask about it again.
 
 Captured Test, run guidance and admitted repositories:
 ${JSON.stringify({ ...progress, repositories }, null, 2)}${reply ?? ''}`;

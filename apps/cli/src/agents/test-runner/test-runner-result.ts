@@ -135,6 +135,21 @@ function buildSetupNeededReports(run: FinishedTestRun, reason: string) {
   return { report, verdict };
 }
 
+/** A pass that needed a workaround says so wherever the result is read. */
+const describeCheck = ({ outcome, detail, workaround }: FinishedTestRun['results'][number]) =>
+  outcome === 'PASSED' && workaround
+    ? `Passed only with a workaround. The application still needs fixing: ${workaround}\n${detail}`
+    : detail;
+
+const describeWorkarounds = ({ results }: FinishedTestRun): string | null => {
+  const workarounds = results.flatMap(({ outcome, workaround }) =>
+    outcome === 'PASSED' && workaround ? [workaround] : [],
+  );
+  return workarounds.length > 0
+    ? `This run used a workaround. The application still needs fixing: ${[...new Set(workarounds)].join(' ')}`
+    : null;
+};
+
 export function buildTestRunReports(run: FinishedTestRun) {
   const { setupNeeded } = run.conclusion;
   if (setupNeeded) {
@@ -149,7 +164,7 @@ export function buildTestRunReports(run: FinishedTestRun) {
     return {
       name: check.text,
       outcome: result?.outcome ?? ('NOT_RUN' as const),
-      detail: result?.detail ?? 'No outcome was recorded.',
+      detail: result ? describeCheck(result) : 'No outcome was recorded.',
     };
   });
   const failed = steps.find((step) => step.outcome === 'FAILED');
@@ -176,7 +191,9 @@ export function buildTestRunReports(run: FinishedTestRun) {
           ...freshness.changedItems.map(({ label }) => `Changed: ${label}.`),
         ].join(' ')
       : null;
-  const warning = [review, describeScriptWording(run)].filter(Boolean).join(' ');
+  const warning = [describeWorkarounds(run), review, describeScriptWording(run)]
+    .filter(Boolean)
+    .join(' ');
   const annotatedSummary = [warning, summary, script ? describeScript(script) : null]
     .filter(Boolean)
     .join('\n');
